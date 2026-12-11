@@ -1,0 +1,416 @@
+// ============================================================
+// Golden Age — сервер для онлайн-режима
+// Node.js, без внешних зависимостей. Запуск:
+//   GA_ADMIN_PASS=мойпароль node server.js     (порт 8087)
+//   GA_ADMIN_PASS=мойпароль node server.js 9000
+//
+// API:
+//   GET  /api/health         — проверка живости
+//   POST /api/sync           — город присылает прогресс
+//   GET  /api/leaderboard    — топ-50 городов
+//   POST /api/register       — {city, password} → token
+//   POST /api/login          — {city, password} → token
+//   POST /api/donate         — {city, pack, receipt} — дукаты
+//   GET  /api/chat?since=N   — сообщения чата с номера N
+//   POST /api/chat           — {city, text, token?}
+//   GET  /api/map            — глобальная карта: все города + сила армий
+//   POST /api/attack         — {city, target, power} — PvP-набег (бой на сервере)
+// Админ (заголовок X-Admin-Token, токен из /api/admin/login):
+//   POST /api/admin/login    — {password}
+//   POST /api/admin/clear-chat
+//   POST /api/admin/edit     — {city, patch:{heroLvl,dukats,...}}
+//   POST /api/admin/ban      — {city, banned:true|false}
+//
+// Данные: ./data/players.json, ./data/chat.json, ./data/attacks.json
+//
+// ЧТО ДАЛЬШЕ ДЛЯ «ТЫСЯЧ ИГРОКОВ» (план миграции):
+//  1) Клиент перестаёт быть авторитетом: ресурсы, стройка, волны и
+//     подземелья считаются на сервере, клиент только показывает и шлёт команды.
+//  2) WebSocket (реалтайм-чат без опроса), БД SQLite → Postgres, JWT, rate-limit.
+//  3) Донат: реальный платёжный провайдер (ЮKassa/Stripe) присылает подтверждение
+//     на /api/donate — начисление только после его чека.
+//  4) Защита: серверная проверка наград, античит-сверки, бэкапы, лимиты атак.
+// ============================================================
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const PORT = parseInt(process.argv[2] || process.env.PORT || '8087', 10);
+// Пароль админа: только через переменную окружения. Никаких дефолтов.
+const ADMIN_PASS = process.env.GA_ADMIN_PASS;
+if (!ADMIN_PASS) console.log('⚠ Админ-пароль не задан: GA_ADMIN_PASS=пароль node server.js — админ-API недоступно');
+
+const DATA_DIR = path.join(__dirname, 'data');
+const DATA_FILE = path.join(DATA_DIR, 'players.json');
+const CHAT_FILE = path.join(DATA_DIR, 'chat.json');
+const ATTACK_FILE = path.join(DATA_DIR, 'attacks.json');
+
+let players = loadFile(DATA_FILE, {});
+let chat = loadFile(CHAT_FILE, []);
+const ALLIANCE_FILE = path.join(DATA_DIR, 'alliances.json');
+let alliances = loadFile(ALLIANCE_FILE, {});
+let attacks = loadFile(ATTACK_FILE, []);
+let adminToken = null; // живёт до перезапуска сервера
+
+function loadFile(f, def){
+  try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch(e){ return def; }
+}
+function saveFile(f, obj){
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(f, JSON.stringify(obj, null, 2));
+  } catch(e){ console.error('Не удалось сохранить ' + f + ':', e.message); }
+}
+const savePlayers = () => saveFile(DATA_FILE, players);
+const saveChat = () => saveFile(CHAT_FILE, chat);
+const saveAttacks = () => saveFile(ATTACK_FILE, attacks);
+const saveAlliances = () => saveFile(ALLIANCE_FILE, alliances);
+function keyOf(name){ return String(name || '').toLowerCase().trim(); }
+
+function send(res, code, obj){
+  res.writeHead(code, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Headers': 'Content-Type,X-Admin-Token',
+    'Access-Control-Allow-Methods': 'GET,POST,OPTIONS'
+  });
+  res.end(JSON.stringify(obj));
+}
+function body(req){
+  return new Promise((ok, bad) => {
+    let b = '';
+    req.on('data', c => { b += c; if (b.length > 1e6) req.destroy(); });
+    req.on('end', () => { try { ok(b ? JSON.parse(b) : {}); } catch(e){ bad(e); } });
+    req.on('error', bad);
+  });
+}
+const clampInt = (v, min, max) => Math.max(min, Math.min(max, Math.round(Number(v) || 0)));
+
+// Пакеты дукатов — должны совпадать с DPACKS в игре
+const PACKS = { p100: { ducats: 100 }, p500: { ducats: 500 }, p1200: { ducats: 1200 } };
+
+function emptyPlayer(city){
+  // координаты на глобальной карте: стабильный хеш имени → 40×40
+  const h = crypto.createHash('md5').update(keyOf(city)).digest();
+  const x = h[0] % 40, y = h[1] % 40;
+  return { city: city, x: x, y: y, heroLvl: 1, dungeon: 1, wave: 0, rep: 0,
+           endlessBest: 0, ducats: 0, armyPower: 0, wall: 1,
+           gold: 0, food: 0, updated: Date.now(), banned: false };
+}
+function pushChat(city, text, sys, tag){
+  chat.push({ id: chat.length ? chat[chat.length-1].id + 1 : 1,
+              city: sys ? '' : city, text: String(text).slice(0, 200), ts: Date.now(),
+              sys: !!sys, tag: tag || null });
+  while (chat.length > 200) chat.shift();
+  saveChat();
+}
+const rateChat = {};   // город → ts последнего сообщения (3 с)
+const rateAttack = {}; // город → ts последней атаки (60 с)
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  const p = url.pathname;
+  if (req.method === 'OPTIONS') return send(res, 204, {});
+  try {
+    // ---------- база ----------
+    if (req.method === 'GET' && p === '/api/health'){
+      return send(res, 200, { ok: true, name: 'Golden Age Server', version: 2,
+        players: Object.keys(players).length, chat: chat.length, admin: !!ADMIN_PASS });
+    }
+    if (req.method === 'POST' && p === '/api/sync'){
+      const b = await body(req);
+      if (!b.city) return send(res, 400, { error: 'city required' });
+      const k = keyOf(b.city);
+      const prev = players[k];
+      if (prev && prev.banned) return send(res, 403, { error: 'Город забанен' });
+      const pl = prev || emptyPlayer(b.city);
+      pl.lastSeen = Date.now();
+      // рейтинг-поля: только вверх (нельзя откатить рекорд)
+      pl.heroLvl = Math.max(pl.heroLvl || 1, clampInt(b.heroLvl, 1, 1e6));
+      pl.dungeon = Math.max(pl.dungeon || 1, clampInt(b.dungeon, 1, 1e6));
+      pl.wave = Math.max(pl.wave || 0, clampInt(b.wave, 0, 1e6));
+      pl.rep = Math.max(pl.rep || 0, clampInt(b.rep, 0, 100));
+      pl.endlessBest = Math.max(pl.endlessBest || 0, clampInt(b.endlessBest, 0, 1e6));
+      pl.ducats = Math.max(pl.ducats || 0, clampInt(b.dukats, 0, 1e9));
+      // боевые поля — перезаписываются (нужны для честного PvP)
+      pl.armyPower = clampInt(b.armyPower, 0, 1e9);
+      pl.wall = clampInt(b.wall, 0, 100);
+      pl.gold = clampInt(b.gold, 0, 1e9);
+      pl.food = clampInt(b.food, 0, 1e9);
+      pl.shieldUntil = clampInt(b.shieldUntil, 0, Date.now() + 48*3600000);
+      if (b.alliance) pl.alliance = String(b.alliance).slice(0, 30);
+      // перенос при переименовании: рейтинги с старой записи переезжают на новую
+      if (b.renameFrom){
+        const oldK = keyOf(b.renameFrom);
+        if (oldK && oldK !== k && players[oldK]){
+          const old = players[oldK];
+          pl.heroLvl = Math.max(pl.heroLvl, old.heroLvl || 1);
+          pl.dungeon = Math.max(pl.dungeon, old.dungeon || 1);
+          pl.wave = Math.max(pl.wave, old.wave || 0);
+          pl.rep = Math.max(pl.rep, old.rep || 0);
+          pl.endlessBest = Math.max(pl.endlessBest, old.endlessBest || 0);
+          pl.ducats = Math.max(pl.ducats, old.ducats || 0);
+          pl.armyPower = Math.max(pl.armyPower, old.armyPower || 0);
+          if (old.alliance){
+            pl.alliance = old.alliance;
+            const al = alliances[keyOf(old.alliance)];
+            if (al){
+              al.members = al.members.map(m => (m === oldK ? k : m));
+              if (al.leader === old.city) al.leader = pl.city;
+              saveAlliances();
+            }
+          }
+          delete players[oldK];
+          pushChat('', '🏫 «' + old.city + '» переименован в «' + pl.city + '»', true);
+        }
+      }
+      pl.updated = Date.now();
+      players[k] = pl;
+      savePlayers();
+      return send(res, 200, { ok: true, name: 'Golden Age Server' });
+    }
+    if (req.method === 'GET' && p === '/api/leaderboard'){
+      const arr = Object.values(players).filter(x => !x.banned)
+        .sort((a, b) => (b.heroLvl - a.heroLvl) || (b.dungeon - a.dungeon) || (b.endlessBest - a.endlessBest))
+        .slice(0, 50);
+      return send(res, 200, { players: arr });
+    }
+    if (req.method === 'POST' && p === '/api/register'){
+      const b = await body(req);
+      if (!b.city || !b.password || String(b.password).length < 4)
+        return send(res, 400, { error: 'Нужно имя города и пароль (4+ символов)' });
+      const k = keyOf(b.city);
+      if (players[k] && players[k].pass) return send(res, 409, { error: 'Город уже зарегистрирован' });
+      const salt = crypto.randomBytes(8).toString('hex');
+      players[k] = Object.assign(players[k] || emptyPlayer(b.city), {
+        pass: crypto.scryptSync(String(b.password), salt, 16).toString('hex'),
+        salt: salt,
+        token: crypto.randomBytes(16).toString('hex')
+      });
+      savePlayers();
+      pushChat('', '🏰 «' + b.city + '» основан на глобальной карте!', true);
+      return send(res, 200, { ok: true, token: players[k].token });
+    }
+    if (req.method === 'POST' && p === '/api/login'){
+      const b = await body(req);
+      const pl = players[keyOf(b.city || '')];
+      if (!pl || !pl.pass || crypto.scryptSync(String(b.password || ''), pl.salt, 16).toString('hex') !== pl.pass)
+        return send(res, 401, { error: 'Неверное имя города или пароль' });
+      pl.token = crypto.randomBytes(16).toString('hex');
+      savePlayers();
+      return send(res, 200, { ok: true, token: pl.token });
+    }
+    if (req.method === 'POST' && p === '/api/donate'){
+      const b = await body(req);
+      const pack = PACKS[b.pack];
+      if (!pack) return send(res, 400, { error: 'Неизвестный набор' });
+      // ИНТЕГРАЦИЯ ПЛАТЕЖЕЙ: здесь проверка receipt у платёжного провайдера.
+      // Пока провайдер не подключен — тестовый режим: платёж считается успешным.
+      const k = keyOf(b.city || '');
+      if (!players[k]) players[k] = emptyPlayer(b.city);
+      players[k].ducats = (players[k].ducats || 0) + pack.ducats;
+      savePlayers();
+      return send(res, 200, { ok: true, ducats: players[k].ducats, note: 'тестовый платёж принят сервером' });
+    }
+
+    // ---------- чат ----------
+    if (req.method === 'GET' && p === '/api/chat'){
+      const since = parseInt(url.searchParams.get('since') || '0', 10) || 0;
+      return send(res, 200, { messages: chat.filter(m => m.id > since) });
+    }
+    if (req.method === 'POST' && p === '/api/chat'){
+      const b = await body(req);
+      const k = keyOf(b.city || '');
+      const pl = players[k];
+      if (!pl) return send(res, 403, { error: 'Сначала подключитесь к серверу (синхронизация)' });
+      if (pl.banned) return send(res, 403, { error: 'Город забанен админом' });
+      const now = Date.now();
+      if (now - (rateChat[k] || 0) < 3000) return send(res, 429, { error: 'Слишком часто — подождите пару секунд' });
+      rateChat[k] = now;
+      const text = String(b.text || '').trim();
+      if (!text) return send(res, 400, { error: 'Пустое сообщение' });
+      pushChat(pl.city, text, false, pl.alliance || null);
+      return send(res, 200, { ok: true });
+    }
+
+    // ---------- глобальная карта и PvP ----------
+    if (req.method === 'GET' && p === '/api/map'){
+      const arr = Object.values(players).filter(x => !x.banned).map(x => ({
+        city: x.city, x: x.x, y: x.y, heroLvl: x.heroLvl, armyPower: x.armyPower || 0,
+        wall: x.wall || 1, dungeon: x.dungeon, endlessBest: x.endlessBest || 0,
+        shieldUntil: x.shieldUntil || 0, alliance: x.alliance || null,
+        lastSeen: x.lastSeen || 0
+      }));
+      return send(res, 200, { cities: arr });
+    }
+    if (req.method === 'POST' && p === '/api/attack'){
+      const b = await body(req);
+      const ak = keyOf(b.city || ''), dk = keyOf(b.target || '');
+      if (!ak || !dk) return send(res, 400, { error: 'Нужны имена атакующего и цели' });
+      if (ak === dk) return send(res, 400, { error: 'На себя нападать нельзя' });
+      const att = players[ak], def = players[dk];
+      if (!att || !def) return send(res, 404, { error: 'Один из городов не найден' });
+      if (att.banned) return send(res, 403, { error: 'Ваш город забанен' });
+      if (def.banned) return send(res, 403, { error: 'Цель забанена' });
+      const now = Date.now();
+      if (att.alliance && def.alliance && att.alliance === def.alliance)
+        return send(res, 403, { error: 'На союзников по альянсу нападать нельзя' });
+      if ((def.shieldUntil || 0) > now)
+        return send(res, 403, { error: 'На цель наложен щит — атака невозможна до ' + new Date(def.shieldUntil).toLocaleString('ru-RU') });
+      if (now - (rateAttack[ak] || 0) < 60000) return send(res, 429, { error: 'Набеги не чаще 1 раза в минуту' });
+      rateAttack[ak] = now;
+      const atkPower = clampInt(b.power, 0, 1e9);
+      const rollA = atkPower * (0.85 + Math.random() * 0.3);
+      const defPower = (def.armyPower || 0) * (1 + (def.wall || 0) * 0.1) * (0.85 + Math.random() * 0.3);
+      const win = rollA > defPower;
+      let lootG = 0, lootF = 0;
+      if (win && defPower > 0 || win){
+        lootG = Math.round((def.gold || 0) * 0.2);
+        lootF = Math.round((def.food || 0) * 0.2);
+        def.gold = Math.max(0, (def.gold || 0) - lootG);
+        def.food = Math.max(0, (def.food || 0) - lootF);
+        savePlayers();
+      }
+      const rec = { id: attacks.length ? attacks[attacks.length-1].id + 1 : 1,
+        from: att.city, to: def.city, win: win, lootG: lootG, lootF: lootF,
+        atkPower: Math.round(rollA), defPower: Math.round(defPower), ts: now };
+      attacks.push(rec);
+      while (attacks.length > 100) attacks.shift();
+      saveAttacks();
+      pushChat('', (win ? '⚔ «' + att.city + '» разграбил «' + def.city + '»: награблено ' + lootG + ' 💰 и ' + lootF + ' 🌾'
+                        : '🛡 «' + def.city + '» отбил атаку «' + att.city + '»!'), true);
+      return send(res, 200, { ok: true, win: win, lootGold: lootG, lootFood: lootF,
+        atkPower: rec.atkPower, defPower: rec.defPower });
+    }
+
+    // ---------- проверка имени города ----------
+    if (req.method === 'POST' && p === '/api/check-name'){
+      const b = await body(req);
+      const name = String(b.name || '').trim().slice(0, 20);
+      if (name.length < 2) return send(res, 400, { error: 'Имя города: минимум 2 символа' });
+      const nk = keyOf(name);
+      // своё текущее имя не считается «занятым» — можно оставить
+      const taken = nk !== keyOf(b.city || '') && !!players[nk];
+      return send(res, 200, { ok: true, name: name, taken: taken });
+    }
+
+    // ---------- альянсы ----------
+    if (req.method === 'POST' && p === '/api/alliance/create'){
+      const b = await body(req);
+      const k = keyOf(b.city || '');
+      const pl = players[k];
+      if (!pl || pl.banned) return send(res, 403, { error: 'Подключитесь к серверу' });
+      if (pl.alliance) return send(res, 400, { error: 'Вы уже в альянсе «' + pl.alliance + '» — сначала покиньте его' });
+      const name = String(b.name || '').trim().slice(0, 20);
+      if (name.length < 2) return send(res, 400, { error: 'Название альянса: 2-20 символов' });
+      const nk = keyOf(name);
+      if (alliances[nk]) return send(res, 409, { error: 'Альянс с таким названием уже есть' });
+      alliances[nk] = { name: name, leader: pl.city, members: [k], created: Date.now() };
+      pl.alliance = name;
+      saveAlliances(); savePlayers();
+      pushChat('', '⚜ «' + pl.city + '» основал альянс «' + name + '»! Вступить можно в вкладке Карта', true);
+      return send(res, 200, { ok: true, alliance: name, leader: pl.city });
+    }
+    if (req.method === 'POST' && p === '/api/alliance/join'){
+      const b = await body(req);
+      const k = keyOf(b.city || '');
+      const pl = players[k];
+      if (!pl || pl.banned) return send(res, 403, { error: 'Подключитесь к серверу' });
+      if (pl.alliance) return send(res, 400, { error: 'Вы уже в альянсе — сначала покиньте его' });
+      const al = alliances[keyOf(b.name || '')];
+      if (!al) return send(res, 404, { error: 'Альянс не найден' });
+      if (al.members.length >= 50) return send(res, 400, { error: 'В альянсе уже 50 городов — лимит' });
+      al.members.push(k);
+      pl.alliance = al.name;
+      saveAlliances(); savePlayers();
+      pushChat('', '⚜ «' + pl.city + '» вступил в альянс «' + al.name + '» (' + al.members.length + '/50)', true);
+      return send(res, 200, { ok: true, alliance: al.name, members: al.members.length });
+    }
+    if (req.method === 'POST' && p === '/api/alliance/leave'){
+      const b = await body(req);
+      const k = keyOf(b.city || '');
+      const pl = players[k];
+      if (!pl || !pl.alliance) return send(res, 400, { error: 'Вы не в альянсе' });
+      const al = alliances[keyOf(pl.alliance)];
+      pl.alliance = null;
+      if (al){
+        al.members = al.members.filter(m => m !== k);
+        if (!al.members.length) delete alliances[keyOf(al.name)];
+        else if (al.leader === pl.city) al.leader = players[al.members[0]] ? players[al.members[0]].city : al.leader;
+        pushChat('', '⚜ «' + pl.city + '» покинул альянс «' + al.name + '»', true);
+      }
+      saveAlliances(); savePlayers();
+      return send(res, 200, { ok: true });
+    }
+    if (req.method === 'GET' && p === '/api/alliance/info'){
+      const al = alliances[keyOf(url.searchParams.get('name') || '')];
+      if (!al) return send(res, 404, { error: 'Альянс не найден' });
+      const members = al.members.map(mk => players[mk]).filter(Boolean)
+        .map(x => ({ city: x.city, heroLvl: x.heroLvl, armyPower: x.armyPower || 0,
+                    shieldUntil: x.shieldUntil || 0, lastSeen: x.lastSeen || 0,
+                    leader: x.city === al.leader }));
+      // лидер всегда первый — независимо от того, в сети он или нет
+      members.sort((a, b) => (b.leader ? 1 : 0) - (a.leader ? 1 : 0) || (b.armyPower - a.armyPower));
+      return send(res, 200, { name: al.name, leader: al.leader, total: al.members.length,
+        power: members.reduce((s, m) => s + m.armyPower, 0), members: members.slice(0, 50) });
+    }
+    if (req.method === 'GET' && p === '/api/alliance/list'){
+      const arr = Object.values(alliances).map(a => ({ name: a.name, leader: a.leader,
+        members: a.members.length, power: a.members.reduce((s, mk) => s + (players[mk] ? (players[mk].armyPower || 0) : 0), 0) }))
+        .sort((a, b) => b.power - a.power).slice(0, 30);
+      return send(res, 200, { alliances: arr });
+    }
+
+    // ---------- админ ----------
+    if (req.method === 'POST' && p === '/api/admin/login'){
+      const b = await body(req);
+      if (!ADMIN_PASS) return send(res, 503, { error: 'На сервере не задан GA_ADMIN_PASS' });
+      if (String(b.password || '') !== ADMIN_PASS) return send(res, 401, { error: 'Неверный админ-пароль' });
+      adminToken = crypto.randomBytes(24).toString('hex');
+      return send(res, 200, { ok: true, adminToken: adminToken });
+    }
+    // проверка админ-токена на остальных админ-роутах
+    if (p.indexOf('/api/admin/') === 0 && p !== '/api/admin/login'){
+      if (!adminToken || req.headers['x-admin-token'] !== adminToken)
+        return send(res, 401, { error: 'Нет прав администратора' });
+    }
+    if (req.method === 'POST' && p === '/api/admin/clear-chat'){
+      chat = [];
+      saveChat();
+      pushChat('', '🧹 Админ очистил чат', true);
+      return send(res, 200, { ok: true });
+    }
+    if (req.method === 'POST' && p === '/api/admin/edit'){
+      const b = await body(req);
+      const k = keyOf(b.city || '');
+      if (!players[k]) return send(res, 404, { error: 'Город не найден' });
+      const patch = b.patch || {};
+      ['heroLvl','dungeon','wave','rep','endlessBest','ducats','armyPower','wall'].forEach(f => {
+        if (patch[f] !== undefined) players[k][f] = clampInt(patch[f], 0, 1e9);
+      });
+      savePlayers();
+      return send(res, 200, { ok: true });
+    }
+    if (req.method === 'POST' && p === '/api/admin/ban'){
+      const b = await body(req);
+      const k = keyOf(b.city || '');
+      if (!players[k]) return send(res, 404, { error: 'Город не найден' });
+      players[k].banned = !!b.banned;
+      savePlayers();
+      pushChat('', b.banned ? '🚫 «' + players[k].city + '» забанен админом' : '✔ «' + players[k].city + '» разбанен', true);
+      return send(res, 200, { ok: true, banned: players[k].banned });
+    }
+
+    return send(res, 404, { error: 'not found' });
+  } catch(e){
+    return send(res, 500, { error: e.message });
+  }
+});
+
+server.listen(PORT, () => {
+  console.log('Golden Age Server v2 слушает http://localhost:' + PORT);
+  console.log('Данные: ' + DATA_DIR);
+  if (!ADMIN_PASS) console.log('⚠ Админ-API отключено: перезапустите с GA_ADMIN_PASS=<пароль>');
+});

@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: golden-age-server
+    runtime: node
+    plan: free
+    healthCheckPath: /api/health
+    startCommand: node server.js
+    envVars:
+      - key: GA_ADMIN_PASS
+        sync: false
