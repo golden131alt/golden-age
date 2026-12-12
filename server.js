@@ -109,11 +109,53 @@ function pushChat(city, text, sys, tag){
 const rateChat = {};   // город → ts последнего сообщения (3 с)
 const rateAttack = {}; // город → ts последней атаки (60 с)
 
+// ---------- игра и PWA ----------
+function serveStatic(res, data, type){
+  res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' });
+  res.end(data);
+}
+const MANIFEST_JSON = JSON.stringify({
+  name: 'Золотой Век', short_name: 'Golden Age', lang: 'ru',
+  start_url: '/', scope: '/', display: 'standalone',
+  background_color: '#101a2a', theme_color: '#101a2a',
+  icons: [
+    { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
+    { src: '/icon-512.png', sizes: '512x512', type: 'image/png' }
+  ]
+});
+const SW_JS = `
+const CACHE = 'golden-age-v1';
+self.addEventListener('install', function(e){ self.skipWaiting(); });
+self.addEventListener('activate', function(e){ e.waitUntil(self.clients.claim()); });
+// кэшируем только саму игру (запросы страницы) — network-first: свежая версия скачивается,
+// кэш работает офлайн. API-запросы не перехватываем — они всегда идут на сервер.
+self.addEventListener('fetch', function(e){
+  if (e.request.mode === 'navigate'){
+    e.respondWith(fetch(e.request).then(function(r){
+      const cp = r.clone();
+      caches.open(CACHE).then(function(cc){ cc.put(e.request, cp); });
+      return r;
+    }).catch(function(){ return caches.match(e.request); }));
+  }
+});
+`;
+const ICON192_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAMAAABlApw1AAAAllBMVEX/6ajwyWrJpEoQGioQGSkQGSgQGScRGSYRGSUQGSYSGCMSGCISGCETGCATGB8SGCARGSQRGCQRGCMbFAkZFAwZFAsZFAoZFAkYFQ8YFQ4YFA4YFA0YFAwXFRIXFREXFRAXFQ8UFxwUFxsVFxkUFxoUFxkVFhkTFx4TFx0TFxwWFhYVFhgVFhcVFhYWFhUWFhQWFRMWFRKqh9eGAAACBUlEQVR42u3ZyU4cQRBF0WyGhgZs5tk282gz/f/PIZCQWuqyFMoXkU0o713mouKddZXF0MpHsReWAitfRd5oMD+UUNrsjxMAMO4PE5TloGYAUXda7Y8SAADQPWAc1Mz+qDsAjIIxgNaAcZP9kYApQuSNSWif82MvTJJXVpIHAIAKWE0eAABzBoxmq3rvGLClNTCo6r06AHMHbGsNDKp6ry4/YEdrYFDVe3UAAKiANa2BQVXv1eUHrGsNDKp6rw4AgHkCRk71DdgQ8gIoGwAAAJAdsCnkBVA2AADQPeCHkBdA2VB+CnkBlA0AAHxfwO50AP4LuBPyAigbAADoHnAv5AVQNgAAACA74EHIC6BsKBdCXgBlAwAA3QMuhbwAygYAAABkB1wLeQGUDQAAAMgOuBHy+j+gbMgPuBLyAigbyq2QF0DZkB/wV8gLoGwAAABAdsA/IS+AsgEAAADZAU9CXgBlAwAA3QMehbwAyobyLOQFUDYAAAAgO+BFyAugbAAAoBVgYSAvwNC3F7oBvBprDjDuAgCge8CbseYA467y21hzgHEXAADdA/4Yaw4w7gIAAEB2wJmx5gDjLgAAAGQHnBtrDjDuyg84MtYcYNwFAIAKOE4egLkDTpKXH3CaPAAAAGQH/EoeAAAqYC95+QH7yQMAAEB2wEHyAAAAkB1wmDwAAHoHvANsJfVZ11YKngAAAABJRU5ErkJggg==';
+const ICON512_B64 = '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';
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
   if (req.method === 'OPTIONS') return send(res, 204, {});
   try {
+    // ---------- игра и PWA ----------
+    if (req.method === 'GET' && (p === '/' || p === '/index.html' || p === '/game.html')){
+      try { return serveStatic(res, fs.readFileSync('./game.html'), 'text/html; charset=utf-8'); }
+      catch(e){ return send(res, 404, { error: 'Игра не найдена: положите файл game.html рядом с server.js' }); }
+    }
+    if (req.method === 'GET' && p === '/manifest.json') return serveStatic(res, Buffer.from(MANIFEST_JSON), 'application/manifest+json');
+    if (req.method === 'GET' && p === '/sw.js') return serveStatic(res, Buffer.from(SW_JS), 'application/javascript');
+    if (req.method === 'GET' && p === '/icon-192.png') return serveStatic(res, Buffer.from(ICON192_B64, 'base64'), 'image/png');
+    if (req.method === 'GET' && p === '/icon-512.png') return serveStatic(res, Buffer.from(ICON512_B64, 'base64'), 'image/png');
+
     // ---------- база ----------
     if (req.method === 'GET' && p === '/api/health'){
       return send(res, 200, { ok: true, name: 'Golden Age Server', version: 2,
