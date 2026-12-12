@@ -169,7 +169,8 @@ const server = http.createServer(async (req, res) => {
       pl.updated = Date.now();
       players[k] = pl;
       savePlayers();
-      return send(res, 200, { ok: true, name: 'Golden Age Server' });
+      return send(res, 200, { ok: true, name: 'Golden Age Server',
+        incoming: pl.incoming || null, lastRaid: pl.lastRaid || null });
     }
     if (req.method === 'GET' && p === '/api/leaderboard'){
       const arr = Object.values(players).filter(x => !x.banned)
@@ -261,28 +262,67 @@ const server = http.createServer(async (req, res) => {
         return send(res, 403, { error: 'На цель наложен щит — атака невозможна до ' + new Date(def.shieldUntil).toLocaleString('ru-RU') });
       if (now - (rateAttack[ak] || 0) < 60000) return send(res, 429, { error: 'Набеги не чаще 1 раза в минуту' });
       rateAttack[ak] = now;
-      const atkPower = clampInt(b.power, 0, 1e9);
-      const rollA = atkPower * (0.85 + Math.random() * 0.3);
-      const defPower = (def.armyPower || 0) * (1 + (def.wall || 0) * 0.1) * (0.85 + Math.random() * 0.3);
-      const win = rollA > defPower;
+      // марш: войска идут до цели ~ минуту, жертва получает оповещение и может подготовиться
+      const eta = 60000;
+      def.incoming = { from: att.city, key: ak, end: now + eta, power: clampInt(b.power, 0, 1e9) };
+      att.pvpRaid = { target: dk, end: now + eta };
+      savePlayers();
+      pushChat('', '⚔ «' + att.city + '» объявляет набег на «' + def.city + '» — войско в пути (~1 мин)', true);
+      return send(res, 200, { ok: true, eta: eta, target: def.city });
+    }
+    if (req.method === 'POST' && p === '/api/attack-arrive'){
+      const b = await body(req);
+      const ak = keyOf(b.city || ''), dk = keyOf(b.target || '');
+      if (!ak || !dk) return send(res, 400, { error: 'Нужны имена атакующего и цели' });
+      const att = players[ak], def = players[dk];
+      if (!att || !def) return send(res, 404, { error: 'Один из городов не найден' });
+      if (!att.pvpRaid || att.pvpRaid.target !== dk)
+        return send(res, 409, { error: 'Активного марша на этот город нет' });
+      const inc = def.incoming;
+      if (!inc || inc.key !== ak)
+        return send(res, 409, { error: 'Оповещение о набеге не найдено' });
+      const now = Date.now();
+      if (now < inc.end)
+        return send(res, 409, { error: 'Войско ещё в пути (' + Math.ceil((inc.end - now)/1000) + ' с)' });
+      inc.claimed = true;
+      savePlayers();
+      return send(res, 200, { ok: true,
+        def: { power: def.armyPower || 0, wall: def.wall || 0, name: def.city },
+        loot: { gold: Math.round((def.gold || 0) * 0.2), food: Math.round((def.food || 0) * 0.2) } });
+    }
+    if (req.method === 'POST' && p === '/api/attack-result'){
+      const b = await body(req);
+      const ak = keyOf(b.city || ''), dk = keyOf(b.target || '');
+      if (!ak || !dk) return send(res, 400, { error: 'Нужны имена атакующего и цели' });
+      const att = players[ak], def = players[dk];
+      if (!att || !def) return send(res, 404, { error: 'Один из городов не найден' });
+      const inc = def.incoming;
+      if (!inc || inc.key !== ak)
+        return send(res, 409, { error: 'Активного набега на этот город нет' });
+      if (!inc.claimed)
+        return send(res, 409, { error: 'Штурм ещё не начался — войско в пути' });
+      const now = Date.now();
+      const win = !!b.win;
       let lootG = 0, lootF = 0;
-      if (win && defPower > 0 || win){
+      if (win){
         lootG = Math.round((def.gold || 0) * 0.2);
         lootF = Math.round((def.food || 0) * 0.2);
         def.gold = Math.max(0, (def.gold || 0) - lootG);
         def.food = Math.max(0, (def.food || 0) - lootF);
-        savePlayers();
       }
+      def.lastRaid = { from: att.city, win: win, gold: lootG, food: lootF, ts: now };
+      delete def.incoming;
+      delete att.pvpRaid;
+      savePlayers();
       const rec = { id: attacks.length ? attacks[attacks.length-1].id + 1 : 1,
         from: att.city, to: def.city, win: win, lootG: lootG, lootF: lootF,
-        atkPower: Math.round(rollA), defPower: Math.round(defPower), ts: now };
+        atkPower: Math.round(inc.power || 0), defPower: Math.round(def.armyPower || 0), ts: now };
       attacks.push(rec);
       while (attacks.length > 100) attacks.shift();
       saveAttacks();
       pushChat('', (win ? '⚔ «' + att.city + '» разграбил «' + def.city + '»: награблено ' + lootG + ' 💰 и ' + lootF + ' 🌾'
-                        : '🛡 «' + def.city + '» отбил атаку «' + att.city + '»!'), true);
-      return send(res, 200, { ok: true, win: win, lootGold: lootG, lootFood: lootF,
-        atkPower: rec.atkPower, defPower: rec.defPower });
+                        : '🛡 «' + def.city + '» отбил штурм «' + att.city + '»!'), true);
+      return send(res, 200, { ok: true, lootGold: lootG, lootFood: lootF, defPower: rec.defPower });
     }
 
     // ---------- проверка имени города ----------
