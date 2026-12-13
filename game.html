@@ -176,13 +176,17 @@
   .mapcity .name { color: #ffe9a8; }
   .mapcity .dist { color: #b09a68; font-size: 12px; }
   .mapcity .caravan { color: #a8d98a; font-size: 11.5px; }
-  /* модалка пароля админа — prompt() не поддерживается в Electron и Android WebView */
-  #adm-modal { position: fixed; inset: 0; z-index: 90; display: none; background: rgba(0,0,0,0.65); align-items: center; justify-content: center; }
-  #adm-modal .box { background: linear-gradient(180deg, #1d1408, #120c05); border: 2px solid #93712f; border-radius: 10px; padding: 16px; width: 280px; max-width: 86%; text-align: center; box-shadow: 0 12px 40px rgba(0,0,0,0.7); }
-  #adm-modal h4 { color: #c9a8e8; margin: 0 0 10px; font-variant: small-caps; letter-spacing: 1px; }
-  #adm-modal input { width: 100%; box-sizing: border-box; background: #0d0904; border: 1px solid #6d5427; color: #e8d8a8; border-radius: 6px; padding: 8px 10px; font-size: 14px; outline: none; }
-  #adm-modal .row { display: flex; gap: 8px; margin-top: 10px; }
-  #adm-modal .row button { flex: 1; padding: 8px; font-size: 13px; }
+  /* модалки (пароль админа, пароль сервера, доля отряда) — prompt() не поддерживается в Electron и Android WebView */
+  #adm-modal, #sv-modal, #reinf-modal { position: fixed; inset: 0; z-index: 90; display: none; background: rgba(0,0,0,0.65); align-items: center; justify-content: center; }
+  #adm-modal .box, #sv-modal .box, #reinf-modal .box { background: linear-gradient(180deg, #1d1408, #120c05); border: 2px solid #93712f; border-radius: 10px; padding: 16px; width: 300px; max-width: 88%; text-align: center; box-shadow: 0 12px 40px rgba(0,0,0,0.7); }
+  #adm-modal h4, #sv-modal h4, #reinf-modal h4 { color: #c9a8e8; margin: 0 0 10px; font-variant: small-caps; letter-spacing: 1px; }
+  #adm-modal input, #sv-modal input { width: 100%; box-sizing: border-box; background: #0d0904; border: 1px solid #6d5427; color: #e8d8a8; border-radius: 6px; padding: 8px 10px; font-size: 14px; outline: none; }
+  #adm-modal .row, #sv-modal .row, #reinf-modal .row { display: flex; gap: 8px; margin-top: 10px; }
+  #adm-modal .row button, #sv-modal .row button, #reinf-modal .row button { flex: 1; padding: 8px; font-size: 13px; }
+  #reinf-modal .sharebox { display: flex; gap: 6px; margin-top: 8px; }
+  #reinf-modal .sharebox button { flex: 1; padding: 7px 4px; font-size: 13px; }
+  #admcities { width: 100%; box-sizing: border-box; background: #0d0904; border: 1px solid #6d5427; color: #e8d8a8; border-radius: 6px; padding: 6px 8px; font-size: 13px; margin-top: 6px; }
+  #admcityinfo { font-size: 11.5px; color: #9c8657; margin: 6px 0 2px; text-align: left; }
   /* админ-панель */
   #adminbtn { position: fixed; top: 46px; right: 10px; z-index: 30; background: #4a3a1c; color: #c9a8e8; border: 1px solid #6d5427; border-radius: 6px; padding: 4px 9px; cursor: pointer; font-size: 15px; }
   #admin { position: fixed; top: 0; right: 0; bottom: 0; width: 250px; max-width: 86%; z-index: 50; background: linear-gradient(180deg, #1d1408, #120c05); border-left: 2px solid #93712f; padding: 12px; overflow-y: auto; display: none; box-shadow: -8px 0 24px rgba(0,0,0,0.6); }
@@ -375,6 +379,33 @@
     </div>
   </div>
 </div>
+<div id="sv-modal">
+  <div class="box">
+    <h4>🔑 Пароль админ-API сервера</h4>
+    <input id="sv-pass" type="password" placeholder="GA_ADMIN_PASS" autocomplete="off">
+    <div class="muted" style="font-size:11.5px; margin-top:6px">Это пароль, заданный в переменной GA_ADMIN_PASS на Render</div>
+    <div class="row">
+      <button id="sv-cancel">Отмена</button>
+      <button id="sv-ok">Подключить</button>
+    </div>
+  </div>
+</div>
+<div id="reinf-modal">
+  <div class="box">
+    <h4 id="reinf-title">⚜ Подкрепление союзнику</h4>
+    <div id="reinf-info" class="muted" style="font-size:12px; text-align:left"></div>
+    <div class="sharebox">
+      <button class="small reinfshare" data-s="0.25">25%</button>
+      <button class="small reinfshare" data-s="0.5">50%</button>
+      <button class="small reinfshare" data-s="0.75">75%</button>
+      <button class="small reinfshare" data-s="1">100%</button>
+    </div>
+    <label style="display:block; margin-top:8px; font-size:13px; color:#c8b88a"><input type="checkbox" id="reinfhero"> Отправить героя (+атака героя к силе обороны)</label>
+    <div class="row">
+      <button id="reinf-cancel">Отмена</button>
+    </div>
+  </div>
+</div>
 <button id="adminbtn" title="Панель администратора" style="display:none">⚙</button>
 <div id="admin" style="display:none">
   <h3>⚙ Панель администратора</h3>
@@ -392,6 +423,28 @@
     <button data-a="heroLvl">+1 уровень героя</button>
     <button data-a="potions">+5 зелий</button>
     <button data-a="heroHurt">Ранить героя</button>
+  </div>
+  <div class="adm-lbl">Город на сервере (управление другим игроком)</div>
+  <div class="grid">
+    <button data-a="svList">📄 Список городов</button>
+  </div>
+  <select id="admcities"><option value="">— выберите город —</option></select>
+  <div id="admcityinfo">Сначала нажмите «Список городов». Выбранный город — цель всех действий ниже.</div>
+  <div class="grid">
+    <button data-a="c_gold+">+500 💰</button>
+    <button data-a="c_gold-">−500 💰</button>
+    <button data-a="c_food+">+500 🌾</button>
+    <button data-a="c_food-">−500 🌾</button>
+    <button data-a="c_duc100">+100 💎</button>
+    <button data-a="c_duc1000">+1000 💎</button>
+    <button data-a="c_ban">🚫 Бан</button>
+    <button data-a="c_banoff">✔ Разбан</button>
+    <button data-a="c_reset">⟲ Сброс прогресса</button>
+  </div>
+  <div class="adm-lbl">Донат-валюта (себе)</div>
+  <div class="grid">
+    <button data-a="d100">+100 💎 дукатов</button>
+    <button data-a="d1000">+1000 💎 дукатов</button>
   </div>
   <div class="adm-lbl">Мир</div>
   <div class="grid">
@@ -1012,23 +1065,25 @@ function fetchTO(u, opt, ms){
   }
   return fetch(u, opt);
 }
-function netAttack(city){
+function netAttack(city, coop){
   if (!S.net || !S.net.url) return;
   if (armyCount() === 0){ toast('Нет войска для набега'); return; }
   if (S.marches.length){ toast('Войско уже в походе'); return; }
   var ap = armyPower();
-  var b = confirm('⚔ Набег на «' + city + '»?\nВойско выйдет в путь — до цели идти ~1 минуту. Цель получит оповещение и успеет подготовиться.\nПрибыв, войско откроет штурм (сила ' + ap + '). Отменить нельзя. Выступаем?');
+  var b = confirm((coop ? '⚔ Групповой штурм на «' : '⚔ Набег на «') + city + '»?\nВойско выйдет в путь — до цели идти ~1 минута. Цель получит оповещение и успеет подготовиться.\n' + (coop ? 'До прибытия к штурму смогут присоединиться до 4 городов — на Карте появится кнопка «Присоединиться». Лут делится по вкладу войск.\n' : 'Прибыв, войско откроет штурм (сила ' + ap + ').\n') + 'Отменить нельзя. Выступаем?');
   if (!b) return;
-  netStatus('⏳ Отправляю набег…');
+  netStatus('⏳ Отправляю ' + (coop ? 'штурм' : 'набег') + '…');
   fetchTO(S.net.url + '/api/attack', {
     method:'POST', headers:{ 'Content-Type':'application/json' },
-    body: JSON.stringify({ city: S.cityName || 'Город безымянный', target: city, power: ap })
+    body: JSON.stringify({ city: S.cityName || 'Город безымянный', target: city, power: ap, coop: !!coop })
   }, 90000).then(function(r){ return r.json(); }).then(function(j){
     if (j.error){ toast(j.error); netStatus('❌ ' + j.error); return; }
-    S.marches.push({ city: city, end: Date.now() + (j.eta || 60000), ap: ap, pvp: true });
-    log('⚔ Войско вышло на «' + city + '» — прибытие через ~1 минуту. Цель оповещена!', 'lgold');
-    toast('Набег отправлен — войско в пути');
-    netStatus('✅ Набег отправлен: войско идёт до «' + city + '» (~1 мин)', true);
+    S.marches.push({ city: city, end: Date.now() + (j.eta || 60000), ap: ap, pvp: true, coop: !!coop });
+    log(coop
+      ? '⚔ Групповой штурм объявлен: «' + city + '». Участников пока 1/5 — союзники могут присоединиться на Карте до прибытия войска'
+      : '⚔ Войско вышло на «' + city + '» — прибытие через ~1 минуту. Цель оповещена!', 'lgold');
+    toast(coop ? 'Штурм объявлен — приглашайте союзников на Карте!' : 'Набег отправлен — войско в пути');
+    netStatus('✅ ' + (coop ? 'Штурм' : 'Набег') + ' отправлен: войско идёт до «' + city + '» (~1 мин)', true);
     refreshUI(); save();
   }).catch(function(){ toast('Сервер недоступен'); netStatus('❌ Сервер не отвечает'); });
 }
@@ -1045,6 +1100,33 @@ function netSyncNow(cb){
     body: JSON.stringify(netSyncBody()) }, 30000).then(function(r){ return r.json(); }).then(function(j){
     if (j.error){ if (cb) cb(j); return; }
     S.pvpIncoming = (j.incoming && j.incoming.end > Date.now()) ? j.incoming : null;
+    // админ-сброс: прогресс обнулён — игра начнётся заново
+    if (j.hardReset){
+      try { localStorage.removeItem('gak_save2'); } catch(e){}
+      try { localStorage.removeItem('gak_save'); } catch(e){}
+      S = null;
+      toast('☄ Администратор обнулил прогресс — игра начнётся заново');
+      setTimeout(function(){ location.reload(); }, 1500);
+      return;
+    }
+    // трофеи от группового штурма (доля по вкладу войск) — раздаёт сервер
+    if (j.lootIn && j.lootIn.ts && j.lootIn.ts > (S.lootInSeen || 0)){
+      S.lootInSeen = j.lootIn.ts;
+      gain('gold', j.lootIn.gold || 0); gain('food', j.lootIn.food || 0);
+      log('⚔ Ваша доля трофеев от «' + (j.lootIn.from || 'штурма') + '»: ' + (j.lootIn.gold || 0) + ' 💰 и ' + (j.lootIn.food || 0) + ' 🌾', 'lgood');
+      toast('Трофеи от штурма: ' + (j.lootIn.gold || 0) + ' 💰, ' + (j.lootIn.food || 0) + ' 🌾');
+      save();
+    }
+    // подкрепление прибыло в ваш гарнизон
+    if (j.reinf && j.reinf.length){
+      var rsig = j.reinf.map(function(r){ return r.from + ':' + r.power; }).join(',');
+      if (rsig !== (S.reinfSeen || null)){
+        S.reinfSeen = rsig;
+        log('⚜ Гарнизон усилен: ' + j.reinf.map(function(r){ return '«' + r.from + '» (+' + r.power + (r.hero ? ' 🦸' : '') + ')'; }).join(', '), 'lgood');
+        toast('⚜ Подкрепление прибыло в ваш город!');
+        save();
+      }
+    } else if (S.reinfSeen){ S.reinfSeen = null; }
     if (j.lastRaid && j.lastRaid.ts && j.lastRaid.ts > (S.lastRaidSeen || 0)){
       S.lastRaidSeen = j.lastRaid.ts;
       if (j.lastRaid.win){
@@ -1076,9 +1158,9 @@ function netPvpArrive(m){
     // войско остаётся в осаде до конца штурма (endSiege вернёт его домой)
     m.siege = true; m.resolved = true; m.end = Date.now() + 3600000;
     S.marches.push(m);
-    openSiege(m.city, { def: (j.def && j.def.power) || 0, loot: j.loot || {} }, m.ap);
+    openSiege(m.city, { def: (j.def && j.def.power) || 0, loot: j.loot || {}, reinf: (j.def && j.def.reinf) || [] }, (j.total || m.ap));
     if (SG) SG.pvp = m.city;
-    log('⚔ Войско у стен «' + m.city + '»! Оборона: ' + Math.round((j.def && j.def.power) || 0) + '. Начинается штурм', 'lgold');
+    log('⚔ Войско у стен «' + m.city + '»! Оборона: ' + Math.round((j.def && j.def.power) || 0) + ((j.members && j.members.length > 1) ? ' • штурмуют ' + j.members.length + ' городов: ' + j.members.join(', ') : '') + '. Начинается штурм', 'lgold');
     save();
   }).catch(function(){
     toast('Сервер не отвечает — войско ждёт');
@@ -1094,9 +1176,9 @@ function netPvpResult(win){
     body: JSON.stringify({ city: S.cityName || 'Город безымянный', target: target, win: win })
   }, 90000).then(function(r){ return r.json(); }).then(function(j){
     if (win && j.ok){
-      gain('gold', j.lootGold || 0); gain('food', j.lootFood || 0);
-      log('⚔ «' + target + '» разграблено! Награблено: ' + (j.lootGold||0) + ' 💰 и ' + (j.lootFood||0) + ' 🌾', 'lgold');
-      toast('Награблено: ' + (j.lootGold||0) + ' 💰, ' + (j.lootFood||0) + ' 🌾');
+      // лут раздаёт сервер всем участникам по вкладу — придёт через lootIn на ближайшем sync
+      log('⚔ «' + target + '» разграблено! Награблено: ' + (j.lootGold||0) + ' 💰 и ' + (j.lootFood||0) + ' 🌾 — делится между участниками штурма', 'lgold');
+      toast('Победа! Трофеи распределяются между участниками');
     } else if (win){
       log('⚔ Трофеи «' + target + '» не удалось забрать: ' + (j.error || 'сервер не подтвердил победу'), 'lwarn');
     } else {
@@ -1432,6 +1514,8 @@ function tickMarches(){
       S.marches.splice(i,1);
       if (m.resolved) continue; // исход решён в пошаговой осаде
       if (m.pvp){ netPvpArrive(m); continue; }
+      if (m.reinf){ log('⚜ Подкрепление прибыло в «' + m.city + '» — отряд встал в гарнизон союзника', 'lgood'); toast('Подкрепление прибыло'); continue; }
+      if (m.raid){ log('⚔ Ваш отряд у стен «' + m.city + '» — участвует в общем штурме', 'lgold'); continue; }
       if (m.ap >= m.def){
         var lm = lootMul();
         for (var k in m.loot) gain(k, Math.round(m.loot[k]*lm));
@@ -4815,11 +4899,11 @@ function allLeave(){
 // ==================== ГЛОБАЛЬНАЯ КАРТА И PvP ====================
 // Кэш сетевых данных карты: не дёргаем сервер чаще раза в 5 секунд,
 // и не перерисовываем панель, если данные не изменились (иначе мигает и теряются клики)
-var mapCache = { cities: null, ts: 0, allies: null, allyTs: 0 };
+var mapCache = { cities: null, ts: 0, allies: null, allyTs: 0, raids: null };
 var lastMapRender = 0, lastMapSnap = '';
 function mapSnap(){
   return JSON.stringify([
-    mapCache.cities, mapCache.allies,
+    mapCache.cities, mapCache.allies, mapCache.raids,
     S.marches.map(function(m){ return [m.city, m.end, m.ap]; }),
     S.caravans.map(function(c){ return [c.city, c.end, c.profit]; }),
     Object.keys(S.explored).length,
@@ -4840,16 +4924,41 @@ function drawServerCities(box){
     var row = document.createElement('div'); row.className='mapcity';
     var shielded = (c.shieldUntil || 0) > Date.now();
     var online = (Date.now() - (c.lastSeen || 0)) < 5*60000;
+    var ally = !!(S.alliance && c.alliance && S.alliance === c.alliance);
     row.innerHTML = '<span class="name">🏰 ' + c.city + (c.alliance ? ' <span style="color:#c8a44d">⚜' + c.alliance + '</span>' : '') + (online ? ' <span style="color:#8fd67a">🟢</span>' : '') + '</span>' +
       '<span class="dist">герой ур.' + c.heroLvl + ' • армия ~' + c.armyPower + ' • стены ' + c.wall + (shielded ? ' • 🛡 щит до ' + new Date(c.shieldUntil).toLocaleTimeString('ru-RU', {hour:'2-digit', minute:'2-digit'}) : '') + '</span>';
-    var b = document.createElement('button'); b.className='small';
-    if (shielded){
-      b.textContent = '🛡 Под щитом'; b.disabled = true;
+    var wrap = document.createElement('div'); wrap.style.cssText = 'display:flex; gap:4px; flex-wrap:wrap';
+    if (ally){
+      var br = document.createElement('button'); br.className='small';
+      br.textContent = '⚜ Подкрепить';
+      br.onclick = function(){ openArmyShare(c.city, 'reinf'); };
+      wrap.appendChild(br);
+    } else if (!shielded){
+      var b1 = document.createElement('button'); b1.className='small'; b1.textContent = '⚔ Набег';
+      b1.onclick = function(){ netAttack(c.city, false); };
+      wrap.appendChild(b1);
+      var b2 = document.createElement('button'); b2.className='small'; b2.textContent = '⚔ Штурм ×5';
+      b2.title = 'Групповой штурм: до 5 городов. Союзники присоединяются на Карте до прибытия войска.';
+      b2.onclick = function(){ netAttack(c.city, true); };
+      wrap.appendChild(b2);
     } else {
-      b.textContent = '⚔ Набег';
-      b.onclick = function(){ netAttack(c.city); };
+      var bs = document.createElement('button'); bs.className='small'; bs.textContent = '🛡 Под щитом'; bs.disabled = true;
+      wrap.appendChild(bs);
     }
-    row.appendChild(b);
+    var raid = (mapCache.raids || []).filter(function(r){ return r.target === c.city; })[0];
+    if (raid){
+      var isMine = (raid.members || []).indexOf(S.cityName) >= 0;
+      var badge = document.createElement('div');
+      badge.style.cssText = 'width:100%; font-size:11.5px; color:#e8a8a8';
+      badge.textContent = '⚔ Идёт штурм (' + raid.count + '/' + raid.max + ') от «' + raid.initiator + '» — прибытие через ' + fmtTime(Math.max(0, raid.end - Date.now()));
+      row.appendChild(badge);
+      if (!isMine && raid.count < (raid.max || 5) && (raid.end - Date.now()) > 5000){
+        var jb = document.createElement('button'); jb.className='small'; jb.textContent = '⚔ Присоединиться';
+        jb.onclick = function(){ openArmyShare(c.city, 'raid'); };
+        wrap.appendChild(jb);
+      }
+    }
+    row.appendChild(wrap);
     box.appendChild(row);
   });
   var note = document.createElement('div'); note.className='muted'; note.style.cssText='font-size:11.5px; margin-top:6px';
@@ -4890,6 +4999,7 @@ function refreshMap(force){
       mapCache.ts = now;
       fetch(S.net.url + '/api/map').then(function(r){ return r.json(); }).then(function(j){
         mapCache.cities = j.cities || [];
+        mapCache.raids = j.raids || [];
         mapCache.ts = Date.now();
         if (tab === 'map') refreshMap();
       }).catch(function(){});
@@ -5099,8 +5209,160 @@ document.getElementById('admin').addEventListener('click', function(e){
     try { log('⚙ Снимок сохранения: ' + JSON.stringify(S).slice(0, 180) + '…', 'linfo'); } catch(err){}
   }
   else if (act==='close'){ document.getElementById('admin').style.display = 'none'; }
+  else if (act==='svList'){
+    if (!(S.net && S.net.url)){ toast('Сервер не подключен'); return; }
+    netAdmin(function(tok){
+      fetchTO(S.net.url + '/api/admin/list', { method:'GET', headers:{ 'X-Admin-Token': tok } }, 60000)
+        .then(function(r){ return r.json(); }).then(function(j){
+          if (j.error){ toast(j.error); return; }
+          var sel = document.getElementById('admcities');
+          sel.innerHTML = '<option value="">— выберите город —</option>' + (j.cities || []).map(function(c){
+            return '<option value="' + c.city + '">' + c.city + ' (герой ур.' + c.heroLvl + (c.banned ? ' • 🚫 бан' : '') + ')</option>';
+          }).join('');
+          sel.onchange = showAdmCity;
+          log('⚙ Города сервера: ' + (j.cities || []).length, 'lgood');
+          showAdmCity();
+        }).catch(function(){ toast('Сервер недоступен'); });
+    });
+  }
+  else if (act==='c_gold+' || act==='c_gold-' || act==='c_food+' || act==='c_food-' || act==='c_duc100' || act==='c_duc1000'){
+    var cn = admSelCity(); if (!cn) return;
+    var patch = {};
+    if (act==='c_gold+') patch.gold = '+500';
+    else if (act==='c_gold-') patch.gold = '-500';
+    else if (act==='c_food+') patch.food = '+500';
+    else if (act==='c_food-') patch.food = '-500';
+    else if (act==='c_duc100') patch.ducats = '+100';
+    else patch.ducats = '+1000';
+    admFetch('/api/admin/edit', { city: cn, patch: patch }, 'Изменения применены к «' + cn + '»');
+  }
+  else if (act==='c_ban' || act==='c_banoff'){
+    var cb2 = admSelCity(); if (!cb2) return;
+    admFetch('/api/admin/ban', { city: cb2, banned: (act === 'c_ban') }, (act === 'c_ban' ? '🚫 «' : '✔ «') + cb2 + (act === 'c_ban' ? '» забанен' : '» разбанен'));
+  }
+  else if (act==='c_reset'){
+    var cr = admSelCity(); if (!cr) return;
+    if (!confirm('☄ Сбросить прогресс города «' + cr + '» до нуля?\nГерой, ресурсы, армия и дукаты обнулятся; у игрока игра начнётся заново (он задаст пароль города заново). Отменить нельзя.')) return;
+    admFetch('/api/admin/reset', { city: cr }, '☄ Прогресс «' + cr + '» обнулён');
+  }
+  else if (act==='d100' || act==='d1000'){
+    S.dukats += (act === 'd100' ? 100 : 1000);
+    log('⚙ Админ: +' + (act === 'd100' ? 100 : 1000) + ' 💎 дукатов (донат-валюта)', 'lgold');
+  }
   refreshUI(); save();
 });
+
+// ==================== АДМИН-API СЕРВЕРА И ОТРЯД В ПОМОЩЬ ====================
+function netAdmin(cb){
+  if (S.adminToken && (Date.now() - (S.adminTokenAt || 0)) < 3600000){ cb(S.adminToken); return; }
+  svLogin(cb);
+}
+function svLogin(cb){
+  var m = document.getElementById('sv-modal');
+  if (!(S.net && S.net.url) || !m){ toast('Сервер не подключен'); return; }
+  m.style.display = 'flex';
+  var inp = document.getElementById('sv-pass');
+  inp.value = '';
+  setTimeout(function(){ try { inp.focus(); } catch(e){} }, 60);
+  function close(){ m.style.display = 'none'; }
+  function go(){
+    var pw = (inp.value || '').trim();
+    if (!pw) return;
+    close();
+    fetchTO(S.net.url + '/api/admin/login', {
+      method:'POST', headers:{ 'Content-Type':'application/json' },
+      body: JSON.stringify({ password: pw })
+    }, 60000).then(function(r){ return r.json(); }).then(function(j){
+      if (j.error){ toast(j.error); return; }
+      S.adminToken = j.adminToken; S.adminTokenAt = Date.now(); save();
+      log('⚙ Админ-API сервера: подключено', 'lgood');
+      cb(j.adminToken);
+    }).catch(function(){ toast('Сервер недоступен'); });
+  }
+  document.getElementById('sv-ok').onclick = go;
+  document.getElementById('sv-cancel').onclick = close;
+  inp.onkeydown = function(e){ if (e.key === 'Enter') go(); else if (e.key === 'Escape') close(); };
+}
+function admFetch(path, payload, okMsg){
+  netAdmin(function(tok){
+    fetchTO(S.net.url + path, {
+      method:'POST', headers:{ 'Content-Type':'application/json', 'X-Admin-Token': tok },
+      body: JSON.stringify(payload)
+    }, 60000).then(function(r){ return r.json(); }).then(function(j){
+      if (j.error){ toast(j.error); return; }
+      if (okMsg) log('⚙ ' + okMsg, 'lgold');
+      refreshUI(); save();
+    }).catch(function(){ toast('Сервер недоступен'); });
+  });
+}
+function admSelCity(){
+  var sel = document.getElementById('admcities');
+  var v = sel ? (sel.value || '') : '';
+  if (!v){ toast('Сначала выберите город: «Список городов» → выбор'); return null; }
+  return v;
+}
+function showAdmCity(){
+  var sel = document.getElementById('admcities');
+  var info = document.getElementById('admcityinfo');
+  if (info) info.textContent = (sel && sel.value) ? 'Цель: «' + sel.value + '». Кнопки ниже применяются к этому городу.' : 'Выберите город в списке выше — кнопки ниже применяются к нему.';
+}
+// доля армии: подкрепление союзнику (mode 'reinf') или вступление в штурм (mode 'raid')
+function openArmyShare(city, mode){
+  var m = document.getElementById('reinf-modal');
+  if (!m || !armyCount()){ toast('Нет войска'); return; }
+  document.getElementById('reinf-title').textContent = (mode === 'raid' ? '⚔ Присоединение к штурму «' : '⚜ Подкрепление «') + city + '»';
+  document.getElementById('reinf-info').textContent = (mode === 'raid'
+    ? 'Ваша армия: ' + armyPower() + '. Выберите долю отряда — он пойдёт в общий штурм (до 5 городов). При победе лут делится по вкладу войск.'
+    : 'Ваша армия: ' + armyPower() + '. Выберите долю отряда — он встанет в гарнизон союзника на 1 час (или погибнет в обороне вместе с его войском).');
+  document.getElementById('reinfhero').parentElement.style.display = (mode === 'reinf') ? 'block' : 'none';
+  m.style.display = 'flex';
+  var shares = m.querySelectorAll('.reinfshare');
+  for (var i = 0; i < shares.length; i++){
+    shares[i].onclick = function(){ sendArmyShare(city, mode, parseFloat(this.getAttribute('data-s'))); };
+  }
+  document.getElementById('reinf-cancel').onclick = function(){ m.style.display = 'none'; };
+  m.onmousedown = function(e){ if (e.target === m) m.style.display = 'none'; };
+}
+function sendArmyShare(city, mode, share){
+  document.getElementById('reinf-modal').style.display = 'none';
+  if (armyCount() === 0){ toast('Нет войска'); return; }
+  var snap = { inf: S.army.inf, cav: S.army.cav, mage: S.army.mage, treb: S.army.treb };
+  ['inf','cav','mage','treb'].forEach(function(t){
+    var n = Math.floor((S.army[t] || 0) * share);
+    S.army[t] = Math.max(0, (S.army[t] || 0) - n);
+  });
+  var ap = armyPower();
+  var withHero = false;
+  if (mode === 'reinf'){
+    withHero = document.getElementById('reinfhero').checked;
+    if (withHero) ap += heroAtk();
+  }
+  var path = (mode === 'raid') ? '/api/raid-join' : '/api/reinforce';
+  fetchTO(S.net.url + path, {
+    method:'POST', headers:{ 'Content-Type':'application/json' },
+    body: JSON.stringify({ city: S.cityName || 'Город безымянный', target: city, power: ap, hero: withHero })
+  }, 60000).then(function(r){ return r.json(); }).then(function(j){
+    if (j.error){
+      // откат — войска остаются дома
+      S.army.inf = snap.inf; S.army.cav = snap.cav; S.army.mage = snap.mage; S.army.treb = snap.treb;
+      toast(j.error); refreshUI(); save();
+      return;
+    }
+    if (mode === 'reinf'){
+      S.marches.push({ city: city, end: Date.now() + (j.eta || 60000), ap: ap, reinf: true });
+      log('⚜ Подкрепление (' + ap + ' силы' + (withHero ? ' + герой' : '') + ') вышло к «' + city + '» — в пути ~1 мин', 'lgold');
+      toast('Подкрепление отправлено');
+    } else {
+      S.marches.push({ city: city, end: j.end || Date.now() + 60000, ap: ap, raid: true });
+      log('⚔ Отряд (' + ap + ' силы) идёт в общий штурм «' + city + '» — участников: ' + (j.members || 1) + '/5', 'lgold');
+      toast('Вы присоединились к штурму');
+    }
+    refreshUI(); save();
+  }).catch(function(){
+    S.army.inf = snap.inf; S.army.cav = snap.cav; S.army.mage = snap.mage; S.army.treb = snap.treb;
+    toast('Сервер недоступен'); refreshUI(); save();
+  });
+}
 
 // ==================== СТАРТ ====================
 var needStart = !load();
