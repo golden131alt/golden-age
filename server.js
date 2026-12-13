@@ -54,6 +54,51 @@ let alliances = loadFile(ALLIANCE_FILE, {});
 let attacks = loadFile(ATTACK_FILE, []);
 let adminToken = null; // живёт до перезапуска сервера
 
+// ---------- подкрепления и групповые штурмы ----------
+const RAID_FILE = path.join(DATA_DIR, 'raids.json');
+let raids = loadFile(RAID_FILE, {}); // targetKey → {id, target, initiator, ikey, end, members:[{city,key,power}]}
+const saveRaids = () => saveFile(RAID_FILE, raids);
+const REINF_TRAVEL = process.env.GA_TEST ? 3000 : 60000;  // подкрепление идёт до цели
+const REINF_HOLD  = 60*60000;                             // стоит в гарнизоне союзника
+const RAID_MAX = 5;                                       // штурм до 5 городов
+const rateReinf = {}; // город → ts последнего подкрепления
+// ленивое оседание: подкрепления доехали, штурмы закончились/рассыпались
+function settleWorld(now){
+  Object.keys(players).forEach(k => {
+    const pl = players[k];
+    if (pl.reinfOut && pl.reinfOut.end <= now){
+      const def = players[keyOf(pl.reinfOut.to)];
+      if (def){
+        def.reinf = (def.reinf || []).filter(r => (r.expire || 0) > now && r.key !== k);
+        def.reinf.push({ from: pl.city, key: k, power: pl.reinfOut.power, hero: !!pl.reinfOut.hero, expire: now + REINF_HOLD });
+      }
+      delete pl.reinfOut;
+      savePlayers();
+    }
+  });
+  Object.keys(raids).forEach(tk => {
+    const r = raids[tk];
+    if (now > r.end + 5*60000){
+      const def = players[tk];
+      if (def && def.incoming && def.incoming.raidId === r.id) delete def.incoming;
+      delete raids[tk];
+      saveRaids();
+    }
+  });
+  Object.keys(players).forEach(k => {
+    const pl = players[k];
+    if (pl.incoming && !pl.incoming.claimed && now > pl.incoming.end + 10*60000) delete pl.incoming;
+    if (pl.pvpRaid && now > pl.pvpRaid.end + 10*60000) delete pl.pvpRaid;
+    if (pl.reinf) pl.reinf = pl.reinf.filter(r => (r.expire || 0) > now);
+  });
+}
+// полная оборона цели: собственная армия + подкрепления союзников
+function defPowerOf(def, now){
+  const base = def.armyPower || 0;
+  const reinf = (def.reinf || []).filter(r => (r.expire || 0) > now).reduce((s, r) => s + (r.power || 0), 0);
+  return Math.round(base + reinf);
+}
+
 function loadFile(f, def){
   try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch(e){ return def; }
 }
@@ -108,7 +153,6 @@ function pushChat(city, text, sys, tag){
 }
 const rateChat = {};   // город → ts последнего сообщения (3 с)
 const rateAttack = {}; // город → ts последней атаки (60 с)
-
 // ---------- игра и PWA ----------
 function serveStatic(res, data, type){
   res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' });
@@ -169,6 +213,13 @@ const server = http.createServer(async (req, res) => {
       if (prev && prev.banned) return send(res, 403, { error: 'Город забанен' });
       const pl = prev || emptyPlayer(b.city);
       pl.lastSeen = Date.now();
+      // админ-сброс: не принимаем рейтинги, пока клиент не подтвердит обнуление
+      if (pl.hardReset && !b.resetAck){
+        return send(res, 200, { ok: true, name: 'Golden Age Server', hardReset: true,
+          incoming: pl.incoming || null, lastRaid: pl.lastRaid || null });
+      }
+      if (pl.hardReset && b.resetAck) delete pl.hardReset;
+      settleWorld(Date.now());
       // рейтинг-поля: только вверх (нельзя откатить рекорд)
       pl.heroLvl = Math.max(pl.heroLvl || 1, clampInt(b.heroLvl, 1, 1e6));
       pl.dungeon = Math.max(pl.dungeon || 1, clampInt(b.dungeon, 1, 1e6));
@@ -212,7 +263,10 @@ const server = http.createServer(async (req, res) => {
       players[k] = pl;
       savePlayers();
       return send(res, 200, { ok: true, name: 'Golden Age Server',
-        incoming: pl.incoming || null, lastRaid: pl.lastRaid || null });
+        incoming: pl.incoming || null, lastRaid: pl.lastRaid || null,
+        reinf: (pl.reinf && pl.reinf.length) ? pl.reinf : null,
+        reinfOut: pl.reinfOut || null,
+        lootIn: pl.lootIn || null });
     }
     if (req.method === 'GET' && p === '/api/leaderboard'){
       const arr = Object.values(players).filter(x => !x.banned)
@@ -286,7 +340,10 @@ const server = http.createServer(async (req, res) => {
         shieldUntil: x.shieldUntil || 0, alliance: x.alliance || null,
         lastSeen: x.lastSeen || 0
       }));
-      return send(res, 200, { cities: arr });
+      const raidArr = Object.values(raids).map(r => ({ id: r.id, target: r.target,
+        initiator: r.initiator, members: r.members.map(m => m.city),
+        count: r.members.length, max: RAID_MAX, end: r.end }));
+      return send(res, 200, { cities: arr, raids: raidArr });
     }
     if (req.method === 'POST' && p === '/api/attack'){
       const b = await body(req);
@@ -305,8 +362,20 @@ const server = http.createServer(async (req, res) => {
       if (now - (rateAttack[ak] || 0) < 60000) return send(res, 429, { error: 'Набеги не чаще 1 раза в минуту' });
       rateAttack[ak] = now;
       // марш: войска идут до цели ~ минуту, жертва получает оповещение и может подготовиться
-      const eta = 60000;
-      def.incoming = { from: att.city, key: ak, end: now + eta, power: clampInt(b.power, 0, 1e9) };
+      const eta = process.env.GA_TEST ? 3000 : 60000;
+      const power = clampInt(b.power, 0, 1e9);
+      if (b.coop){
+        // групповой штурм: до 5 городов, союзники могут присоединиться до прибытия войска
+        const rid = 'r' + now.toString(36) + Math.floor(Math.random()*1e5);
+        raids[dk] = { id: rid, target: def.city, initiator: att.city, ikey: ak, end: now + eta,
+          members: [{ city: att.city, key: ak, power: power }] };
+        def.incoming = { from: att.city, key: ak, end: now + eta, power: power, coop: true, raidId: rid };
+        att.pvpRaid = { target: dk, end: now + eta };
+        saveRaids(); savePlayers();
+        pushChat('', '⚔ «' + att.city + '» объявляет групповой штурм на «' + def.city + '» (1/' + RAID_MAX + '). Присоединиться можно на Карте до прибытия войска', true);
+        return send(res, 200, { ok: true, eta: eta, target: def.city, raidId: rid });
+      }
+      def.incoming = { from: att.city, key: ak, end: now + eta, power: power };
       att.pvpRaid = { target: dk, end: now + eta };
       savePlayers();
       pushChat('', '⚔ «' + att.city + '» объявляет набег на «' + def.city + '» — войско в пути (~1 мин)', true);
@@ -327,10 +396,15 @@ const server = http.createServer(async (req, res) => {
       if (now < inc.end)
         return send(res, 409, { error: 'Войско ещё в пути (' + Math.ceil((inc.end - now)/1000) + ' с)' });
       inc.claimed = true;
+      // групповой штурм: собираем всех присоединившихся
+      let total = Math.round(inc.power || 0);
+      let members = [att.city];
+      if (inc.coop && raids[dk]){ const r = raids[dk]; total = r.members.reduce((s, m) => s + (m.power || 0), 0); members = r.members.map(m => m.city); }
       savePlayers();
       return send(res, 200, { ok: true,
-        def: { power: def.armyPower || 0, wall: def.wall || 0, name: def.city },
-        loot: { gold: Math.round((def.gold || 0) * 0.2), food: Math.round((def.food || 0) * 0.2) } });
+        def: { power: defPowerOf(def, now), wall: def.wall || 0, name: def.city,
+               reinf: (def.reinf || []).filter(r => (r.expire || 0) > now).map(r => ({ from: r.from, power: r.power, hero: r.hero })) },
+        total: total, members: members });
     }
     if (req.method === 'POST' && p === '/api/attack-result'){
       const b = await body(req);
@@ -346,25 +420,90 @@ const server = http.createServer(async (req, res) => {
       const now = Date.now();
       const win = !!b.win;
       let lootG = 0, lootF = 0;
+      const r = raids[dk];
+      const isCoop = !!(r && r.ikey === ak);
       if (win){
         lootG = Math.round((def.gold || 0) * 0.2);
         lootF = Math.round((def.food || 0) * 0.2);
         def.gold = Math.max(0, (def.gold || 0) - lootG);
         def.food = Math.max(0, (def.food || 0) - lootF);
+        if (isCoop){
+          // лут делится между участниками пропорционально вкладу войск
+          const total = r.members.reduce((s, m) => s + (m.power || 0), 0);
+          r.members.forEach(m => {
+            const p = players[m.key];
+            if (!p) return;
+            const share = total > 0 ? (m.power || 0) / total : 1/r.members.length;
+            p.lootIn = { gold: Math.round(lootG * share), food: Math.round(lootF * share), ts: now, from: def.city };
+          });
+          savePlayers();
+        }
       }
-      def.lastRaid = { from: att.city, win: win, gold: lootG, food: lootF, ts: now };
+      def.lastRaid = { from: isCoop ? att.city + ' и союзники (' + r.members.length + ')' : att.city,
+        win: win, gold: lootG, food: lootF, ts: now };
+      def.reinf = []; // подкрепления израсходованы в обороне
       delete def.incoming;
       delete att.pvpRaid;
+      if (isCoop) { delete raids[dk]; saveRaids(); }
       savePlayers();
       const rec = { id: attacks.length ? attacks[attacks.length-1].id + 1 : 1,
         from: att.city, to: def.city, win: win, lootG: lootG, lootF: lootF,
-        atkPower: Math.round(inc.power || 0), defPower: Math.round(def.armyPower || 0), ts: now };
+        atkPower: Math.round(inc.power || 0), defPower: Math.round(defPowerOf(def, now)), ts: now };
       attacks.push(rec);
       while (attacks.length > 100) attacks.shift();
       saveAttacks();
-      pushChat('', (win ? '⚔ «' + att.city + '» разграбил «' + def.city + '»: награблено ' + lootG + ' 💰 и ' + lootF + ' 🌾'
-                        : '🛡 «' + def.city + '» отбил штурм «' + att.city + '»!'), true);
+      pushChat('', (win ? (isCoop
+                        ? '⚔ Групповой штурм «' + att.city + '» и союзников (' + r.members.length + ') взял «' + def.city + '»: награблено ' + lootG + ' 💰 и ' + lootF + ' 🌾'
+                        : '⚔ «' + att.city + '» разграбил «' + def.city + '»: награблено ' + lootG + ' 💰 и ' + lootF + ' 🌾')
+                        : (isCoop
+                        ? '🛡 «' + def.city + '» отбил групповой штурм ' + r.members.length + ' городов!'
+                        : '🛡 «' + def.city + '» отбил штурм «' + att.city + '»!')), true);
       return send(res, 200, { ok: true, lootGold: lootG, lootFood: lootF, defPower: rec.defPower });
+    }
+
+    // ---------- подкрепления и присоединение к штурму ----------
+    if (req.method === 'POST' && p === '/api/reinforce'){
+      const b = await body(req);
+      const sk = keyOf(b.city || ''), dk = keyOf(b.target || '');
+      if (!sk || !dk) return send(res, 400, { error: 'Нужны имена городов' });
+      const s = players[sk], d = players[dk];
+      if (!s || !d) return send(res, 404, { error: 'Один из городов не найден' });
+      if (s.banned || d.banned) return send(res, 403, { error: 'Город забанен' });
+      if (sk === dk) return send(res, 400, { error: 'Себе подкрепление не нужно' });
+      if (!s.alliance || !d.alliance || s.alliance !== d.alliance)
+        return send(res, 403, { error: 'Подкрепления можно отправлять только союзникам по альянсу' });
+      const now = Date.now();
+      if (now - (rateReinf[sk] || 0) < 60000) return send(res, 429, { error: 'Подкрепления не чаще 1 раза в минуту' });
+      rateReinf[sk] = now;
+      const power = clampInt(b.power, 0, 1e9);
+      if (power <= 0) return send(res, 400, { error: 'Нулевая сила отряда' });
+      s.reinfOut = { to: d.city, end: now + REINF_TRAVEL, power: power, hero: !!b.hero };
+      settleWorld(now);
+      savePlayers();
+      pushChat('', '⚜ «' + s.city + '» отправляет подкрепление «' + d.city + '» (' + power + ' силы' + (b.hero ? ', с героем' : '') + ') — в пути ~1 мин', true);
+      return send(res, 200, { ok: true, eta: REINF_TRAVEL, target: d.city });
+    }
+    if (req.method === 'POST' && p === '/api/raid-join'){
+      const b = await body(req);
+      const k = keyOf(b.city || '');
+      const pl = players[k];
+      if (!pl || pl.banned) return send(res, 403, { error: 'Подключитесь к серверу' });
+      const r = raids[keyOf(b.target || '')];
+      if (!r || Date.now() > r.end) return send(res, 409, { error: 'Активного штурма нет или войско уже прибыло' });
+      if (r.members.length >= RAID_MAX) return send(res, 400, { error: 'Штурм уже полон (' + RAID_MAX + ')' });
+      const dk2 = keyOf(r.target);
+      const def = players[dk2];
+      if (!def) return send(res, 404, { error: 'Цель не найдена' });
+      if (k === dk2) return send(res, 400, { error: 'На себя нападать нельзя' });
+      if (pl.alliance && def.alliance && pl.alliance === def.alliance)
+        return send(res, 403, { error: 'На союзников по альянсу нападать нельзя' });
+      if (r.members.some(m => m.key === k)) return send(res, 400, { error: 'Вы уже в этом штурме' });
+      const power = clampInt(b.power, 0, 1e9);
+      if (power <= 0) return send(res, 400, { error: 'Нулевая сила отряда' });
+      r.members.push({ city: pl.city, key: k, power: power });
+      saveRaids();
+      pushChat('', '⚔ «' + pl.city + '» присоединился к штурму на «' + def.city + '» (' + r.members.length + '/' + RAID_MAX + ')', true);
+      return send(res, 200, { ok: true, members: r.members.length, end: r.end });
     }
 
     // ---------- проверка имени города ----------
@@ -469,11 +608,43 @@ const server = http.createServer(async (req, res) => {
       const k = keyOf(b.city || '');
       if (!players[k]) return send(res, 404, { error: 'Город не найден' });
       const patch = b.patch || {};
-      ['heroLvl','dungeon','wave','rep','endlessBest','ducats','armyPower','wall'].forEach(f => {
-        if (patch[f] !== undefined) players[k][f] = clampInt(patch[f], 0, 1e9);
+      ['heroLvl','dungeon','wave','rep','endlessBest','ducats','armyPower','wall','gold','food'].forEach(f => {
+        if (patch[f] === undefined) return;
+        const v = patch[f];
+        // строка с +/− — прибавить/убавить; число — установить
+        if (typeof v === 'string' && (v[0] === '+' || v[0] === '-'))
+          players[k][f] = Math.max(0, (players[k][f] || 0) + parseInt(v, 10) || 0);
+        else
+          players[k][f] = clampInt(v, 0, 1e9);
       });
       savePlayers();
+      return send(res, 200, { ok: true, city: players[k].city,
+        gold: players[k].gold || 0, food: players[k].food || 0, ducats: players[k].ducats || 0 });
+    }
+    if (req.method === 'POST' && p === '/api/admin/reset'){
+      const b = await body(req);
+      const k = keyOf(b.city || '');
+      if (!players[k]) return send(res, 404, { error: 'Город не найден' });
+      const pl = players[k];
+      ['wave','rep','endlessBest','ducats','armyPower','gold','food'].forEach(f => { pl[f] = 0; });
+      pl.heroLvl = 1; pl.dungeon = 1; pl.wall = 1;
+      pl.hardReset = true;
+      delete pl.reinf; delete pl.reinfOut; delete pl.lootIn;
+      delete pl.incoming; delete pl.pvpRaid;
+      // пароль города сбрасывается: игрок зарегистрируется заново и начнёт с нуля
+      delete pl.pass; delete pl.salt; delete pl.token;
+      savePlayers();
+      pushChat('', '☄ Администратор обнулил прогресс города «' + pl.city + '»', true);
       return send(res, 200, { ok: true });
+    }
+    if (req.method === 'GET' && p === '/api/admin/list'){
+      const arr = Object.values(players).map(x => ({ city: x.city,
+        heroLvl: x.heroLvl || 1, dungeon: x.dungeon || 1, wave: x.wave || 0,
+        ducats: x.ducats || 0, armyPower: x.armyPower || 0, wall: x.wall || 1,
+        gold: x.gold || 0, food: x.food || 0, banned: !!x.banned,
+        lastSeen: x.lastSeen || 0, alliance: x.alliance || null, hardReset: !!x.hardReset }));
+      arr.sort((a, b) => a.city.localeCompare(b.city, 'ru'));
+      return send(res, 200, { cities: arr });
     }
     if (req.method === 'POST' && p === '/api/admin/ban'){
       const b = await body(req);
