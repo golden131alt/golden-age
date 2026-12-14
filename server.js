@@ -10,7 +10,10 @@
 //   GET  /api/leaderboard    — топ-50 городов
 //   POST /api/register       — {city, password} → token
 //   POST /api/login          — {city, password} → token
-//   POST /api/donate         — {city, pack, receipt} — дукаты
+//   GET  /api/donate-info    — режим оплаты (online/тест) и пакеты дукатов
+//   POST /api/donate-create  — {city, pack} → {url} — создание платежа ЮKassa
+//   POST /api/yk-webhook     — уведомления ЮKassa (payment.succeeded) → начисление дукатов
+//   POST /api/donate         — {city, pack} — тестовое начисление (только когда ЮKassa не настроена)
 //   GET  /api/chat?since=N   — сообщения чата с номера N
 //   POST /api/chat           — {city, text, token?}
 //   GET  /api/map            — глобальная карта: все города + сила армий
@@ -43,6 +46,51 @@ const ADMIN_PASS = process.env.GA_ADMIN_PASS;
 if (!ADMIN_PASS) console.log('⚠ Админ-пароль не задан: GA_ADMIN_PASS=пароль node server.js — админ-API недоступно');
 
 const DATA_DIR = path.join(__dirname, 'data');
+// ---------- ЮKassa: автоматическая оплата дукатов ----------
+// YK_SHOP_ID и YK_SECRET_KEY — из ЛК ЮKassa (Интеграция → Ключи API). Без них — только тестовый режим.
+// YK_API_URL — адрес API (по умолчанию боевой; для локальных тестов подменяется моком).
+// GA_PUBLIC_URL — адрес игры для возврата после оплаты.
+const YK_SHOP_ID = process.env.YK_SHOP_ID || '';
+const YK_SECRET_KEY = process.env.YK_SECRET_KEY || '';
+const YK_API_URL = (process.env.YK_API_URL || 'https://api.yookassa.ru/v3').replace(/\/+$/, '');
+const GA_PUBLIC_URL = (process.env.GA_PUBLIC_URL || 'https://golden-age-server.onrender.com').replace(/\/+$/, '');
+const YK_ON = !!(YK_SHOP_ID && YK_SECRET_KEY);
+if (!YK_ON) console.log('⚠ Оплата дукатов по API не настроена: задай YK_SHOP_ID и YK_SECRET_KEY — работает только тестовый режим');
+const PENDING_FILE = path.join(DATA_DIR, 'donate_pending.json');
+const DONE_FILE = path.join(DATA_DIR, 'donate_done.json');
+let donatePending = loadFile(PENDING_FILE, {});
+let donateDone = loadFile(DONE_FILE, {});
+const saveDonate = () => { saveFile(PENDING_FILE, donatePending); saveFile(DONE_FILE, donateDone); };
+// Запрос к API ЮKassa (Basic Auth shopId:секретный ключ). Возвращает {status, json}; сетевые ошибки → status 0.
+const https = require('https');
+function ykRequest(method, urlPath, bodyObj, idempKey){
+  return new Promise((resolve) => {
+    let u;
+    try { u = new URL(YK_API_URL + urlPath); } catch(e){ return resolve({ status: 0, json: {} }); }
+    const isHttp = u.protocol === 'http:';
+    const lib = isHttp ? http : https;
+    const data = bodyObj ? JSON.stringify(bodyObj) : null;
+    const rq = lib.request({
+      hostname: u.hostname,
+      port: u.port || (isHttp ? 80 : 443),
+      path: u.pathname + u.search,
+      method,
+      headers: Object.assign({
+        'Authorization': 'Basic ' + Buffer.from(YK_SHOP_ID + ':' + YK_SECRET_KEY).toString('base64'),
+        'Content-Type': 'application/json'
+      }, idempKey ? { 'Idempotence-Key': idempKey } : {}, data ? { 'Content-Length': Buffer.byteLength(data) } : {}),
+      timeout: 15000
+    }, (r) => {
+      let d = '';
+      r.on('data', (c) => { d += c; });
+      r.on('end', () => { try { resolve({ status: r.statusCode, json: d ? JSON.parse(d) : {} }); } catch(e){ resolve({ status: r.statusCode, json: {} }); } });
+    });
+    rq.on('timeout', () => { try { rq.destroy(); } catch(e){} resolve({ status: 0, json: {} }); });
+    rq.on('error', () => resolve({ status: 0, json: {} }));
+    if (data) rq.write(data);
+    rq.end();
+  });
+}
 const DATA_FILE = path.join(DATA_DIR, 'players.json');
 const CHAT_FILE = path.join(DATA_DIR, 'chat.json');
 const ATTACK_FILE = path.join(DATA_DIR, 'attacks.json');
@@ -134,7 +182,7 @@ function body(req){
 const clampInt = (v, min, max) => Math.max(min, Math.min(max, Math.round(Number(v) || 0)));
 
 // Пакеты дукатов — должны совпадать с DPACKS в игре
-const PACKS = { p100: { ducats: 100 }, p500: { ducats: 500 }, p1200: { ducats: 1200 } };
+const PACKS = { p100: { ducats: 100, price: 99, name: 'Горсть дукатов' }, p500: { ducats: 500, price: 449, name: 'Кошель дукатов' }, p1200: { ducats: 1200, price: 999, name: 'Сундук дукатов' } };
 
 function emptyPlayer(city){
   // координаты на глобальной карте: стабильный хеш имени → 40×40
@@ -266,7 +314,8 @@ const server = http.createServer(async (req, res) => {
         incoming: pl.incoming || null, lastRaid: pl.lastRaid || null,
         reinf: (pl.reinf && pl.reinf.length) ? pl.reinf : null,
         reinfOut: pl.reinfOut || null,
-        lootIn: pl.lootIn || null });
+        lootIn: pl.lootIn || null,
+        donateGrant: (function(){ const ds = clampInt(b.donateSeen, 0, 1e15) || 0; const arr = Object.values(donateDone).filter(g => g.city === pl.city && g.ts > ds); return arr.length ? arr.map(g => ({ ts: g.ts, ducats: g.ducats })) : null; })() });
     }
     if (req.method === 'GET' && p === '/api/leaderboard'){
       const arr = Object.values(players).filter(x => !x.banned)
@@ -303,13 +352,70 @@ const server = http.createServer(async (req, res) => {
       const b = await body(req);
       const pack = PACKS[b.pack];
       if (!pack) return send(res, 400, { error: 'Неизвестный набор' });
-      // ИНТЕГРАЦИЯ ПЛАТЕЖЕЙ: здесь проверка receipt у платёжного провайдера.
-      // Пока провайдер не подключен — тестовый режим: платёж считается успешным.
+      // Тестовый режим: работает только когда не заданы YK_SHOP_ID/YK_SECRET_KEY.
+      if (YK_ON) return send(res, 403, { error: 'Тестовое начисление отключено: оплата только через платёжную страницу ЮKassa' });
       const k = keyOf(b.city || '');
       if (!players[k]) players[k] = emptyPlayer(b.city);
       players[k].ducats = (players[k].ducats || 0) + pack.ducats;
       savePlayers();
       return send(res, 200, { ok: true, ducats: players[k].ducats, note: 'тестовый платёж принят сервером' });
+    }
+
+    // ---------- оплата дукатов через ЮKassa ----------
+    if (req.method === 'GET' && p === '/api/donate-info'){
+      return send(res, 200, { online: YK_ON, packs: Object.keys(PACKS).map(pk => ({ id: pk, ducats: PACKS[pk].ducats, price: PACKS[pk].price })) });
+    }
+    if (req.method === 'POST' && p === '/api/donate-create'){
+      if (!YK_ON) return send(res, 503, { error: 'Оплата по API не настроена на сервере (YK_SHOP_ID / YK_SECRET_KEY)' });
+      const b = await body(req);
+      const k = keyOf(b.city || '');
+      const pl = players[k];
+      if (!pl) return send(res, 403, { error: 'Сначала подключитесь к серверу (синхронизация)' });
+      if (pl.banned) return send(res, 403, { error: 'Город забанен админом' });
+      const pack = PACKS[b.pack];
+      if (!pack || !pack.price) return send(res, 400, { error: 'Неизвестный набор' });
+      const pay = await ykRequest('POST', '/payments', {
+        amount: { value: pack.price.toFixed(2), currency: 'RUB' },
+        capture: true,
+        confirmation: { type: 'redirect', return_url: GA_PUBLIC_URL + '/game.html' },
+        description: 'Golden Age: ' + pack.name,
+        metadata: { city: pl.city, pack: b.pack }
+      }, crypto.randomUUID());
+      if (pay.status !== 200 || !pay.json || !pay.json.id)
+        return send(res, 502, { error: 'Платёжный сервис недоступен, попробуйте позже' });
+      donatePending[pay.json.id] = { city: pl.city, pack: b.pack, created: Date.now() };
+      for (const pid in donatePending) if (Date.now() - donatePending[pid].created > 86400000) delete donatePending[pid];
+      saveDonate();
+      const cUrl = pay.json.confirmation && pay.json.confirmation.confirmation_url;
+      if (!cUrl) return send(res, 502, { error: 'Платёжный сервис не вернул ссылку на оплату' });
+      return send(res, 200, { ok: true, url: cUrl });
+    }
+    if (req.method === 'POST' && p === '/api/yk-webhook'){
+      if (!YK_ON) return send(res, 503, { error: 'Оплата по API не настроена' });
+      const b = await body(req);
+      if (b.event !== 'payment.succeeded' || !b.object || !b.object.id) return send(res, 200, { ok: true });
+      const pid = String(b.object.id);
+      if (donateDone[pid]) return send(res, 200, { ok: true, note: 'уже обработано' });
+      // Телу вебхука не доверяем: перепроверяем платёж через API своими ключами
+      const chk = await ykRequest('GET', '/payments/' + encodeURIComponent(pid), null, null);
+      if (chk.status === 0) return send(res, 500, { error: 'Проверка платежа не удалась' }); // ЮKassa повторит доставку
+      if (chk.status !== 200 || !chk.json || chk.json.status !== 'succeeded' || !chk.json.paid)
+        return send(res, 200, { ok: true, note: 'платёж не подтверждён API' });
+      const md = chk.json.metadata || {};
+      const pack = PACKS[md.pack];
+      const cname = String(md.city || '');
+      if (!pack || !cname) return send(res, 200, { ok: true, note: 'нет наших метаданных' });
+      const amt = parseFloat((chk.json.amount && chk.json.amount.value) || '0');
+      if (Math.abs(amt - pack.price) > 0.01) return send(res, 200, { ok: true, note: 'сумма не совпала' });
+      const k = keyOf(cname);
+      if (!players[k]) players[k] = emptyPlayer(cname);
+      players[k].ducats = (players[k].ducats || 0) + pack.ducats;
+      savePlayers();
+      donateDone[pid] = { city: players[k].city, pack: md.pack, ducats: pack.ducats, ts: Date.now() };
+      delete donatePending[pid];
+      saveDonate();
+      pushChat(players[k].city, '💎 «' + players[k].city + '» пополнил запас дукатов: +' + pack.ducats, true, null);
+      return send(res, 200, { ok: true });
     }
 
     // ---------- чат ----------
