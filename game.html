@@ -1119,7 +1119,7 @@ function autoConnect(){
     toast('Обновляю игру…');
     try { if (navigator.serviceWorker) navigator.serviceWorker.getRegistrations().then(function(rs2){ rs2.forEach(function(r){ try{ r.unregister(); }catch(e){} }); }).catch(function(){}); } catch(e){}
     try { if (window.caches && caches.keys) caches.keys().then(function(ks){ ks.forEach(function(k){ try{ caches.delete(k); }catch(e){} }); }).catch(function(){}); } catch(e){}
-    setTimeout(function(){ location.reload(); }, 700);
+    setTimeout(function(){ try { if (location.protocol === 'https:' || location.protocol === 'http:'){ location.href = location.pathname + '?v=' + Date.now(); } else { location.reload(); } } catch(e){ location.reload(); } }, 700);
   };
   var ul = document.getElementById('updlater');
   if (ul) ul.onclick = function(){ var m = document.getElementById('updmodal'); if (m) m.style.display = 'none'; };
