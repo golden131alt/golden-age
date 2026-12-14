@@ -94,6 +94,35 @@ function ykRequest(method, urlPath, bodyObj, idempKey){
     rq.end();
   });
 }
+// Страховка от пропавшего вебхука: при sync проверяем необработанные платежи через API ЮKassa.
+// Проверка каждого платежа не чаще 1 раза в 30 с; идемпотентность — через donate_done.
+async function settleDonatePending(){
+  if (!YK_ON) return;
+  const now = Date.now();
+  let changed = false;
+  for (const pid in donatePending){
+    const p = donatePending[pid];
+    if (now - (p.lastCheck || 0) < 10000) continue;
+    p.lastCheck = now; changed = true;
+    const chk = await ykRequest('GET', '/payments/' + encodeURIComponent(pid), null, null);
+    if (chk.status !== 200 || !chk.json || chk.json.status !== 'succeeded' || !chk.json.paid) continue;
+    const md = chk.json.metadata || {};
+    const pack = PACKS[md.pack];
+    if (!pack) continue;
+    const amt = parseFloat((chk.json.amount && chk.json.amount.value) || '0');
+    if (Math.abs(amt - pack.price) > 0.01) continue;
+    const pk = keyOf(p.city);
+    if (!players[pk]) players[pk] = emptyPlayer(p.city);
+    players[pk].ducats = (players[pk].ducats || 0) + pack.ducats;
+    savePlayers();
+    donateDone[pid] = { city: players[pk].city, pack: md.pack, ducats: pack.ducats, ts: Date.now() };
+    delete donatePending[pid];
+    changed = true;
+    pushChat(players[pk].city, '💎 «' + players[pk].city + '» пополнил запас дукатов: +' + pack.ducats, true, null);
+  }
+  if (changed) saveDonate();
+}
+
 const DATA_FILE = path.join(DATA_DIR, 'players.json');
 const CHAT_FILE = path.join(DATA_DIR, 'chat.json');
 const ATTACK_FILE = path.join(DATA_DIR, 'attacks.json');
@@ -310,6 +339,7 @@ const server = http.createServer(async (req, res) => {
           pushChat('', '🏫 «' + old.city + '» переименован в «' + pl.city + '»', true);
         }
       }
+      await settleDonatePending();
       pl.updated = Date.now();
       players[k] = pl;
       savePlayers();
