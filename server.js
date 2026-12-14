@@ -387,7 +387,8 @@ const server = http.createServer(async (req, res) => {
       }, crypto.randomUUID());
       if (pay.status !== 200 || !pay.json || !pay.json.id) {
         const ykDetail = pay.status === 0 ? 'нет связи с api.yookassa.ru (таймаут/сеть)' :
-          (String(pay.status) + ': ' + ((pay.json && (pay.json.description || pay.json.error || pay.json.errorCode)) || 'ответ без описания'));
+          (pay.status === 401 ? '401: ЮKassa не приняла ключи — проверь YK_SHOP_ID и YK_SECRET_KEY в настройках Render (без кавычек и пробелов) и сверь их с ЛК ЮKassa → Интеграция → Ключи API' :
+          (String(pay.status) + ': ' + ((pay.json && (pay.json.description || pay.json.error || pay.json.errorCode)) || 'ответ без описания')));
         console.log('⚠ donate-create: ЮKassa отклонила платёж —', ykDetail);
         return send(res, 502, { error: 'Платёжный сервис недоступен (' + ykDetail + ')' });
       }
