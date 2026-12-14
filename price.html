@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Golden Age — прайс-лист: внутриигровая валюта (дукаты)</title>
+<style>
+  :root{
+    --bg:#0d0a06; --panel:#171208; --panel2:#1e170c; --line:rgba(147,113,47,.45);
+    --gold:#ffe9a8; --gold2:#d9b45a; --text:#e8dcc2; --muted:#b3a37f; --accent:#ffd23e;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--bg); color:var(--text);
+    font-family:Georgia,'Times New Roman',serif; line-height:1.55;
+  }
+  .wrap{max-width:860px;margin:0 auto;padding:20px 16px 48px}
+  header{border-bottom:2px solid var(--line);padding:26px 0 18px;text-align:center}
+  h1{margin:0 0 6px;font-size:30px;color:var(--gold);letter-spacing:.5px}
+  .sub{color:var(--muted);font-size:15px;margin:0}
+  h2{color:var(--gold);font-size:21px;margin:34px 0 10px;border-left:4px solid var(--gold2);padding-left:10px}
+  p{margin:8px 0}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:12px 0}
+  table{width:100%;border-collapse:collapse;font-size:15px}
+  th,td{border-bottom:1px solid var(--line);padding:10px 8px;text-align:left;vertical-align:top}
+  th{color:var(--gold2);font-weight:bold;font-size:13px;text-transform:uppercase;letter-spacing:.6px}
+  tr:last-child td{border-bottom:none}
+  .price{color:var(--accent);font-weight:bold;white-space:nowrap}
+  .muted{color:var(--muted);font-size:14px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+  .card{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+  .card b{color:var(--gold)}
+  .steps{counter-reset:s;list-style:none;margin:10px 0;padding:0}
+  .steps li{position:relative;padding:8px 0 8px 40px}
+  .steps li::before{
+    counter-increment:s;content:counter(s);
+    position:absolute;left:0;top:8px;width:26px;height:26px;border-radius:50%;
+    background:var(--gold2);color:#1a1206;font-weight:bold;text-align:center;line-height:26px;
+  }
+  .pill{display:inline-block;background:rgba(147,113,47,.18);border:1px solid var(--line);
+    border-radius:20px;padding:2px 10px;font-size:13px;color:var(--gold);margin:2px 4px 2px 0}
+  footer{margin-top:40px;border-top:1px solid var(--line);padding-top:14px;color:var(--muted);font-size:14px;text-align:center}
+  a{color:var(--gold2)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>⚜ Golden Age</h1>
+  <p class="sub">Браузерная средневековая стратегия • прайс-лист и порядок оплаты</p>
+</header>
+
+<section>
+  <div class="panel">
+    <p><b>Golden Age</b> — браузерная стратегия: вы строите и развиваете собственный средневековый
+    город, возводите крепостную стену, нанимаете войска, отправляете героя в подземелья за сокровищами
+    и сражаетесь с другими игроками за место в рейтинга. Играется прямо в браузере — без установки.</p>
+    <p class="muted">Внутри игры есть бесплатная часть: город, войска, подземелья, волны разбойников,
+    союзы и PvP. Игрок может играть бесплатно без ограничений — платная часть только ускоряет и
+    добавляет эксклюзивное снаряжение.</p>
+  </div>
+</section>
+
+<h2>🪙 Прайс-лист: внутриигровая валюта (дукаты)</h2>
+<div class="panel">
+  <p class="muted">Дукаты — основная донат-валюта игры: покупаются наборы ресурсов, эксклюзивное
+  снаряжение героя и обмен на кристаллы. Оплата любой суммы по счёту ЮKassa.</p>
+  <table>
+    <tr><th>Пакет</th><th>Что входит</th><th>Цена</th></tr>
+    <tr>
+      <td><b>Горсть дукатов</b></td>
+      <td>100 дукатов 🪙</td>
+      <td class="price">99 ₽</td>
+    </tr>
+    <tr>
+      <td><b>Кошель дукатов</b></td>
+      <td>500 дукатов 🪙 <span class="pill">+50 бонусных</span></td>
+      <td class="price">449 ₽</td>
+    </tr>
+    <tr>
+      <td><b>Сундук дукатов</b></td>
+      <td>1200 дукатов 🪙 <span class="pill">+200 бонусных</span></td>
+      <td class="price">999 ₽</td>
+    </tr>
+  </table>
+  <p class="muted">Цена пакета полностью начисляется внутри игры: купленный пакет зачисляется на
+  игровой аккаунт после подтверждения оплаты.</p>
+</div>
+
+<h2>🎁 На что тратятся дукаты</h2>
+<div class="grid">
+  <div class="card"><b>📦 Мешок строителя</b><br><span class="muted">150 дукатов • 400 дерева + 300 камня</span></div>
+  <div class="card"><b>🛒 Обоз провизии</b><br><span class="muted">120 дукатов • 500 провизии + 200 золота</span></div>
+  <div class="card"><b>🏦 Казна владыки</b><br><span class="muted">600 дукатов • 2000 золота + 500 дерева + 400 камня</span></div>
+  <div class="card"><b>💠 Кузница кристаллов</b><br><span class="muted">200 дукатов • 60 кристаллов</span></div>
+  <div class="card"><b>⚔ Меч «Длань короля»</b><br><span class="muted">400 дукатов • +60 к атаке героя</span></div>
+  <div class="card"><b>🛡 Доспех «Панцирь титана»</b><br><span class="muted">400 дукатов • +250 к здоровью героя</span></div>
+  <div class="card"><b>💍 Кольцо «Печать вечности»</b><br><span class="muted">800 дукатов • +35 атаки, +100 здоровья, +25% наград</span></div>
+  <div class="card"><b>🧥 Плащ «Мантия зари»</b><br><span class="muted">500 дукатов • +18 атаки, +35% наград</span></div>
+</div>
+
+<h2>💳 Как купить</h2>
+<div class="panel">
+  <ol class="steps">
+    <li>Напишите автору игры — в игровой чат или в Telegram: <b>[укажите ваш контакт]</b>. Скажите название своего города и выбранный пакет.</li>
+    <li>В ответ вы получите <b>счёт на оплату от ЮKassa</b> (ссылка) — оплатить можно картой или через СБП любого банка.</li>
+    <li>После оплаты дукаты начисляются на ваш игровой город обычно в течение 10–15 минут.</li>
+    <li>Электронный чек формируется автоматически и приходит на вашу почту или телефон.</li>
+  </ol>
+</div>
+
+<h2>📄 Правила и гарантии</h2>
+<div class="panel">
+  <p>• Товар — виртуальный (внутриигровые бонусы), физической доставки нет.<br>
+  • Чек о покупке формируется автоматически в соответствии с требованиями ФНС.<br>
+  • Возврат виртуального товара: если бонусы не начислены или начислены с ошибкой — напишите,
+  начислим или вернём деньги; после начисления дукаты и потраченные за них игровые ценности возврату не подлежат.<br>
+  • Оплата проходит на стороне ЮKassa: автор игры не получает и не хранит данные ваших карт.</p>
+</div>
+
+<h2>ℹ️ Об исполнителе</h2>
+<div class="panel">
+  <p>Продавец: <b>[ФИО]</b>, статус: <b>самозанятый</b> (плательщик налога на профессиональный доход),
+  ИНН: <b>[ИНН]</b>.<br>
+  Онлайн-приём платежей: ЮKassa (ООО НКО «ЮМани»).</p>
+</div>
+
+<footer>
+  Golden Age • связь с автором: игровой чат, Telegram <b>[укажите ваш контакт]</b> • страница-витрина для оплаты внутриигровых бонусов
+</footer>
+
+</div>
+</body>
+</html>
