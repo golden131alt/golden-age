@@ -4803,9 +4803,19 @@ function changeClass(){
 function refreshShop(){
   var body = document.getElementById('shopbody');
   var title = document.getElementById('shopgems');
-  title.innerHTML = '💎 Кристаллы: <b style="color:#cfc3ff">' + S.gems + '</b> — игровые награды &nbsp;•&nbsp; 🪙 Дукаты: <b style="color:#ffd780">' + (S.dukats||0) + '</b> <button id="donatebtn" class="small">Пополнить</button>';
-  var dbtn = document.getElementById('donatebtn');
-  if (dbtn) dbtn.onclick = showDonate;
+  var thtml = '💎 Кристаллы: <b style="color:#cfc3ff">' + S.gems + '</b> — игровые награды &nbsp;•&nbsp; 🪙 Дукаты: <b style="color:#ffd780">' + (S.dukats||0) + '</b> <button id="donatebtn" class="small">Пополнить</button>';
+  if (title._gaLast !== thtml){
+    title._gaLast = thtml;
+    title.innerHTML = thtml;
+    var dbtn = document.getElementById('donatebtn');
+    if (dbtn) dbtn.onclick = showDonate;
+  }
+  // Перерисовываем список только при изменении данных: цикл тикает каждые 250 мс,
+  // и постоянное пересоздание кнопок роняло клики (кнопка «мигала» под курсором).
+  var su = S.shieldUntil ? Math.ceil(Math.max(0, S.shieldUntil - Date.now()) / 1000) : 0;
+  var bkey = JSON.stringify({e:S.equip, o:S.owned, q:S.buildSlots||1, c:S.companions, ac:S.activeComp, sh:S.shields, su:su});
+  if (body._gaKey === bkey) return;
+  body._gaKey = bkey;
   body.innerHTML = '';
   var slots = [
     {key:'weapon', label:'🗡 Оружие'},
