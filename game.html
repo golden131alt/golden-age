@@ -1855,6 +1855,16 @@ function showDonate(){
 function fakePay(p){
   /* ИНТЕГРАЦИЯ ПЛАТЕЖЕЙ: онлайн — платёж создаётся на сервере и открывается страница ЮKassa; иначе тестовый режим */
   if (S.donateInfo && S.donateInfo.online && S.net && S.net.url){
+    var isMob = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+    if (isMob){
+      /* на телефоне и в WebView новое окно часто остаётся пустым (белый экран) — переход в той же вкладке */
+      fetchTO(S.net.url + '/api/donate-create', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ city: S.cityName, pack: p.id }) }, 30000).then(function(r){ return r.json(); }).then(function(j){
+        if (j && j.url){ location.href = j.url; }
+        else { toast((j && j.error) || 'Не удалось создать платёж'); }
+      }).catch(function(){ toast('Сервер оплаты недоступен'); });
+      return;
+    }
     toast('Открываю страницу оплаты…');
     var win = null;
     try { win = window.open('', '_blank'); } catch(e){}
