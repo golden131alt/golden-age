@@ -1140,7 +1140,7 @@ function netSyncBody(){
     wave: S.wave||0, rep: S.rep||0, endlessBest: S.endlessBest||0, dukats: S.dukats||0,
     armyPower: armyPower(), wall: thLevel(), gold: S.res.gold||0, food: S.res.food||0,
     shieldUntil: S.shieldUntil||0, alliance: S.alliance||null,
-    renameFrom: S.netRenameFrom || null };
+    renameFrom: S.netRenameFrom || null, donateSeen: S.donateSeen || 0 };
 }
 function netSyncNow(cb){
   if (!S.net || !S.net.url || !S.cityName){ if (cb) cb(null); return; }
@@ -1188,6 +1188,17 @@ function netSyncNow(cb){
         toast('🛡 Набег отбит!');
       }
       save();
+    }
+    // дукаты, начисленные сервером (оплата через ЮKassa)
+    if (j.donateGrant && j.donateGrant.length){
+      var dmx = S.donateSeen || 0;
+      j.donateGrant.forEach(function(g){
+        S.dukats = (S.dukats || 0) + g.ducats;
+        log('💎 Дукаты зачислены: +' + g.ducats + ' — оплата прошла через ЮKassa', 'lgold');
+        if (g.ts > dmx) dmx = g.ts;
+      });
+      S.donateSeen = dmx; refreshUI(); save();
+      toast('💎 Дукаты зачислены: +' + j.donateGrant.reduce(function(a, g){ return a + g.ducats; }, 0));
     }
     if (cb) cb(j);
   }).catch(function(){ if (cb) cb(null); });
@@ -1792,6 +1803,12 @@ function showDonate(){
   var ev = document.getElementById('event');
   document.getElementById('evtitle').textContent = '🪙 Пополнить дукаты';
   document.getElementById('evtext').innerHTML = 'Дукаты — премиум-валюта. В этой версии покупка <b>тестовая</b>: деньги не списываются.<br>В онлайн-версии платежи проводит сервер после подтверждения провайдером.';
+  try {
+    if (S.net && S.net.url) fetchTO(S.net.url + '/api/donate-info', { method: 'GET' }, 15000).then(function(r){ return r.json(); }).then(function(j){
+      S.donateInfo = j;
+      if (j && j.online) document.getElementById('evtext').innerHTML = 'Дукаты — премиум-валюта. Оплата проходит через <b>ЮKassa</b>: после подтверждения оплаты дукаты начисляются автоматически.';
+    }).catch(function(){});
+  } catch(e){}
   var btns = document.getElementById('evbtns');
   btns.innerHTML = '';
   DPACKS.forEach(function(p){
@@ -1806,7 +1823,20 @@ function showDonate(){
   ev.style.display = 'flex';
 }
 function fakePay(p){
-  /* ИНТЕГРАЦИЯ ПЛАТЕЖЕЙ: здесь вызов платёжного провайдера и верификация чека на сервере */
+  /* ИНТЕГРАЦИЯ ПЛАТЕЖЕЙ: онлайн — платёж создаётся на сервере и открывается страница ЮKassa; иначе тестовый режим */
+  if (S.donateInfo && S.donateInfo.online && S.net && S.net.url){
+    toast('Открываю страницу оплаты…');
+    var win = null;
+    try { win = window.open('', '_blank'); } catch(e){}
+    fetchTO(S.net.url + '/api/donate-create', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ city: S.cityName, pack: p.id }) }, 30000).then(function(r){ return r.json(); }).then(function(j){
+      if (j && j.url){
+        if (win) win.location.href = j.url; else window.open(j.url, '_blank');
+        toast('Платёж создан. Подтвердите оплату на странице ЮKassa — дукаты придут автоматически.');
+      } else { if (win) try { win.close(); } catch(e){} toast((j && j.error) || 'Не удалось создать платёж'); }
+    }).catch(function(){ if (win) try { win.close(); } catch(e){} toast('Сервер оплаты недоступен'); });
+    return;
+  }
   document.getElementById('evtitle').textContent = '💳 Тестовый платёж';
   document.getElementById('evtext').innerHTML = 'Списание <b>' + p.price + '</b> за «' + p.name + '» (' + p.ducats + ' 🪙).<br>Это симуляция: подтвердите, что платёж прошёл.';
   var btns = document.getElementById('evbtns');
@@ -4733,7 +4763,9 @@ function changeClass(){
 function refreshShop(){
   var body = document.getElementById('shopbody');
   var title = document.getElementById('shopgems');
-  title.innerHTML = '💎 Кристаллы: <b style="color:#cfc3ff">' + S.gems + '</b> — игровые награды &nbsp;•&nbsp; 🪙 Дукаты: <b style="color:#ffd780">' + (S.dukats||0) + '</b> <button id="donatebtn" class="small" onclick="showDonate()">Пополнить</button>';
+  title.innerHTML = '💎 Кристаллы: <b style="color:#cfc3ff">' + S.gems + '</b> — игровые награды &nbsp;•&nbsp; 🪙 Дукаты: <b style="color:#ffd780">' + (S.dukats||0) + '</b> <button id="donatebtn" class="small">Пополнить</button>';
+  var dbtn = document.getElementById('donatebtn');
+  if (dbtn) dbtn.onclick = showDonate;
   body.innerHTML = '';
   var slots = [
     {key:'weapon', label:'🗡 Оружие'},
