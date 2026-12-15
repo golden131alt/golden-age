@@ -356,6 +356,7 @@ const server = http.createServer(async (req, res) => {
         reinf: (pl.reinf && pl.reinf.length) ? pl.reinf : null,
         reinfOut: pl.reinfOut || null,
         lootIn: pl.lootIn || null,
+        saved: { gold: pl.gold || 0, food: pl.food || 0, ducats: pl.ducats || 0, heroLvl: pl.heroLvl || 1, dungeon: pl.dungeon || 1, wave: pl.wave || 0, rep: pl.rep || 0, endlessBest: pl.endlessBest || 0, wall: pl.wall || 0, shieldUntil: pl.shieldUntil || 0, alliance: pl.alliance || null },
         clientVersion: getClientVer(),
         donateGrant: (function(){ const ds = clampInt(b.donateSeen, 0, 1e15) || 0; const arr = Object.values(donateDone).filter(g => g.city === pl.city && g.ts > ds); return arr.length ? arr.map(g => ({ ts: g.ts, ducats: g.ducats })) : null; })() });
     }

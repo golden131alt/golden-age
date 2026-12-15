@@ -365,6 +365,7 @@
     <div style="display:flex; gap:8px; margin-top:12px">
       <button id="netok" class="small" style="flex:1">🌐 Подключиться</button>
       <button id="nettopbtn" class="small" style="flex:1; opacity:0.8">🏆 Топ городов</button>
+      <button id="netrestore" class="small" style="flex:1; opacity:0.85">⏳ Восстановить</button>
       <button id="netclose" class="small" style="flex:0 0 auto; opacity:0.7">✕</button>
     </div>
     <div id="netstatus" style="font-size:12px; color:#9c8657; margin-top:10px"></div>
@@ -666,6 +667,7 @@ function freshState(faction){
     nextRaid: Date.now() + 300*1000,
     queues: [],
     buildSlots: 1,
+    freshRestore: true,
     seenIntro: true
   };
 }
@@ -1122,6 +1124,13 @@ function autoConnect(){
   if (tb) tb.onclick = function(){ netTop(); };
   var cl = document.getElementById('netclose');
   if (cl) cl.onclick = function(){ var nb = document.getElementById('netbox'); if (nb) nb.style.display = 'none'; };
+  var rst = document.getElementById('netrestore');
+  if (rst) rst.onclick = function(){
+    if (!S.cityName){ toast('Сначала подключитесь с именем города'); return; }
+    S.freshRestore = true; save();
+    toast('Запрашиваю сохранённый прогресс с сервера…');
+    netSyncNow();
+  };
   var rs = document.getElementById('raidshield');
   if (rs) rs.onclick = function(){ openTab('shop'); };
   var uo = document.getElementById('updok');
@@ -1221,11 +1230,32 @@ function updHealthProbe(){
   } catch(e){}
 }
 setTimeout(updHealthProbe, 5000);
+function applyRestore(sv){
+  try {
+    if (!sv || !S || !S.freshRestore) return;
+    S.freshRestore = false;
+    var r = [];
+    if ((sv.gold||0) > (S.res && S.res.gold||0)){ S.res.gold = sv.gold; r.push('золото'); }
+    if ((sv.food||0) > (S.res && S.res.food||0)){ S.res.food = sv.food; r.push('провизия'); }
+    if ((sv.ducats||0) > (S.dukats||0)){ S.dukats = sv.ducats; r.push(sv.ducats + ' дукатов'); }
+    if (S.hero && (sv.heroLvl||0) > (S.hero.lvl||0)){ S.hero.lvl = sv.heroLvl; r.push('герой ур.' + sv.heroLvl); }
+    if ((sv.rep||0) > (S.rep||0)){ S.rep = sv.rep; r.push('репутация'); }
+    if ((sv.dungeon||0) > (S.dungeon||1)){ S.dungeon = sv.dungeon; r.push('подземелье ур.' + sv.dungeon); }
+    if ((sv.wave||0) > (S.wave||0)){ S.wave = sv.wave; r.push('волна ' + sv.wave); }
+    if ((sv.endlessBest||0) > (S.endlessBest||0)){ S.endlessBest = sv.endlessBest; r.push('рекорд выживания'); }
+    if (sv.shieldUntil && sv.shieldUntil > Date.now()){ S.shieldUntil = Math.max(S.shieldUntil||0, sv.shieldUntil); r.push('щит'); }
+    if (sv.alliance && !S.alliance){ S.alliance = sv.alliance; r.push('альянс «' + sv.alliance + '»'); }
+    if (r.length){ log('⏳ Восстановлено с сервера: ' + r.join(', '), 'lgold'); toast('⏳ Прогресс восстановлен с сервера'); refreshUI(); }
+    else { log('ℹ На сервере нет более свежих данных этого города', 'lmuted'); }
+    save();
+  } catch(e){ console.log('RESTORE err ' + e); }
+}
 function netSyncNow(cb){
   if (!S.net || !S.net.url || !S.cityName){ if (cb) cb(null); return; }
   fetchTO(S.net.url + '/api/sync', { method:'POST', headers:{ 'Content-Type':'application/json' },
     body: JSON.stringify(netSyncBody()) }, 30000).then(function(r){ return r.json(); }).then(function(j){
     if (j.error){ if (cb) cb(j); return; }
+    applyRestore(j.saved);
     // автообновление: сервер сообщает актуальную версию клиента (game.html)
     if (j.clientVersion && j.clientVersion !== 'none'){
       // автообновление: сравниваем build этой страницы с актуальной версией на сервере
