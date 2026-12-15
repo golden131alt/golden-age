@@ -1165,6 +1165,38 @@ function netSyncBody(){
 }
 var GAME_BUILD = '__BUILD__';
 var updShown = false, updTargetVer = null, updFirstSyncDone = false;
+function updCheck(sv){
+  var gb = (typeof GAME_BUILD === 'string' && /^[0-9a-f]{8}$/.test(GAME_BUILD)) ? GAME_BUILD : null;
+  var isHttp = (location.protocol === 'https:' || location.protocol === 'http:');
+  var stale = (gb && gb !== sv) || (!gb && isHttp && (!S.clientVer || S.clientVer !== sv)) || (!gb && !isHttp && S.clientVer && S.clientVer !== sv);
+  console.log('UPD: probe clientVersion=' + sv + ' gb=' + gb + ' stale=' + stale + ' firstSync=' + updFirstSyncDone + ' shown=' + updShown);
+  if (!stale){
+    if (S.clientVer !== sv){ S.clientVer = sv; save(); }
+    return;
+  }
+  if (updShown) return;
+  updShown = true; updTargetVer = sv;
+  S.clientVer = sv; save();
+  if (!updFirstSyncDone && isHttp){
+    console.log('UPD: probe-ветка — автообновление через 900 мс');
+    toast('🔄 Обновляю игру…');
+    try { if (navigator.serviceWorker) navigator.serviceWorker.getRegistrations().then(function(rs2){ rs2.forEach(function(r){ try{ r.unregister(); }catch(e){} }); }).catch(function(){}); } catch(e){}
+    try { if (window.caches && caches.keys) caches.keys().then(function(ks){ ks.forEach(function(k){ try{ caches.delete(k); }catch(e){} }); }).catch(function(){}); } catch(e){}
+    setTimeout(function(){ try { if (location.protocol === 'https:' || location.protocol === 'http:'){ location.href = location.pathname + '?v=' + Date.now(); } else { location.reload(); } } catch(e){ location.reload(); } }, 900);
+  } else {
+    var um = document.getElementById('updmodal');
+    if (um) um.style.display = 'flex';
+  }
+}
+function updHealthProbe(){
+  try {
+    if (!S || !S.net || !S.net.url) return;
+    fetchTO(S.net.url + '/api/health', {}, 15000).then(function(r){ return r.json(); }).then(function(j){
+      if (j && j.clientVersion && j.clientVersion !== 'none') updCheck(j.clientVersion);
+    }).catch(function(){});
+  } catch(e){}
+}
+setTimeout(updHealthProbe, 5000);
 function netSyncNow(cb){
   if (!S.net || !S.net.url || !S.cityName){ if (cb) cb(null); return; }
   fetchTO(S.net.url + '/api/sync', { method:'POST', headers:{ 'Content-Type':'application/json' },
@@ -1174,12 +1206,13 @@ function netSyncNow(cb){
     if (j.clientVersion && j.clientVersion !== 'none'){
       // автообновление: сравниваем build этой страницы с актуальной версией на сервере
       var gb = (typeof GAME_BUILD === 'string' && /^[0-9a-f]{8}$/.test(GAME_BUILD)) ? GAME_BUILD : null;
-      var stale = (gb && gb !== j.clientVersion) || (!gb && S.clientVer && S.clientVer !== j.clientVersion);
+      var isHttp = (location.protocol === 'https:' || location.protocol === 'http:');
+      var stale = (gb && gb !== j.clientVersion) || (!gb && isHttp && (!S.clientVer || S.clientVer !== j.clientVersion)) || (!gb && !isHttp && S.clientVer && S.clientVer !== j.clientVersion);
       console.log('UPD: clientVersion=' + j.clientVersion + ' gb=' + gb + ' GBtype=' + typeof GAME_BUILD + ' GBval=' + (typeof GAME_BUILD !== 'undefined' ? GAME_BUILD : 'undef') + ' stale=' + stale + ' firstSync=' + updFirstSyncDone + ' shown=' + updShown);
       if (stale && !updShown){
         updShown = true; updTargetVer = j.clientVersion;
         S.clientVer = j.clientVersion; save();
-        if (!updFirstSyncDone){
+        if (!updFirstSyncDone && isHttp){
           // при запуске обновляемся сами, без ожидания клика
           console.log('UPD: авто-ветка — перезагрузка через 900 мс');
           toast('🔄 Обновляю игру…');
