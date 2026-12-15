@@ -828,6 +828,7 @@ function startWork(idx, type, level, cost, secs){
     toast('Все очереди стройки заняты (' + S.queues.length + '/' + buildSlots() + ').' + hint);
     return;
   }
+  if (queueAt(idx)) { toast('Здесь уже идёт стройка — дождитесь завершения'); return; }
   pay(cost);
   S.queues.push({idx:idx, type:type, level:level, end: Date.now()+secs*1000, total: secs});
   log((level===1? 'Закладка: ' : 'Ремонтники у ') + B[type].name + (level>1? ' — улучшение до ур.'+level : ' (ур.1)') + '. Готово через ' + fmtBuildDur(secs) + '.', 'lwarn');
@@ -4341,7 +4342,6 @@ function refreshCity(){
         btns.appendChild(row);
       })(qi6);
     }
-    if (!buildMenuKey) return;
   }
 
   if (buildMenuKey){
