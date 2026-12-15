@@ -1,5 +1,5 @@
 // ============================================================
-// Golden Age — сервер для онлайн-режима
+// Летопись Королевства — сервер для онлайн-режима
 // Node.js, без внешних зависимостей. Запуск:
 //   GA_ADMIN_PASS=мойпароль node server.js     (порт 8087)
 //   GA_ADMIN_PASS=мойпароль node server.js 9000
@@ -46,9 +46,17 @@ const ADMIN_PASS = process.env.GA_ADMIN_PASS;
 if (!ADMIN_PASS) console.log('⚠ Админ-пароль не задан: GA_ADMIN_PASS=пароль node server.js — админ-API недоступно');
 
 const DATA_DIR = path.join(__dirname, 'data');
-// версия клиентского файла game.html (md5) — для автообновления клиентов
-let CLIENT_VER = 'none';
-try { CLIENT_VER = crypto.createHash('md5').update(fs.readFileSync(path.join(__dirname, 'game.html'))).digest('hex').slice(0, 8); } catch(e) {}
+// версия клиентского файла game.html (md5) — для автообновления клиентов.
+// Пересчитывается лениво (кэш 3 с): если перезалить game.html без перезапуска, версия всё равно обновится.
+let CLIENT_CACHE = { v: 'none', t: 0 };
+function getClientVer(){
+  const now = Date.now();
+  if (now - CLIENT_CACHE.t > 3000){
+    try { CLIENT_CACHE.v = crypto.createHash('md5').update(fs.readFileSync(path.join(__dirname, 'game.html'))).digest('hex').slice(0, 8); } catch(e) {}
+    CLIENT_CACHE.t = now;
+  }
+  return CLIENT_CACHE.v;
+}
 // ---------- ЮKassa: автоматическая оплата дукатов ----------
 // YK_SHOP_ID и YK_SECRET_KEY — из ЛК ЮKassa (Интеграция → Ключи API). Без них — только тестовый режим.
 // YK_API_URL — адрес API (по умолчанию боевой; для локальных тестов подменяется моком).
@@ -239,7 +247,7 @@ function serveStatic(res, data, type){
   res.end(data);
 }
 const MANIFEST_JSON = JSON.stringify({
-  name: 'Золотой Век', short_name: 'Golden Age', lang: 'ru',
+  name: 'Летопись Королевства', short_name: 'Летопись', lang: 'ru',
   start_url: '/', scope: '/', display: 'standalone',
   background_color: '#101a2a', theme_color: '#101a2a',
   icons: [
@@ -272,7 +280,7 @@ const server = http.createServer(async (req, res) => {
   try {
     // ---------- игра и PWA ----------
     if (req.method === 'GET' && (p === '/' || p === '/index.html' || p === '/game.html')){
-      try { return serveStatic(res, fs.readFileSync('./game.html'), 'text/html; charset=utf-8'); }
+      try { const gh = fs.readFileSync('./game.html'); return serveStatic(res, Buffer.from(gh.toString('utf8').replace(/__BUILD__/g, getClientVer())), 'text/html; charset=utf-8'); }
       catch(e){ return send(res, 404, { error: 'Игра не найдена: положите файл game.html рядом с server.js' }); }
     }
     if (req.method === 'GET' && p === '/manifest.json') return serveStatic(res, Buffer.from(MANIFEST_JSON), 'application/manifest+json');
@@ -282,7 +290,7 @@ const server = http.createServer(async (req, res) => {
 
     // ---------- база ----------
     if (req.method === 'GET' && p === '/api/health'){
-      return send(res, 200, { ok: true, name: 'Golden Age Server', version: 2, clientVersion: CLIENT_VER,
+      return send(res, 200, { ok: true, name: 'Летопись Королевства', version: 2, clientVersion: getClientVer(),
         players: Object.keys(players).length, chat: chat.length, admin: !!ADMIN_PASS });
     }
     if (req.method === 'POST' && p === '/api/sync'){
@@ -295,7 +303,7 @@ const server = http.createServer(async (req, res) => {
       pl.lastSeen = Date.now();
       // админ-сброс: не принимаем рейтинги, пока клиент не подтвердит обнуление
       if (pl.hardReset && !b.resetAck){
-        return send(res, 200, { ok: true, name: 'Golden Age Server', hardReset: true,
+        return send(res, 200, { ok: true, name: 'Летопись Королевства', hardReset: true,
           incoming: pl.incoming || null, lastRaid: pl.lastRaid || null });
       }
       if (pl.hardReset && b.resetAck) delete pl.hardReset;
@@ -343,12 +351,12 @@ const server = http.createServer(async (req, res) => {
       pl.updated = Date.now();
       players[k] = pl;
       savePlayers();
-      return send(res, 200, { ok: true, name: 'Golden Age Server',
+      return send(res, 200, { ok: true, name: 'Летопись Королевства',
         incoming: pl.incoming || null, lastRaid: pl.lastRaid || null,
         reinf: (pl.reinf && pl.reinf.length) ? pl.reinf : null,
         reinfOut: pl.reinfOut || null,
         lootIn: pl.lootIn || null,
-        clientVersion: CLIENT_VER,
+        clientVersion: getClientVer(),
         donateGrant: (function(){ const ds = clampInt(b.donateSeen, 0, 1e15) || 0; const arr = Object.values(donateDone).filter(g => g.city === pl.city && g.ts > ds); return arr.length ? arr.map(g => ({ ts: g.ts, ducats: g.ducats })) : null; })() });
     }
     if (req.method === 'GET' && p === '/api/leaderboard'){
@@ -412,7 +420,7 @@ const server = http.createServer(async (req, res) => {
         amount: { value: pack.price.toFixed(2), currency: 'RUB' },
         capture: true,
         confirmation: { type: 'redirect', return_url: GA_PUBLIC_URL + '/game.html' },
-        description: 'Golden Age: ' + pack.name,
+        description: 'Летопись Королевства: ' + pack.name,
         metadata: { city: pl.city, pack: b.pack }
       }, crypto.randomUUID());
       if (pay.status !== 200 || !pay.json || !pay.json.id) {
@@ -808,7 +816,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log('Golden Age Server v2 слушает http://localhost:' + PORT);
+  console.log('Летопись Королевства: сервер v2 слушает http://localhost:' + PORT);
   console.log('Данные: ' + DATA_DIR);
   if (!ADMIN_PASS) console.log('⚠ Админ-API отключено: перезапустите с GA_ADMIN_PASS=<пароль>');
 });

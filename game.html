@@ -3,8 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="gamebuild" content="__BUILD__">
 <meta name="theme-color" content="#101a2a">
-<title>Золотой Век — браузерная стратегия</title>
+<title>Летопись Королевства — браузерная стратегия</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; }
@@ -216,7 +217,7 @@
 
 <div id="startscreen">
   <div id="startbox">
-    <h2>⚔ Золотой Век ⚔</h2>
+    <h2>⚔ Летопись Королевства ⚔</h2>
     <div class="muted">Средневековая браузерная стратегия. Выберите свою фракцию — она определит судьбу вашего королевства:</div>
     <div class="frac" data-f="templars">
       <div class="emblem">🛡️</div>
@@ -240,7 +241,7 @@
 </div>
 
 <div id="app">
-  <h1>⚔ Золотой Век ⚔</h1>
+  <h1>⚔ Летопись Королевства ⚔</h1>
   <div class="sub" id="subtitle"></div>
 
   <div id="left">
@@ -1162,7 +1163,8 @@ function netSyncBody(){
     shieldUntil: S.shieldUntil||0, alliance: S.alliance||null,
     renameFrom: S.netRenameFrom || null, donateSeen: S.donateSeen || 0 };
 }
-var updShown = false, updTargetVer = null;
+var GAME_BUILD = '__BUILD__';
+var updShown = false, updTargetVer = null, updFirstSyncDone = false;
 function netSyncNow(cb){
   if (!S.net || !S.net.url || !S.cityName){ if (cb) cb(null); return; }
   fetchTO(S.net.url + '/api/sync', { method:'POST', headers:{ 'Content-Type':'application/json' },
@@ -1170,13 +1172,31 @@ function netSyncNow(cb){
     if (j.error){ if (cb) cb(j); return; }
     // автообновление: сервер сообщает актуальную версию клиента (game.html)
     if (j.clientVersion && j.clientVersion !== 'none'){
-      if (!S.clientVer){ S.clientVer = j.clientVersion; save(); }
-      else if (S.clientVer !== j.clientVersion && !updShown){
+      // автообновление: сравниваем build этой страницы с актуальной версией на сервере
+      var gb = (typeof GAME_BUILD === 'string' && /^[0-9a-f]{8}$/.test(GAME_BUILD)) ? GAME_BUILD : null;
+      var stale = (gb && gb !== j.clientVersion) || (!gb && S.clientVer && S.clientVer !== j.clientVersion);
+      console.log('UPD: clientVersion=' + j.clientVersion + ' gb=' + gb + ' GBtype=' + typeof GAME_BUILD + ' GBval=' + (typeof GAME_BUILD !== 'undefined' ? GAME_BUILD : 'undef') + ' stale=' + stale + ' firstSync=' + updFirstSyncDone + ' shown=' + updShown);
+      if (stale && !updShown){
         updShown = true; updTargetVer = j.clientVersion;
-        var um = document.getElementById('updmodal');
-        if (um) um.style.display = 'flex';
+        S.clientVer = j.clientVersion; save();
+        if (!updFirstSyncDone){
+          // при запуске обновляемся сами, без ожидания клика
+          console.log('UPD: авто-ветка — перезагрузка через 900 мс');
+          toast('🔄 Обновляю игру…');
+          try { if (navigator.serviceWorker) navigator.serviceWorker.getRegistrations().then(function(rs2){ rs2.forEach(function(r){ try{ r.unregister(); }catch(e){} }); }).catch(function(){}); } catch(e){}
+          try { if (window.caches && caches.keys) caches.keys().then(function(ks){ ks.forEach(function(k){ try{ caches.delete(k); }catch(e){} }); }).catch(function(){}); } catch(e){}
+          setTimeout(function(){ console.log('UPD: таймер сработал, перезагружаю'); try { if (location.protocol === 'https:' || location.protocol === 'http:'){ location.href = location.pathname + '?v=' + Date.now(); } else { location.reload(); } } catch(e){ console.log('UPD: ошибка перезагрузки ' + e); location.reload(); } }, 900);
+        } else {
+          console.log('UPD: показываю модалку обновления');
+          var um = document.getElementById('updmodal');
+          if (um) um.style.display = 'flex';
+        }
+      } else if (!stale && S.clientVer !== j.clientVersion){
+        console.log('UPD: страница уже актуальна — синхронизирую сейв');
+        S.clientVer = j.clientVersion; save();
       }
     }
+    updFirstSyncDone = true;
     S.pvpIncoming = (j.incoming && j.incoming.end > Date.now()) ? j.incoming : null;
     // админ-сброс: прогресс обнулён — игра начнётся заново
     if (j.hardReset){
@@ -1311,7 +1331,7 @@ function netConnect(skipName){
         shieldUntil: S.shieldUntil||0, alliance: S.alliance||null,
         renameFrom: S.netRenameFrom || null })
     }, 90000).then(function(r2){ return r2.json(); }).then(function(j2){
-      netStatus('✅ Сервер подключен: ' + (j.name || 'Golden Age Server'), true);
+      netStatus('✅ Сервер подключен: ' + (j.name || 'Летопись Королевства'), true);
       var nbx = document.getElementById('netbox');
       if (nbx) nbx.style.display = 'none';
       if (S.netRenameFrom){ delete S.netRenameFrom; }
