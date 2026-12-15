@@ -381,6 +381,16 @@
     </div>
   </div>
 </div>
+<div id="atk-modal" style="display:none; position:fixed; left:0; top:0; right:0; bottom:0; z-index:60; background:rgba(8,4,0,.55); align-items:center; justify-content:center">
+  <div style="background:linear-gradient(#2a1d0f,#180f06); border:2px solid #93712f; border-radius:10px; padding:16px; max-width:min(92vw,540px); color:#e8d9b5; box-shadow:0 8px 30px rgba(0,0,0,.6)">
+    <h4 style="margin:0 0 8px">⚔ Подтверждение похода</h4>
+    <div id="atk-modal-text" style="font-size:13px; line-height:1.5"></div>
+    <div style="display:flex; gap:8px; margin-top:12px">
+      <button id="atk-modal-go" class="gold" style="flex:1">⚔ В поход</button>
+      <button id="atk-modal-cancel" class="small" style="flex:0 0 auto; opacity:0.75">✕ Отмена</button>
+    </div>
+  </div>
+</div>
 <div id="adm-modal">
   <div class="box">
     <h4>🔐 Пароль администратора</h4>
@@ -1139,8 +1149,22 @@ function netAttack(city, coop){
   if (armyCount() === 0){ toast('Нет войска для набега'); return; }
   if (S.marches.length){ toast('Войско уже в походе'); return; }
   var ap = armyPower();
-  var b = confirm((coop ? '⚔ Групповой штурм на «' : '⚔ Набег на «') + city + '»?\nВойско выйдет в путь — до цели идти ~1 минута. Цель получит оповещение и успеет подготовиться.\n' + (coop ? 'До прибытия к штурму смогут присоединиться до 4 городов — на Карте появится кнопка «Присоединиться». Лут делится по вкладу войск.\n' : 'Прибыв, войско откроет штурм (сила ' + ap + ').\n') + 'Отменить нельзя. Выступаем?');
-  if (!b) return;
+  var atxt = (coop ? '⚔ Групповой штурм на «' : '⚔ Набег на «') + city + '»? Войско выйдет в путь — до цели идти ~1 минута. Цель получит оповещение и успеет подготовиться.<br>' + (coop ? 'До прибытия к штурму смогут присоединиться до 4 городов — на Карте появится кнопка «Присоединиться». Лут делится по вкладу войск.<br>' : 'Прибыв, войско откроет штурм (сила ' + ap + ').<br>') + 'Отменить нельзя. Выступаем?';
+  var am = document.getElementById('atk-modal');
+  var at = document.getElementById('atk-modal-text');
+  if (am && at){
+    at.innerHTML = atxt;
+    var mgo = document.getElementById('atk-modal-go');
+    var mcl = document.getElementById('atk-modal-cancel');
+    if (mgo) mgo.onclick = function(){ am.style.display = 'none'; netAttackGo(city, coop, ap); };
+    if (mcl) mcl.onclick = function(){ am.style.display = 'none'; };
+    am.style.display = 'flex';
+    return;
+  }
+  if (!confirm(atxt.replace(/<br>/g, ' '))) return;
+  netAttackGo(city, coop, ap);
+}
+function netAttackGo(city, coop, ap){
   netStatus('⏳ Отправляю ' + (coop ? 'штурм' : 'набег') + '…');
   fetchTO(S.net.url + '/api/attack', {
     method:'POST', headers:{ 'Content-Type':'application/json' },
