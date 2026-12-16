@@ -257,7 +257,7 @@ const clampInt = (v, min, max) => Math.max(min, Math.min(max, Math.round(Number(
 // ============================================================
 const ALLOW_ORIGIN = process.env.GA_ALLOW_ORIGIN || '*';
 const ALLOW_TEST_DONATE = process.env.GA_ALLOW_TEST_DONATE === '1';
-const ADMIN_TOKEN_TTL = 12 * 3600 * 1000;
+const ADMIN_TOKEN_TTL = 7 * 24 * 3600 * 1000;
 
 // Имя города: только буквы, цифры, пробел, . , ' - — без HTML и кавычек.
 // Это закрывает stored XSS на клиенте: сервер не принимает разметку.
@@ -905,6 +905,55 @@ const server = http.createServer(async (req, res) => {
     }
 
     // ---------- глобальная карта и PvP ----------
+    // ---------- награды клиента (подземелья, квесты) ----------
+    if (p === '/api/econ/grant' && req.method === 'POST'){
+      const b = await body(req);
+      const name = validName(b.city);
+      if (!name) return send(res, 400, { error: 'Не указан город' });
+      const pl = players[keyOf(name)];
+      if (!pl) return send(res, 404, { error: 'Город не найден' });
+      if (!ownerGuard(res, req, pl)) return;
+      if (!rateLimit(req, 'grant:' + keyOf(name), 6, 10000)) return send(res, 429, { error: 'Слишком часто' });
+      const t = cityTick(pl, Date.now());
+      let total = 0, applied = {};
+      for (const k of ['wood', 'stone', 'food', 'gold']){
+        let n = clampInt(b[k], 0, 8000);
+        if (!n) continue;
+        total += n;
+        if (total > 12000) n = Math.max(0, n - (total - 12000));
+        if (!n) continue;
+        t.res[k] = Math.min(cityCap(pl, k), (t.res[k] || 0) + n);
+        applied[k] = n;
+        }
+        saveFile();
+        return send(res, 200, { ok: true, applied: applied, res: t.res });
+    }
+
+    // ---------- облачное сохранение прогресса ----------
+    if (p === '/api/save'){
+      const q = new URL(req.url, 'http://x');
+      const b = (req.method === 'POST') ? await body(req) : {};
+      const name = validName(req.method === 'POST' ? b.city : q.searchParams.get('city'));
+      if (!name) return send(res, 400, { error: 'Не указан город' });
+      const pl = players[keyOf(name)];
+      if (!pl) return send(res, 404, { error: 'Город не найден — сначала подключитесь' });
+      if (!ownerGuard(res, req, pl)) return;
+      const dir = path.join(DATA_DIR, 'saves');
+      const file = path.join(dir, keyOf(name) + '.json');
+      if (req.method === 'POST'){
+        const data = (typeof b.data === 'string') ? b.data : JSON.stringify(b.data || {});
+        if (data.length > 600000) return send(res, 413, { error: 'Слишком большое сохранение' });
+        try { JSON.parse(data); } catch(e){ return send(res, 400, { error: 'Это не JSON' }); }
+        fs.mkdirSync(dir, { recursive: true });
+        const tmp = file + '.tmp';
+        fs.writeFileSync(tmp, data);
+        fs.renameSync(tmp, file);
+        return send(res, 200, { ok: true, bytes: data.length, at: Date.now() });
+      }
+      if (!fs.existsSync(file)) return send(res, 404, { error: 'На сервере нет сохранения для этого города' });
+      return send(res, 200, { ok: true, data: fs.readFileSync(file, 'utf8'), at: fs.statSync(file).mtimeMs });
+    }
+
     // ---------- этап 2b: город на сервере ----------
     if (p === '/api/city' || p === '/api/city/build' || p === '/api/econ' || p === '/api/econ/build'){
       const b = (req.method === 'POST') ? await body(req) : {};
@@ -1207,7 +1256,7 @@ const server = http.createServer(async (req, res) => {
 
     // ---------- админ ----------
     if (req.method === 'POST' && p === '/api/admin/login'){
-      if (!rateLimit(req, 'adminlogin', 5, 60000)) return send(res, 429, { error: 'Слишком много попыток входа' });
+      if (!rateLimit(req, 'adminlogin', 10, 60000)) return send(res, 429, { error: 'Слишком много попыток входа — подождите минуту' });
       const b = await body(req);
       if (!ADMIN_PASS) return send(res, 503, { error: 'На сервере не задан GA_ADMIN_PASS' });
       const a = Buffer.from(String(b.password || ''));

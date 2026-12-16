@@ -762,7 +762,7 @@ function armyPower(){
   if (comp && comp.army) p *= (1+comp.army);
   var ring = equipItem('ring');
   if (ring && ring.army) p *= (1+ring.army);
-  return Math.round(p * FACTIONS[S.faction].armyMul);
+  return Math.round(p * FACTIONS[S.faction].armyMul * repMul());
 }
 function prodMul(k){
   var f = FACTIONS[S.faction];
@@ -770,7 +770,7 @@ function prodMul(k){
   if (k==='food') m = f.foodMul;
   else if (k==='gold') m = f.goldMul;
   // репутация: каждая 5 единиц сверх/ниже нормы 50 — ±1% добычи
-  m *= 1 + (S.rep-50)/500;
+  m *= (1 + (S.rep||0)/500) * 2 / 2;   // репутация: ±20%
   var comp = activeComp();
   if (comp && comp.prod) m *= (1+comp.prod);
   return m;
@@ -813,6 +813,37 @@ function gain(k, n){
   if (!n) return;
   var cap = resCap(k);
   S.res[k] = Math.max(S.res[k], Math.min(cap, (S.res[k]||0) + n));
+  // Серверная экономика: локальное начисление затрётся при следующем sync,
+  // поэтому награду (подземелья, квесты) отправляем на сервер отдельно.
+  if (S.net && S.net.cityOn && (k === 'wood' || k === 'stone' || k === 'food' || k === 'gold')){
+    S.lootPending = S.lootPending || {};
+    S.lootPending[k] = (S.lootPending[k] || 0) + n;
+    flushLoot();
+  }
+}
+// отправка накопленной награды на сервер (не чаще раза в 4 с)
+function flushLoot(){
+  if (!(S.net && S.net.cityOn && S.net.url)) return;
+  if (!S.lootPending) return;
+  var keys = Object.keys(S.lootPending);
+  if (!keys.length) return;
+  var now = Date.now();
+  if (S.lootNextTry && now < S.lootNextTry) return;
+  var pack = {}; keys.forEach(function(k){ if (S.lootPending[k] > 0) pack[k] = Math.min(8000, Math.round(S.lootPending[k])); });
+  if (!Object.keys(pack).length){ S.lootPending = {}; return; }
+  S.lootNextTry = now + 4000;
+  pack.city = S.cityName;
+  fetchTO(S.net.url + '/api/econ/grant', {
+    method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(pack)
+  }, 15000).then(function(r){ return r.json(); }).then(function(j){
+    if (j && j.ok){
+      Object.keys(pack).forEach(function(k){
+        if (k === 'city') return;
+        S.lootPending[k] = Math.max(0, (S.lootPending[k] || 0) - (pack[k] || 0));
+      });
+      if (j.res){ S.res.gold = j.res.gold; S.res.food = j.res.food; S.res.wood = j.res.wood; S.res.stone = j.res.stone; }
+    } else { S.lootNextTry = 0; }
+  }).catch(function(){ S.lootNextTry = 0; });
 }
 
 // ==================== ПОСТРОЙКА ====================
@@ -1013,7 +1044,15 @@ function towersPower(){
 }
 
 // ==================== СЛУЧАЙНЫЕ СОБЫТИЯ ====================
-function clampRep(v){ return Math.max(0, Math.min(100, v)); }
+function clampRep(v){ return Math.max(-100, Math.min(100, v)); }
+// Репутация: ±20% к производству и силе армии на краях шкалы.
+function repMul(){ return 1 + clampRep(S.rep || 0) / 500; }
+function repLabel(){
+  var r = clampRep(S.rep || 0), m = Math.round((repMul()-1)*100);
+  var mood = r >= 50 ? 'уважаемый правитель' : r >= 10 ? 'доброе имя' : r > -10 ? 'нейтрально'
+           : r > -50 ? 'дурная слава' : 'проклятый тиран';
+  return { r: r, m: m, mood: mood };
+}
 var EVENTS = [
   { title:'⛏ Серебряная жила',
     text:'Старый шахтёр шепчет: «Нашёл жилу серебра под северным склоном, господин. Разработаем? Гарантирую камень и звонкую монету… если жилу не обрушит».',
@@ -1220,6 +1259,9 @@ function netAttackGo(city, coop, ap){
   }, 90000).then(function(r){ return r.json(); }).then(function(j){
     if (j.error){ toast(j.error); netStatus('❌ ' + j.error); return; }
     S.marches.push({ city: city, end: Date.now() + (j.eta || 60000), ap: ap, pvp: true, coop: !!coop });
+    var repBefore = S.rep || 0;
+    S.rep = clampRep(repBefore - (coop ? 8 : 5));
+    log('⚖ Набег на «' + city + '»: репутация ' + repBefore + ' → ' + S.rep + (S.rep < 0 ? ' (дурная слава!)' : ''), 'lwarn');
     log(coop
       ? '⚔ Групповой штурм объявлен: «' + city + '». Участников пока 1/5 — союзники могут присоединиться на Карте до прибытия войска'
       : '⚔ Войско вышло на «' + city + '» — прибытие через ~1 минуту. Цель оповещена!', 'lgold');
@@ -1292,6 +1334,17 @@ function applyRestore(sv){
 // Сервер — хозяин города: клетки, уровни, очередь и ресурсы приходят оттуда.
 function adoptServerCity(city){
   if (!city || !city.cells) return;
+  // ЗАЩИТА ОТ ПОТЕРИ ПРОГРЕССА: если сервер присылает пустой город (новый деплой,
+  // стёртый диск Render), а локально город застроен — не затираем его.
+  var srvLvl = 0, srvN = 0, locLvl = 0, locN = 0;
+  for (var sk in city.cells){ srvN++; srvLvl += (city.cells[sk].level || 1); }
+  if (S.cells) for (var lk in S.cells){ locN++; locLvl += (S.cells[lk].level || 1); }
+  if (!S.net.forceAdopt && srvN <= 1 && (locN > 1 || locLvl > 2)){
+    try { localStorage.setItem('gak_save2_prev', localStorage.getItem('gak_save2') || ''); } catch(e){}
+    S.net.adoptBlocked = true;
+    log('⚠ Сервер прислал пустой город — ваш прогресс не тронут. Копия сохранена, вернуть можно кнопкой «Вернуть локальный прогресс».', 'lwarn');
+    return;
+  }
   if (!S.net) S.net = {};
   S.net.cityOn = true;
   var cells = {};
@@ -1301,6 +1354,13 @@ function adoptServerCity(city){
   }
   S.cells = cells;
   for (var r in city.res) S.res[r] = city.res[r];
+  // награда, которую сервер ещё не подтвердил, показываем поверх
+  if (S.lootPending){
+    for (var pk in S.lootPending){
+      if (S.lootPending[pk] > 0) S.res[pk] = (S.res[pk] || 0) + S.lootPending[pk];
+    }
+    flushLoot();
+  }
   S.srvRate = city.rate || null;      // добыча в минуту с сервера
   S.queues = [];
   if (city.q){
@@ -3172,7 +3232,9 @@ function drawBuilding(c, r, type, level, underConstruction, prog){
     var km = KSPR_META[kkey];
     var dw = kimg.width, dh = kimg.height;
     // основание спрайта — на южном углу клетки (иначе здание «парит» на полклетки выше)
-    ctx.drawImage(kimg, bx - dw/2, by + TH/2 - dh, dw, dh);
+    // лесопилка была крупнее казармы — приводим к общему масштабу
+    var sc = (type === 'sawmill') ? 0.84 : 1;
+    ctx.drawImage(kimg, bx - dw*sc/2, by + TH/2 - dh*sc, dw*sc, dh*sc);
     ctx.restore(); return;
   }
 
@@ -4097,6 +4159,54 @@ function drawWallGate(mx, my, ux, uy, nx, ny){
   ctx.lineTo(oR.x, oR.y - h - 22); ctx.closePath(); ctx.fill();
 }
 
+// Угловая башня: пока не построена — руина, после постройки — круглая башня
+// с шатровой крышей, заметно отличающаяся от зубчатой стены.
+function drawWallTowerCell(key, bx, by){
+  var cell = (typeof S !== 'undefined' && S && S.cells) ? S.cells[key] : null;
+  var built = !!(cell && cell.type === 'wall');
+  if (built){
+    var lvl = cell.level || 1;
+    var h = 32 + lvl * 5;
+    roundTower(bx, by, 15, h, '#b6a88a', '#9a8c6f');
+    conicRoof(bx, by - h, 17, 16, '#8c4a34', '#6d3626');
+    flagAnim(bx, by - h - 16 - 12, '#d84a3a');
+    // бойницы
+    ctx.fillStyle = 'rgba(30,22,12,0.7)';
+    ctx.fillRect(bx - 3, by - h * 0.62, 3, 8);
+    ctx.fillRect(bx + 5, by - h * 0.55, 3, 8);
+    return;
+  }
+  // руина: обломок стены, выщербленный верх и камни вокруг
+  var hh = 20;
+  ctx.fillStyle = '#8f8468';
+  ctx.beginPath();
+  ctx.moveTo(bx - 16, by);
+  ctx.lineTo(bx - 16, by - hh);
+  ctx.lineTo(bx - 8, by - hh - 5);
+  ctx.lineTo(bx - 2, by - hh + 3);
+  ctx.lineTo(bx + 4, by - hh - 6);
+  ctx.lineTo(bx + 10, by - hh + 2);
+  ctx.lineTo(bx + 16, by - hh - 4);
+  ctx.lineTo(bx + 16, by);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(50,40,26,0.35)'; ctx.lineWidth = 1; ctx.stroke();
+  // тёмная брешь внутри
+  ctx.fillStyle = 'rgba(28,22,14,0.55)';
+  ctx.beginPath();
+  ctx.moveTo(bx - 6, by); ctx.lineTo(bx - 4, by - hh + 4);
+  ctx.lineTo(bx + 5, by - hh + 6); ctx.lineTo(bx + 7, by);
+  ctx.closePath(); ctx.fill();
+  // обломки
+  ctx.fillStyle = '#a2977c';
+  for (var i = 0; i < 5; i++){
+    var a2 = hash2(i, key.length, 53) * Math.PI * 2;
+    var rx = bx + Math.cos(a2) * (10 + i * 3);
+    var ry = by + Math.sin(a2) * (4 + i * 1.5) + 3;
+    ctx.beginPath(); ctx.ellipse(rx, ry, 4 + (i % 2), 2.4, 0, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
 // ==================== КАМЕНОЛОМНЯ ====================
 // Своя отрисовка вместо спрайта шахты: открытый карьер с террасами,
 // штабелем тёсаного камня и журавлём. Палитра — как у остальных построек.
@@ -4407,14 +4517,14 @@ function draw(){
   draws.push({ d: -1e6, fn: function(){
     drawWallSide(WC.N, WC.E, true);
     drawWallSide(WC.W, WC.N, true);
-    drawWallTower(T_N.x, T_N.y, 17, wtH);
+    drawWallTowerCell('0_0', T_N.x, T_N.y);
   }});
   draws.push({ d: 1e6, fn: function(){
     drawWallSide(WC.E, WC.S, false);
     drawWallSide(WC.S, WC.W, false);
-    drawWallTower(T_E.x, T_E.y, 17, wtH);
-    drawWallTower(T_W.x, T_W.y, 17, wtH);
-    drawWallTower(T_S.x, T_S.y, 17, wtH);
+    drawWallTowerCell('14_0', T_E.x, T_E.y);
+    drawWallTowerCell('0_14', T_W.x, T_W.y);
+    drawWallTowerCell('14_14', T_S.x, T_S.y);
     // ворота — по центру нижней стены, корпус вынесен наружу за линию стены,
     // чтобы не накрывать клетки стройки во дворе
     var gmx = WC.S.x + (WC.W.x - WC.S.x)*0.5, gmy = WC.S.y + (WC.W.y - WC.S.y)*0.5;
@@ -4720,6 +4830,30 @@ function stopZoomAnim(){ zoomAnim = null; }
 // ==================== UI ====================
 var tab = 'city';
 var selKey = null;
+// ☁ Облачное сохранение: полный сейв города на сервере
+function cloudSave(){
+  if (!(S.net && S.net.url)){ toast('Сначала подключите сервер'); return; }
+  fetchTO(S.net.url + '/api/save', {
+    method:'POST', headers:{ 'Content-Type':'application/json' },
+    body: JSON.stringify({ city: S.cityName || 'Город безымянный', data: localStorage.getItem('gak_save2') || '' })
+  }, 60000).then(function(r){ return r.json(); }).then(function(j){
+    if (j.error){ toast('❌ ' + j.error); return; }
+    toast('☁ Сохранено на сервер (' + Math.round((j.bytes||0)/1024) + ' КБ)');
+    log('☁ Прогресс сохранён на сервере', 'lgood');
+  }).catch(function(){ toast('Сервер недоступен'); });
+}
+function cloudRestore(){
+  if (!(S.net && S.net.url)){ toast('Сначала подключите сервер'); return; }
+  if (!confirm('Заменить текущий прогресс сохранением с сервера?')) return;
+  fetchTO(S.net.url + '/api/save?city=' + encodeURIComponent(S.cityName || ''), { method:'GET' }, 60000)
+    .then(function(r){ return r.json(); }).then(function(j){
+      if (j.error){ toast('❌ ' + j.error); return; }
+      try { JSON.parse(j.data); } catch(e){ toast('Повреждённое сохранение'); return; }
+      localStorage.setItem('gak_save2', j.data);
+      toast('☁ Загружено с сервера — перезапуск');
+      setTimeout(function(){ location.reload(); }, 700);
+    }).catch(function(){ toast('Сервер недоступен'); });
+}
 function exportSave(){
   try {
     var data = localStorage.getItem('gak_save2') || '{}';
@@ -4907,7 +5041,11 @@ function cityTick(){
     hv[j5].textContent = (S.potionsInv[pid]||0) ? ' ×' + S.potionsInv[pid] : '';
   }
   var ah = document.getElementById('ahline');
-  if (ah) ah.textContent = '⚔ Найм войск: ' + armyCount() + ' из ' + troopCap() + ' (сила ' + armyPower() + ')';
+  if (ah){
+    var rl = repLabel();
+    ah.textContent = '⚔ Найм войск: ' + armyCount() + ' из ' + troopCap() + ' (сила ' + armyPower() + ')' +
+      ' • ⚖ Репутация: ' + rl.r + ' (' + (rl.m >= 0 ? '+' : '') + rl.m + '% к силе и добыче, ' + rl.mood + ')';
+  }
   var st = document.getElementById('storedline');
   if (st && selKey && S.cells[selKey] && B[S.cells[selKey].type].prod){
     var cc2 = S.cells[selKey];
@@ -5154,12 +5292,31 @@ function refreshCity(){
   expB.onclick = exportSave; btns.appendChild(expB);
   var impB = document.createElement('button'); impB.className='small'; impB.textContent='📥 Загрузить сейв';
   impB.onclick = importSave; btns.appendChild(impB);
+  var csB = document.createElement('button'); csB.className='small'; csB.textContent='☁ Сохранить на сервер';
+  csB.onclick = cloudSave; btns.appendChild(csB);
+  var crB = document.createElement('button'); crB.className='small'; crB.textContent='☁ Взять с сервера';
+  crB.onclick = cloudRestore; btns.appendChild(crB);
+  // откат, если сервер прислал пустой город и перезаписал локальный
+  try {
+    if (localStorage.getItem('gak_save2_prev')){
+      var rvB = document.createElement('button'); rvB.className='small';
+      rvB.textContent = '↩ Вернуть локальный прогресс';
+      rvB.onclick = function(){
+        var prev = localStorage.getItem('gak_save2_prev');
+        if (!prev) return;
+        localStorage.setItem('gak_save2', prev);
+        toast('↩ Прогресс восстановлен — перезапуск');
+        setTimeout(function(){ location.reload(); }, 600);
+      };
+      btns.appendChild(rvB);
+    }
+  } catch(e){}
 }
 
 function refreshArmy(){
   var body = document.getElementById('armybody');
   var btns = document.getElementById('armybtns');
-  body.innerHTML = '⚔ Войско: ' + armyCount() + ' из ' + troopCap() + ' • Сила: <b style="color:#ffe9a8">' + armyPower() + '</b> • 🛡 Башни: +' + towersPower() + '<br><span class="cost">Следующая волна разбойников: сила ' + raidPower() + '</span>';
+  body.innerHTML =        '⚔ Войско: ' + armyCount() + ' из ' + troopCap() + ' • Сила: <b style="color:#ffe9a8">' + armyPower() + '</b> • 🛡 Башни: +' + towersPower() + ' • ⚖ ' + repLabel().r + '<br><span class="cost">Следующая волна разбойников: сила ' + raidPower() + '</span>';
   btns.innerHTML = '';
   Object.keys(UNITS).forEach(function(u){
     var un = UNITS[u];
