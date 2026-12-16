@@ -1147,6 +1147,12 @@ function autoConnect(){
 })();
 function fetchTO(u, opt, ms){
   // fetch с таймаутом: спящий Render может отвечать до минуты — нужно показать статус и не ждать вечно
+  opt = opt || {};
+  // v3: секрет устройства — сервер по нему отличает владельца города от чужого браузера
+  if (typeof S !== 'undefined' && S && S.net && S.net.token){
+    opt.headers = opt.headers || {};
+    if (!opt.headers['X-City-Token'] && !opt.headers['x-city-token']) opt.headers['X-City-Token'] = S.net.token;
+  }
   if (typeof AbortController !== 'undefined'){
     var ac = new AbortController(); opt = opt || {}; opt.signal = ac.signal;
     var t = setTimeout(function(){ try{ ac.abort(); }catch(e){} }, ms || 90000);
@@ -1255,7 +1261,14 @@ function netSyncNow(cb){
   if (!S.net || !S.net.url || !S.cityName){ if (cb) cb(null); return; }
   fetchTO(S.net.url + '/api/sync', { method:'POST', headers:{ 'Content-Type':'application/json' },
     body: JSON.stringify(netSyncBody()) }, 30000).then(function(r){ return r.json(); }).then(function(j){
-    if (j.error){ if (cb) cb(j); return; }
+    if (j.token && S.net){ S.net.token = j.token; }          // v3: запоминаем секрет устройства
+    if (j.error){
+      if (j.code === 'not_owner'){
+        log('⚠ Этот город привязан к другому устройству. Играйте с того браузера, где он создан, или смените имя города.', 'lbad');
+        toast('⚠ Город привязан к другому устройству');
+      }
+      if (cb) cb(j); return;
+    }
     applyRestore(j.saved);
     // автообновление: сервер сообщает актуальную версию клиента (game.html)
     if (j.clientVersion && j.clientVersion !== 'none'){
@@ -1419,6 +1432,8 @@ function netConnect(skipName){
         shieldUntil: S.shieldUntil||0, alliance: S.alliance||null,
         renameFrom: S.netRenameFrom || null })
     }, 90000).then(function(r2){ return r2.json(); }).then(function(j2){
+      if (j2.token && S.net){ S.net.token = j2.token; save(); }
+      if (j2.error){ netStatus('❌ ' + j2.error); return; }
       netStatus('✅ Сервер подключен: ' + (j.name || 'Летопись Королевства'), true);
       var nbx = document.getElementById('netbox');
       if (nbx) nbx.style.display = 'none';
@@ -5113,10 +5128,10 @@ function sendChat(){
   }
   if (!(S.net && S.net.url)){ toast('Чат работает только при подключённом сервере'); return; }
   inp.value = '';
-  fetch(S.net.url + '/api/chat', {
+  fetchTO(S.net.url + '/api/chat', {
     method:'POST', headers:{ 'Content-Type':'application/json' },
     body: JSON.stringify({ city: S.cityName || 'Город безымянный', text: text })
-  }).then(function(r){ return r.json(); }).then(function(j){
+  }, 30000).then(function(r){ return r.json(); }).then(function(j){
     if (j.error) toast(j.error);
     pullChat();
   }).catch(function(){ toast('Сервер недоступен'); });
@@ -5215,10 +5230,10 @@ function renderAlliance(body){
 }
 function allAction(path, payload, okMsg){
   if (!(S.net && S.net.url)) return;
-  fetch(S.net.url + path, {
+  fetchTO(S.net.url + path, {
     method:'POST', headers:{ 'Content-Type':'application/json' },
     body: JSON.stringify(Object.assign({ city: S.cityName || 'Город безымянный' }, payload))
-  }).then(function(r){ return r.json(); }).then(function(j){
+  }, 30000).then(function(r){ return r.json(); }).then(function(j){
     if (j.error){ toast(j.error); return; }
     if (path === '/api/alliance/leave') S.alliance = null;
     if (j.alliance) S.alliance = j.alliance;
