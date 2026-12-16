@@ -16,13 +16,14 @@
   }
   #app { max-width: 1600px; margin: 0 auto; }
   #left { position: relative; }
+  #cv { width: 100%; max-width: 1500px; height: auto; display: block; }
   h1 {
     width: 100%; text-align: center; font-size: 26px; letter-spacing: 3px;
     color: #f0c96a; text-shadow: 0 2px 6px #000, 0 0 18px rgba(240,201,106,0.35);
     margin-bottom: 2px; font-variant: small-caps;
   }
   .sub { width: 100%; text-align: center; color: #9c8657; font-size: 13px; margin-bottom: 10px; }
-  #left { flex: 0 0 1500px; }
+  #left { flex: 1 1 auto; min-width: 0; }
   #cv { max-width:100%; height:auto; }
   #right {
     position: absolute; left: 0; right: 0; bottom: 0; top: auto; height: 340px; width: auto; max-width: none;
@@ -527,8 +528,8 @@ var KSPR_IMG = {};
 var W = cv.width, H = cv.height;
 
 var RES = ['wood','stone','food','gold'];
-var RIC = {wood:'🪵', stone:'🪨', food:'🌾', gold:'💰'};
-var RNM = {wood:'Дерево', stone:'Камень', food:'Провизия', gold:'Золото'};
+var RIC = {wood:'🪵', stone:'🪨', food:'🌾', gold:'💰', gems:'💎'};
+var RNM = {wood:'Дерево', stone:'Камень', food:'Провизия', gold:'Золото', gems:'Кристаллы'};
 
 var FACTIONS = {
   templars: { name:'Орден Тамплиеров', armyMul:1.15, foodMul:1, goldMul:1, icon:'🛡️' },
@@ -554,11 +555,11 @@ var B = {
     cost: l=>({wood:100*l, stone:60*l, gold:20*l}), max:30, time: s=>18+s*9 },
   healer: { name:'Палатка целителя', desc:'Варит зелья: целебные, боевые и оборонительные. Уровень открывает грейды.', prod:null,
     cost: l=>({wood:90*l, stone:40*l, gold:50*l}), max:30, time: s=>18+s*9 },
-  barracks: { name:'Казармы', desc:'Вмещает войско. Уровень повышает силу отрядов.',
+  barracks: { name:'Казармы', desc:'Вмещает войско: +6 к пределу за уровень. Уровень повышает силу отрядов.',
     cost: l=>({wood:100*l, stone:80*l, food:40*l}), max:30, time: s=>22+s*10 },
   scouts: { name:'Лагерь разведчиков', desc:'Разведка соседних поселений и набеги. Уровень повышает шансы разведки.', prod:null,
     cost: l=>({wood:120*l, gold:80*l}), max:30, time: s=>20+s*10 },
-  house: { name:'Жилые дома', desc:'Жители города: +5 к лимиту войска за уровень.',
+  house: { name:'Жилые дома', desc:'Жители города: +5 к пределу войска за уровень (складывается с казармами).',
     cost: l=>({wood:50*l, stone:25*l}), max:30, time: s=>12+s*6 },
   wall: { name:'Оборонительная башня', desc:'Стреляет по разбойникам: +40 силы обороны за уровень.',
     cost: l=>({stone:110*l, wood:40*l, gold:30*l}), max:30, time: s=>25+s*12 }
@@ -578,8 +579,7 @@ var SLOTS = [
   {c:13,r:9,t:'quarry'}, {c:13,r:11,t:'quarry'}, {c:11,r:11,t:'quarry'}, {c:11,r:9,t:'quarry'}, {c:9,r:11,t:'quarry'},
   {c:1,r:9,t:'farm'}, {c:3,r:9,t:'farm'}, {c:1,r:11,t:'farm'}, {c:3,r:11,t:'farm'}, {c:3,r:13,t:'farm'},
   {c:11,r:1,t:'barracks'}, {c:11,r:3,t:'barracks'}, {c:13,r:3,t:'barracks'}, {c:9,r:1,t:'barracks'},
-  {c:1,r:1,t:'wall'}, {c:13,r:1,t:'wall'}, {c:1,r:13,t:'wall'}, {c:13,r:13,t:'wall'},
-  {c:7,r:1,t:'wall'}, {c:7,r:13,t:'wall'}
+  {c:0,r:0,t:'wall'}, {c:0,r:14,t:'wall'}, {c:14,r:0,t:'wall'}, {c:14,r:14,t:'wall'}
 ];
 function slotAt(c,r){ for (var i=0;i<SLOTS.length;i++){ var s=SLOTS[i]; if (s.c===c && s.r===r) return s; } return null; }
 // перекрыт ли слот спрайтом более глубокого (ближе к зрителю) здания?
@@ -744,11 +744,15 @@ function thLevel(){
 }
 function maxLevel(type){ return type==='townhall' ? B.townhall.max : Math.min(B[type].max, thLevel()); }
 function troopCap(){
-  var houses = 0;
-  for (var k in S.cells) if (S.cells[k].type==='house') houses += S.cells[k].level;
-  var barracks = null;
-  for (var k2 in S.cells) if (S.cells[k2].type==='barracks') barracks = S.cells[k2];
-  return (barracks? barracks.level*6:0) + houses*5 + 5;
+  // Предел войска — СУММА по всем постройкам, которые его дают:
+  // каждый дом и каждая казарма складываются, а не «одна лучшая».
+  var cap = 5;                                  // базовый лагерь
+  for (var k in S.cells){
+    var c = S.cells[k];
+    if (c.type === 'house') cap += c.level * 5;
+    else if (c.type === 'barracks') cap += c.level * 6;
+  }
+  return cap;
 }
 function armyCount(){ return S.army.inf + S.army.cav + S.army.mage + S.army.treb; }
 function armyPower(){
@@ -771,8 +775,19 @@ function prodMul(k){
   if (comp && comp.prod) m *= (1+comp.prod);
   return m;
 }
-function canAfford(cost){ for (var k in cost) if ((S.res[k]||0)<cost[k]) return false; return true; }
-function pay(cost){ for (var k in cost) S.res[k] = Math.max(0, (S.res[k]||0) - cost[k]); }
+function canAfford(cost){
+  for (var k in cost){
+    var have = (k === 'gems') ? (S.gems||0) : (S.res[k]||0);
+    if (have < cost[k]) return false;
+  }
+  return true;
+}
+function pay(cost){
+  for (var k in cost){
+    if (k === 'gems') S.gems = Math.max(0, (S.gems||0) - cost[k]);
+    else S.res[k] = Math.max(0, (S.res[k]||0) - cost[k]);
+  }
+}
 function costStr(cost){ return Object.keys(cost).map(k=>cost[k]+' '+RIC[k]).join(', '); }
 function prodPerMin(type, level){
   var p = B[type].prod; if (!p) return {};
@@ -807,7 +822,9 @@ function buildSlots(){ return Math.min(4, S.buildSlots||1); }
 function buildTimeSec(level){
   // ур.1-5: 1..5 минут; с ур.6 — дольше 5 минут; ур.30 — 28 дней
   if (level <= 5) return level*60;
-  return Math.round(300 * Math.pow(1.4331, level-5));
+  // с 6-го уровня рост плавный: ур.10 ≈ 13 мин, ур.20 ≈ 1.6 ч, ур.30 ≈ 12 ч
+  // долгая прогрессия: ур.10 ≈ 22 мин, ур.20 ≈ 7.5 ч, ур.30 ≈ 6.3 дня
+  return Math.min(604800, Math.round(300 * Math.pow(1.35, level-5)));
 }
 function fmtBuildDur(secs){
   if (secs < 60) return secs + ' с';
@@ -829,6 +846,20 @@ function startWork(idx, type, level, cost, secs){
     return;
   }
   if (queueAt(idx)) { toast('Здесь уже идёт стройка — дождитесь завершения'); return; }
+  // Экономикой владеет сервер: отправляем команду, локально ничего не списываем
+  if (S.net && S.net.cityOn && S.net.url){
+    var pr = String(idx).split('_');
+    fetchTO(S.net.url + '/api/city/build', {
+      method:'POST', headers:{ 'Content-Type':'application/json' },
+      body: JSON.stringify({ city: S.cityName || 'Город безымянный', c: +pr[0], r: +pr[1], type: type })
+    }, 30000).then(function(r){ return r.json(); }).then(function(j){
+      if (j.error){ toast(j.error); return; }
+      if (j.city) adoptServerCity(j.city);
+      log('🏗 Сервер принял стройку: ' + B[type].name + (level>1? ' → ур.'+level : ''), 'lwarn');
+      refreshUI(); save();
+    }).catch(function(){ toast('Сервер недоступен — стройка не началась'); });
+    return;
+  }
   pay(cost);
   S.queues.push({idx:idx, type:type, level:level, end: Date.now()+secs*1000, total: secs});
   log((level===1? 'Закладка: ' : 'Ремонтники у ') + B[type].name + (level>1? ' — улучшение до ур.'+level : ' (ур.1)') + '. Готово через ' + fmtBuildDur(secs) + '.', 'lwarn');
@@ -857,6 +888,7 @@ function speedUpGems(qi){
   refreshUI(); save();
 }
 function finishWork(){
+  if (S.net && S.net.cityOn) return;   // стройку завершает сервер
   var done = false;
   for (var i = S.queues.length-1; i >= 0; i--){
     var q = S.queues[i];
@@ -875,7 +907,7 @@ function finishWork(){
 var UNITS = {
   inf:  { name:'Мечник', icon:'⚔️', power:8,  cost:{gold:10, food:5},  req:1, desc:'Дешёвая основа войска' },
   mage: { name:'Лучник', icon:'🏹', power:22, cost:{gold:40, food:15}, req:2, desc:'Дальний бой — знатный стрелок' },
-  cav:  { name:'Всадник', icon:'🐎', power:15, cost:{gold:25, food:10}, req:3, desc:'Быстрый и сильный' },
+  cav:  { name:'Всадник', icon:'🐎', power:30, cost:{gold:45, food:18}, req:3, desc:'Тяжёлая конница — сильнее лучника' },
   treb: { name:'Требушет', icon:'🎯', power:40, cost:{gold:50, wood:60, stone:60}, req:4, desc:'Осадная машина' }
 };
 // Ранги войск: 1-й — базовый, 10-й — максимум (каждый ранг даёт +12% к силе).
@@ -1197,7 +1229,7 @@ function netAttackGo(city, coop, ap){
   }).catch(function(){ toast('Сервер недоступен'); netStatus('❌ Сервер не отвечает'); });
 }
 function netSyncBody(){
-  return { city: S.cityName || 'Город безымянный', heroLvl: S.hero.lvl, dungeon: S.dungeon,
+  return { city: S.cityName || 'Город безымянный', claim: true, heroLvl: S.hero.lvl, dungeon: S.dungeon,
     wave: S.wave||0, rep: S.rep||0, endlessBest: S.endlessBest||0, dukats: S.dukats||0,
     armyPower: armyPower(), wall: thLevel(), gold: S.res.gold||0, food: S.res.food||0,
     shieldUntil: S.shieldUntil||0, alliance: S.alliance||null,
@@ -1257,11 +1289,40 @@ function applyRestore(sv){
     save();
   } catch(e){ console.log('RESTORE err ' + e); }
 }
+// Сервер — хозяин города: клетки, уровни, очередь и ресурсы приходят оттуда.
+function adoptServerCity(city){
+  if (!city || !city.cells) return;
+  if (!S.net) S.net = {};
+  S.net.cityOn = true;
+  var cells = {};
+  for (var k in city.cells){
+    var c0 = city.cells[k];
+    cells[k] = { type: c0.type, level: c0.level, stored: { wood: 0, stone: 0, food: 0, gold: 0 } };
+  }
+  S.cells = cells;
+  for (var r in city.res) S.res[r] = city.res[r];
+  S.srvRate = city.rate || null;      // добыча в минуту с сервера
+  S.queues = [];
+  if (city.q){
+    S.queues.push({ idx: city.q.c + '_' + city.q.r, type: city.q.type, level: city.q.target,
+      end: city.q.end, total: Math.max(1, Math.round((city.q.end - Date.now()) / 1000)) });
+  }
+}
 function netSyncNow(cb){
   if (!S.net || !S.net.url || !S.cityName){ if (cb) cb(null); return; }
   fetchTO(S.net.url + '/api/sync', { method:'POST', headers:{ 'Content-Type':'application/json' },
     body: JSON.stringify(netSyncBody()) }, 30000).then(function(r){ return r.json(); }).then(function(j){
-    if (j.token && S.net){ S.net.token = j.token; }          // v3: запоминаем секрет устройства
+    if (j.token && S.net){ S.net.token = j.token; save(); }   // v3: секрет устройства
+    if (j.locked){
+      if (!S.net.lockWarned){ S.net.lockWarned = true;
+        log('⚠ Этот город привязан к другому устройству: прогресс только для чтения. Играйте с того браузера или смените имя города.', 'lbad');
+        toast('⚠ Город привязан к другому устройству');
+        save();
+      }
+      applyRestore(j.saved);
+      if (cb) cb(j);
+      return;
+    }
     if (j.error){
       if (j.code === 'not_owner'){
         log('⚠ Этот город привязан к другому устройству. Играйте с того браузера, где он создан, или смените имя города.', 'lbad');
@@ -1270,6 +1331,7 @@ function netSyncNow(cb){
       if (cb) cb(j); return;
     }
     applyRestore(j.saved);
+    if (j.city) adoptServerCity(j.city);
     // автообновление: сервер сообщает актуальную версию клиента (game.html)
     if (j.clientVersion && j.clientVersion !== 'none'){
       // автообновление: сравниваем build этой страницы с актуальной версией на сервере
@@ -1434,6 +1496,7 @@ function netConnect(skipName){
     }, 90000).then(function(r2){ return r2.json(); }).then(function(j2){
       if (j2.token && S.net){ S.net.token = j2.token; save(); }
       if (j2.error){ netStatus('❌ ' + j2.error); return; }
+      if (j2.city) adoptServerCity(j2.city);
       netStatus('✅ Сервер подключен: ' + (j.name || 'Летопись Королевства'), true);
       var nbx = document.getElementById('netbox');
       if (nbx) nbx.style.display = 'none';
@@ -2178,7 +2241,16 @@ function dSurvKill(){
       if (e.hp<=0 && !e._k){ e._k = 1; dlog('☠ ' + e.n + ' повержён!'); }
     });
     var alive = (D.enemies||[]).filter(function(e){ return e.hp > 0; });
-    if (!alive.length){ endlessNextWave(); return; }
+    if (!alive.length){
+      // Босс каждую 5-ю волну: с него падают дукаты, 1–5 за босса
+      if (D.wave > 0 && D.wave % 5 === 0){
+        var duk = Math.min(5, 1 + Math.floor(Math.random()*5));
+        S.dukats = (S.dukats || 0) + duk;
+        dlog('🪙 С босса добыто ' + duk + ' дукат(ов) — не больше 5 за босса');
+        toast('Босс повержен: +' + duk + ' 🪙 дукатов');
+      }
+      endlessNextWave(); return;
+    }
     enemyTurn();
     return;
   }
@@ -3071,8 +3143,30 @@ function drawBuilding(c, r, type, level, underConstruction, prog){
   ctx.fillStyle = radialCached(sgx, sgy, 2, sgx, sgy, TW*0.36, 'rgba(20,12,4,0.28)', 'rgba(20,12,4,0)', 'rgba(20,12,4,0.14)');
   ctx.beginPath(); ctx.ellipse(sgx, sgy, TW*0.36, TH*0.42, 0,0,Math.PI*2); ctx.fill();
 
+  // Каменоломня рисуется процедурно (свой карьер вместо спрайта шахты)
+  if (type === 'quarry'){
+    if (underConstruction){
+      ctx.fillStyle = 'rgba(120,100,60,0.35)';
+      ctx.beginPath();
+      ctx.moveTo(bx, by-TH/2+4); ctx.lineTo(bx+TW/2-6, by); ctx.lineTo(bx, by+TH/2-4); ctx.lineTo(bx-TW/2+6, by);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#b5a06a'; ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(bx-10, by+8); ctx.lineTo(bx-10, by-22);
+      ctx.moveTo(bx+10, by+12); ctx.lineTo(bx+10, by-18);
+      ctx.moveTo(bx-14, by-18); ctx.lineTo(bx+14, by-14);
+      ctx.stroke();
+      ctx.fillStyle = '#5a3f16'; ctx.fillRect(bx-6, by-26, 12, 8);
+      ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(bx-24, by+8, 48, 7);
+      ctx.fillStyle = '#6ad96a'; ctx.fillRect(bx-23, by+9, Math.max(1,46*prog), 5);
+    } else {
+      drawQuarryV2(c, r, level);
+    }
+    ctx.restore(); return;
+  }
+
   // Спрайт здания (CC0/CC-BY: Feudal Wars, Bleed's Game Art)
-  var kkey = (type === 'house') ? KSPR_HOUSE[Math.floor(hash2(c, r, 17) * 3)] : (type === 'quarry' ? 'mine' : type);
+  var kkey = (type === 'house') ? KSPR_HOUSE[Math.floor(hash2(c, r, 17) * 3)] : type;
   var kimg = KSPR_IMG[kkey];
   if (kimg && kimg.complete && KSPR_META[kkey]){
     var km = KSPR_META[kkey];
@@ -3754,35 +3848,448 @@ function drawSlotMarker(c,r,t){
   }
   ctx.globalAlpha = 1;
 }
-function drawWallSeg(c,r){
-  var x = isoX(c,r), y = isoY(c,r);
-  var bw = TW/2, bh = TH/2, hgt = 34, zt = 13;
-  var N = {x:x, y:y}, E = {x:x+bw, y:y+bh}, S0 = {x:x, y:y+TH}, W = {x:x-bw, y:y+bh};
-  var n2 = {x:x, y:y-hgt}, e2 = {x:x+bw, y:y+bh-hgt}, s2 = {x:x, y:y+TH-hgt}, w2 = {x:x-bw, y:y+bh-hgt};
-  ctx.beginPath(); ctx.moveTo(S0.x,S0.y); ctx.lineTo(E.x,E.y); ctx.lineTo(e2.x,e2.y); ctx.lineTo(s2.x,s2.y); ctx.closePath();
-  ctx.fillStyle='#a99c8a'; ctx.fill();
-  ctx.beginPath(); ctx.moveTo(W.x,W.y); ctx.lineTo(S0.x,S0.y); ctx.lineTo(s2.x,s2.y); ctx.lineTo(w2.x,w2.y); ctx.closePath();
-  ctx.fillStyle='#8b7f6d'; ctx.fill();
-  ctx.strokeStyle='rgba(60,50,38,0.18)'; ctx.lineWidth=1;
-  for (var sy=1; sy<3; sy++){
-    var yy = hgt*sy/3;
-    ctx.beginPath(); ctx.moveTo(W.x, W.y-yy); ctx.lineTo(S0.x, S0.y-yy); ctx.lineTo(E.x, E.y-yy); ctx.stroke();
+// ==================== КРЕПОСТНАЯ СТЕНА ====================
+// Стена рисуется процедурно: сплошной пояс по периметру, кладка в палитре
+// остальных построек, зубцы по всем четырём рёбрам — поэтому сегменты
+// стыкуются без щелей на любых углах.
+function wallEdgeCrest(p, q, t){
+  // зубец: маленькая призма на ребре p→q, в точке t (0..1)
+  var mx = p.x + (q.x-p.x)*t, my = p.y + (q.y-p.y)*t;
+  var dx = q.x-p.x, dy = q.y-p.y, len = Math.sqrt(dx*dx+dy*dy)||1;
+  var ux = dx/len, uy = dy/len;
+  var w = 4.2, mh = 5;
+  var ax = mx-ux*w, ay = my-uy*w, bx = mx+ux*w, by = my+uy*w;
+  ctx.fillStyle = (ux > 0) ? '#84795f' : '#b3a583';
+  ctx.beginPath();
+  ctx.moveTo(ax,ay); ctx.lineTo(bx,by); ctx.lineTo(bx,by-mh); ctx.lineTo(ax,ay-mh);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = 'rgba(255,250,225,0.45)';
+  ctx.fillRect(Math.min(ax,bx), Math.min(ay,by)-mh-1, Math.abs(bx-ax)+1, 1.5);
+}
+
+
+// ==================== КРЕПОСТНАЯ СТЕНА (единое кольцо) ====================
+// Рисуется по четырём сторонам периметра целиком, а не по клеткам: нет
+// выступов внутрь двора, сегменты стыкуются в углах без щелей.
+var WALL_H = 38, WALL_T = 16;
+
+function wallCorners(){
+  return {
+    N: { x: isoX(0, 0),                 y: isoY(0, 0) },
+    E: { x: isoX(GRID-1, 0),            y: isoY(GRID-1, 0) },
+    S: { x: isoX(GRID-1, GRID-1),       y: isoY(GRID-1, GRID-1) },
+    W: { x: isoX(0, GRID-1),            y: isoY(0, GRID-1) }
+  };
+}
+
+// зубцы вдоль ребра
+function wallCrest(p, q, step, h){
+  var dx = q.x - p.x, dy = q.y - p.y;
+  var len = Math.sqrt(dx*dx + dy*dy) || 1;
+  var ux = dx/len, uy = dy/len;
+  var n = Math.max(2, Math.floor(len / step));
+  for (var i = 0; i < n; i++){
+    var t = (i + 0.5) / n;
+    var mx = p.x + dx*t, my = p.y + dy*t;
+    var ax = mx - ux*4.5, ay = my - uy*4.5;
+    var bx = mx + ux*4.5, by = my + uy*4.5;
+    ctx.fillStyle = (ux > 0) ? '#a4976f' : '#c3b492';
+    ctx.beginPath();
+    ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+    ctx.lineTo(bx, by - h); ctx.lineTo(ax, ay - h);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(255,250,225,0.42)';
+    ctx.fillRect(Math.min(ax,bx), Math.min(ay,by) - h - 1, Math.abs(bx-ax) + 1, 1.5);
   }
-  // тёмное основание — «цоколь» стены
-  ctx.beginPath(); ctx.moveTo(S0.x,S0.y); ctx.lineTo(E.x,E.y); ctx.lineTo(E.x,E.y-5); ctx.lineTo(S0.x,S0.y-5); ctx.closePath();
-  ctx.fillStyle='rgba(60,52,40,0.28)'; ctx.fill();
-  ctx.beginPath(); ctx.moveTo(W.x,W.y); ctx.lineTo(S0.x,S0.y); ctx.lineTo(S0.x,S0.y-5); ctx.lineTo(W.x,W.y-5); ctx.closePath();
-  ctx.fillStyle='rgba(48,42,32,0.28)'; ctx.fill();
-  ctx.beginPath(); ctx.moveTo(n2.x,n2.y); ctx.lineTo(e2.x,e2.y); ctx.lineTo(s2.x,s2.y); ctx.lineTo(w2.x,w2.y); ctx.closePath();
-  ctx.fillStyle='#c6b9a2'; ctx.fill();
-  ctx.fillStyle='#c6b9a2';
-  ctx.strokeStyle='rgba(70,60,45,0.35)'; ctx.lineWidth=1;
-  function merlon(p, q, t){
-    var mx = p.x + (q.x-p.x)*t, my = p.y + (q.y-p.y)*t;
-    ctx.fillRect(mx-3.5, my-zt, 7, zt);
-    ctx.strokeRect(mx-3.5, my-zt, 7, zt);
+}
+
+function drawWallSide(p, q, withStairs){
+  var C = { x: (wallCorners().N.x + wallCorners().S.x) / 2, y: (wallCorners().N.y + wallCorners().S.y) / 2 };
+  var mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2;
+  var nx = C.x - mx, ny = C.y - my;
+  var nl = Math.sqrt(nx*nx + ny*ny) || 1;
+  nx = nx/nl; ny = ny/nl;
+  // стенка стоит СНАРУЖИ периметра: двор не подъедается, выступов внутрь нет
+  var p2 = { x: p.x - nx*WALL_T, y: p.y - ny*WALL_T };
+  var q2 = { x: q.x - nx*WALL_T, y: q.y - ny*WALL_T };
+  nx = nx*WALL_T; ny = ny*WALL_T;
+
+  var outerLower = (p.y + q.y) > (p2.y + q2.y);   // внешняя грань обращена к камере
+  var near = outerLower ? [p, q] : [p2, q2];
+  var far  = outerLower ? [p2, q2] : [p, q];
+
+
+
+  // тень на земле у внешней стороны
+  ctx.fillStyle = 'rgba(24,18,8,0.18)';
+  ctx.beginPath();
+  ctx.moveTo(p.x, p.y + 4); ctx.lineTo(q.x, q.y + 4);
+  ctx.lineTo(q2.x, q2.y + 4); ctx.lineTo(p2.x, p2.y + 4);
+  ctx.closePath(); ctx.fill();
+
+  // дальняя грань
+  ctx.fillStyle = '#7a7059';
+  ctx.beginPath();
+  ctx.moveTo(far[0].x, far[0].y); ctx.lineTo(far[1].x, far[1].y);
+  ctx.lineTo(far[1].x, far[1].y - WALL_H); ctx.lineTo(far[0].x, far[0].y - WALL_H);
+  ctx.closePath(); ctx.fill();
+
+  // гульбище
+  ctx.fillStyle = '#c6b795';
+  ctx.beginPath();
+  ctx.moveTo(p.x, p.y - WALL_H); ctx.lineTo(q.x, q.y - WALL_H);
+  ctx.lineTo(q2.x, q2.y - WALL_H); ctx.lineTo(p2.x, p2.y - WALL_H);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,250,225,0.3)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(p.x, p.y - WALL_H); ctx.lineTo(q.x, q.y - WALL_H); ctx.stroke();
+
+  // ближняя грань
+  ctx.fillStyle = outerLower ? '#8d8064' : '#a4976f';
+  ctx.beginPath();
+  ctx.moveTo(near[0].x, near[0].y); ctx.lineTo(near[1].x, near[1].y);
+  ctx.lineTo(near[1].x, near[1].y - WALL_H); ctx.lineTo(near[0].x, near[0].y - WALL_H);
+  ctx.closePath(); ctx.fill();
+
+  // кладка
+  ctx.strokeStyle = 'rgba(60,48,30,0.18)'; ctx.lineWidth = 1;
+  for (var i = 1; i <= 3; i++){
+    var dy = WALL_H * i / 4;
+    ctx.beginPath();
+    ctx.moveTo(near[0].x, near[0].y - dy);
+    ctx.lineTo(near[1].x, near[1].y - dy);
+    ctx.stroke();
   }
-  [0.2,0.55,0.9].forEach(function(t){ merlon(s2, e2, t); merlon(w2, s2, t); });
+  // цоколь
+  ctx.fillStyle = 'rgba(48,38,24,0.26)';
+  ctx.beginPath();
+  ctx.moveTo(near[0].x, near[0].y); ctx.lineTo(near[1].x, near[1].y);
+  ctx.lineTo(near[1].x, near[1].y - 5); ctx.lineTo(near[0].x, near[0].y - 5);
+  ctx.closePath(); ctx.fill();
+
+  // зубцы по внешнему ребру (наружу от двора)
+  wallCrest(p2, q2, 22, 12);
+
+  // каменные лестницы на внутренней стороне — подъём на гульбище
+  if (withStairs){
+    for (var st = 0; st < 2; st++){
+      var t = 0.34 + st*0.32;
+      var sx = p.x + (q.x - p.x)*t + nx*0.2;
+      var sy = p.y + (q.y - p.y)*t + ny*0.2;
+      drawWallStairs(sx, sy, nx/nl, ny/nl);
+    }
+  }
+}
+
+// каменная лестница на стену — вместо выступов внутрь двора
+function drawWallStairs(bx, by, nx, ny){
+  for (var i = 0; i < 5; i++){
+    var sx = bx + nx*(4 + i*3.4), sy = by + ny*(4 + i*3.4);
+    var hh = 5 + i*4.6;
+    ctx.fillStyle = i % 2 ? '#b3a583' : '#a89a79';
+    ctx.beginPath();
+    ctx.moveTo(sx - 13, sy - hh); ctx.lineTo(sx + 13, sy - hh);
+    ctx.lineTo(sx + 13, sy - hh + 6); ctx.lineTo(sx - 13, sy - hh + 6);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(58,46,28,0.28)';
+    ctx.beginPath(); ctx.moveTo(sx - 10, sy - hh + 5); ctx.lineTo(sx + 10, sy - hh + 5); ctx.stroke();
+  }
+}
+
+// угловая башня — часть стены, с зубцами и бойницей
+function drawWallTower(cx, cy, w, h){
+  var hh = w * 0.5, top = cy - h;
+  ctx.fillStyle = 'rgba(28,20,8,0.20)';
+  ctx.beginPath(); ctx.ellipse(cx + 2, cy + 4, w*1.3, hh*1.1, 0, 0, Math.PI*2); ctx.fill();
+
+  ctx.fillStyle = '#ad9f7c';
+  ctx.beginPath();
+  ctx.moveTo(cx - w, top); ctx.lineTo(cx, top + hh);
+  ctx.lineTo(cx, cy + hh); ctx.lineTo(cx - w, cy);
+  ctx.closePath(); ctx.fill();
+
+  ctx.fillStyle = '#8b7f63';
+  ctx.beginPath();
+  ctx.moveTo(cx, top + hh); ctx.lineTo(cx + w, top);
+  ctx.lineTo(cx + w, cy); ctx.lineTo(cx, cy + hh);
+  ctx.closePath(); ctx.fill();
+
+  ctx.strokeStyle = 'rgba(60,48,30,0.20)'; ctx.lineWidth = 1;
+  for (var i = 1; i <= 4; i++){
+    var dy = h*i/5;
+    ctx.beginPath();
+    ctx.moveTo(cx - w, cy - dy); ctx.lineTo(cx, cy + hh - dy); ctx.lineTo(cx + w, cy - dy);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = '#c9ba97';
+  ctx.beginPath();
+  ctx.moveTo(cx, top - hh); ctx.lineTo(cx + w, top);
+  ctx.lineTo(cx, top + hh); ctx.lineTo(cx - w, top);
+  ctx.closePath(); ctx.fill();
+
+  var pts = [[cx, top-hh], [cx+w, top], [cx, top+hh], [cx-w, top]];
+  for (var k = 0; k < 4; k++){
+    var a = pts[k], b = pts[(k+1)%4];
+    for (var j = 0; j < 3; j++){
+      var t = (j + 0.5)/3;
+      var mx = a[0] + (b[0]-a[0])*t, my = a[1] + (b[1]-a[1])*t;
+      ctx.fillStyle = (k % 2) ? '#b0a07c' : '#c8b995';
+      ctx.fillRect(mx - 3.2, my - 8, 6.4, 8);
+      ctx.strokeStyle = 'rgba(60,48,30,0.22)';
+      ctx.strokeRect(mx - 3.2, my - 8, 6.4, 8);
+    }
+  }
+  ctx.fillStyle = 'rgba(40,30,18,0.6)';
+  ctx.fillRect(cx - 1.4, cy - h*0.55, 2.8, 7);
+}
+
+// ворота: две башни, проезд с аркой, решётка, знамёна
+function drawWallGate(mx, my, ux, uy, nx, ny){
+  var hw = 36, ht = 28, h = 40;
+  var oL = { x: mx - ux*hw, y: my - uy*hw };
+  var oR = { x: mx + ux*hw, y: my + uy*hw };
+  var iL = { x: oL.x - nx*ht, y: oL.y - ny*ht };
+  var iR = { x: oR.x - nx*ht, y: oR.y - ny*ht };
+
+  // корпус ворот
+  ctx.fillStyle = '#c6b795';
+  ctx.beginPath();
+  ctx.moveTo(oL.x, oL.y - h); ctx.lineTo(oR.x, oR.y - h);
+  ctx.lineTo(iR.x, iR.y - h); ctx.lineTo(iL.x, iL.y - h);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#a4976f';
+  ctx.beginPath();
+  ctx.moveTo(oL.x, oL.y); ctx.lineTo(oR.x, oR.y);
+  ctx.lineTo(oR.x, oR.y - h); ctx.lineTo(oL.x, oL.y - h);
+  ctx.closePath(); ctx.fill();
+
+  // проезд
+  var aw = 13, ah = 26;
+  ctx.fillStyle = '#241a0f';
+  ctx.beginPath();
+  ctx.moveTo(mx - aw, my + 4);
+  ctx.lineTo(mx - aw, my - ah + 12);
+  ctx.arc(mx, my - ah + 12, aw, Math.PI, 0);
+  ctx.lineTo(mx + aw, my + 4);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#cfc2a1'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(mx, my - ah + 12, aw + 2, Math.PI, 0); ctx.stroke();
+  // решётка
+  ctx.strokeStyle = '#6b6350'; ctx.lineWidth = 1.8;
+  for (var i = -2; i <= 2; i++){
+    ctx.beginPath(); ctx.moveTo(mx + i*5, my - ah + 10); ctx.lineTo(mx + i*5, my - 6); ctx.stroke();
+  }
+  ctx.beginPath(); ctx.moveTo(mx - 11, my - ah + 16); ctx.lineTo(mx + 11, my - ah + 16); ctx.stroke();
+
+  // башни ворот
+  drawWallTower(oL.x, oL.y, 18, h + 12);
+  drawWallTower(oR.x, oR.y, 18, h + 12);
+
+  // знамёна
+  ctx.strokeStyle = '#5a3f1e'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(oL.x, oL.y - h - 12); ctx.lineTo(oL.x, oL.y - h - 30); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(oR.x, oR.y - h - 12); ctx.lineTo(oR.x, oR.y - h - 30); ctx.stroke();
+  ctx.fillStyle = '#c14a3a';
+  ctx.beginPath(); ctx.moveTo(oL.x, oL.y - h - 30); ctx.lineTo(oL.x + 12, oL.y - h - 26);
+  ctx.lineTo(oL.x, oL.y - h - 22); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#d8c070';
+  ctx.beginPath(); ctx.moveTo(oR.x, oR.y - h - 30); ctx.lineTo(oR.x - 12, oR.y - h - 26);
+  ctx.lineTo(oR.x, oR.y - h - 22); ctx.closePath(); ctx.fill();
+}
+
+// ==================== КАМЕНОЛОМНЯ ====================
+// Своя отрисовка вместо спрайта шахты: открытый карьер с террасами,
+// штабелем тёсаного камня и журавлём. Палитра — как у остальных построек.
+function stoneBlock(bx, by, w, h){
+  ctx.fillStyle = '#d5cdb7';
+  ctx.beginPath(); ctx.moveTo(bx, by-h-w*0.5); ctx.lineTo(bx+w, by-h);
+  ctx.lineTo(bx, by-h+w*0.5); ctx.lineTo(bx-w, by-h); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#b8af99';
+  ctx.beginPath(); ctx.moveTo(bx-w, by-h); ctx.lineTo(bx, by-h+w*0.5);
+  ctx.lineTo(bx, by+w*0.5); ctx.lineTo(bx-w, by); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#9c9480';
+  ctx.beginPath(); ctx.moveTo(bx, by-h+w*0.5); ctx.lineTo(bx+w, by-h);
+  ctx.lineTo(bx+w, by); ctx.lineTo(bx, by+w*0.5); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(60,52,36,0.22)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(bx-w, by-h); ctx.lineTo(bx, by-h+w*0.5); ctx.lineTo(bx+w, by-h); ctx.stroke();
+}
+
+function drawQuarry(c, r, level, underConstruction){
+  var x = isoX(c, r), y = isoY(c, r);
+  var cx = x, cy = y + TH/2;
+  var hw = TW/2, hh = TH/2;
+  var k = 1 + Math.min(level, 10) * 0.04;             // карьер растёт с уровнем
+
+  function diamond(px, py, w, h, fill){
+    ctx.beginPath();
+    ctx.moveTo(px, py-h); ctx.lineTo(px+w, py);
+    ctx.lineTo(px, py+h); ctx.lineTo(px-w, py);
+    ctx.closePath();
+    if (fill){ ctx.fillStyle = fill; ctx.fill(); }
+  }
+
+  // каменная площадка вокруг выработки
+  diamond(cx, cy, hw-4, hh-2, '#a49b86');
+  ctx.strokeStyle = 'rgba(70,62,46,0.28)'; ctx.lineWidth = 1;
+  diamond(cx, cy, hw-4, hh-2); ctx.stroke();
+
+  // террасы: каждый следующий уступ ниже и темнее, сверху — тень откоса
+  var steps = [
+    {w:(hw-15)*k, h:(hh-8)*k,  dy:3, top:'#8d8573', face:'#6d6555'},
+    {w:(hw-24)*k, h:(hh-13)*k, dy:6, top:'#787063', face:'#585246'},
+    {w:(hw-33)*k, h:(hh-18)*k, dy:9, top:'#5f5a4e', face:'#443f36'}
+  ];
+  steps.forEach(function(st){
+    // тень откоса на верхней стороне уступа
+    ctx.fillStyle = 'rgba(30,26,20,0.35)';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + st.dy - st.h);
+    ctx.lineTo(cx + st.w, cy + st.dy);
+    ctx.lineTo(cx, cy + st.dy + st.h);
+    ctx.lineTo(cx - st.w, cy + st.dy);
+    ctx.closePath(); ctx.fill();
+    // сам уступ
+    diamond(cx, cy + st.dy, st.w, st.h, st.top);
+    // тёмная обводка откоса по верхним рёбрам
+    ctx.strokeStyle = st.face; ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(cx - st.w, cy + st.dy);
+    ctx.lineTo(cx, cy + st.dy - st.h);
+    ctx.lineTo(cx + st.w, cy + st.dy);
+    ctx.stroke();
+  });
+  // дно выработки
+  diamond(cx, cy + 12, (hw-40)*k, (hh-22)*k, '#3f3b32');
+
+  // сколы и пыль на уступах
+  ctx.fillStyle = 'rgba(215,208,190,0.55)';
+  for (var i = 0; i < 7; i++){
+    var a = hash2(c + i, r, 31) * Math.PI * 2;
+    var rr = 0.45 + hash2(c, r + i, 37) * 0.35;
+    ctx.beginPath();
+    ctx.ellipse(cx + Math.cos(a)* (hw-22)*rr, cy + 4 + Math.sin(a)*(hh-12)*rr, 3.4, 1.8, 0, 0, Math.PI*2);
+    ctx.fill();
+  }
+
+  // штабель тёсаного камня на краю выработки
+  stoneBlock(cx - 30, cy - 4, 10, 12);
+  stoneBlock(cx - 14, cy - 8, 8, 9);
+  stoneBlock(cx - 40, cy + 4, 8, 8);
+  stoneBlock(cx - 22, cy - 1, 7, 7);
+  // одиночный блок справа
+  stoneBlock(cx + 26, cy + 4, 9, 10);
+  // тачка у края
+  ctx.fillStyle = '#6f5127';
+  ctx.fillRect(cx + 8, cy + 16, 13, 5);
+  ctx.strokeStyle = '#4c3719'; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.arc(cx + 11, cy + 22, 3, 0, Math.PI*2); ctx.arc(cx + 19, cy + 22, 3, 0, Math.PI*2); ctx.stroke();
+
+  // деревянный журавль над выработкой
+  var px = cx + 4, py = cy - 10;
+  ctx.strokeStyle = '#6f5127'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px, py - 33); ctx.stroke();   // стойка
+  ctx.beginPath(); ctx.moveTo(px - 7, py - 1); ctx.lineTo(px + 7, py - 1); ctx.stroke(); // подкос
+  ctx.beginPath(); ctx.moveTo(px, py - 33); ctx.lineTo(px - 26, py - 22); ctx.stroke(); // стрела
+  ctx.beginPath(); ctx.moveTo(px, py - 33); ctx.lineTo(px + 12, py - 26); ctx.stroke(); // противовес
+  ctx.strokeStyle = '#8a7a5a'; ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.moveTo(px - 26, py - 22); ctx.lineTo(px - 26, py - 8); ctx.stroke(); // верёвка
+  // подвешенный блок
+  stoneBlock(px - 26, py - 4, 5, 5);
+  // ворот на стойке
+  ctx.fillStyle = '#7a5a2e';
+  ctx.fillRect(px + 2, py - 12, 7, 6);
+
+  // мелкие обломки у края
+  ctx.fillStyle = '#c9c1ab';
+  ctx.beginPath(); ctx.ellipse(cx - 6, cy + 14, 5, 2.6, 0, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(cx + 14, cy - 12, 4, 2.2, 0, 0, Math.PI*2); ctx.fill();
+}
+
+function drawQuarryV2(c, r, level){
+  var x = isoX(c, r), y = isoY(c, r);
+  var cx = x, cy = y + TH/2;
+  var hw = TW/2, hh = TH/2;
+  var k = 1 + Math.min(level, 10) * 0.03;
+
+  function dia(px, py, w, h, fill){
+    ctx.beginPath();
+    ctx.moveTo(px, py-h); ctx.lineTo(px+w, py);
+    ctx.lineTo(px, py+h); ctx.lineTo(px-w, py);
+    ctx.closePath();
+    if (fill){ ctx.fillStyle = fill; ctx.fill(); }
+  }
+
+  // земляная площадка
+  dia(cx, cy, hw-3, hh-2, '#a2987f');
+  ctx.strokeStyle = 'rgba(80,68,46,0.22)'; ctx.lineWidth = 1;
+  dia(cx, cy, hw-3, hh-2); ctx.stroke();
+
+  // ступени выработки: сверху тёмная тень откоса, снизу светлая кромка
+  var steps = [
+    {w:(hw-11)*k, h:(hh-6)*k,  dy:2,  top:'#8f8674', rim:'#5f5848'},
+    {w:(hw-20)*k, h:(hh-10)*k, dy:5,  top:'#746d5e', rim:'#4b463a'},
+    {w:(hw-28)*k, h:(hh-14)*k, dy:8,  top:'#585244', rim:'#39352c'},
+    {w:(hw-35)*k, h:(hh-18)*k, dy:11, top:'#3d3931', rim:'#26231d'}
+  ];
+  for (var i = 0; i < steps.length; i++){
+    var st = steps[i];
+    dia(cx, cy + st.dy, st.w, st.h, st.top);
+    // тень по верхним рёбрам — читается глубина
+    ctx.strokeStyle = 'rgba(25,21,16,0.55)'; ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(cx - st.w, cy + st.dy);
+    ctx.lineTo(cx, cy + st.dy - st.h);
+    ctx.lineTo(cx + st.w, cy + st.dy);
+    ctx.stroke();
+    // подсветка по нижним рёбрам
+    ctx.strokeStyle = 'rgba(226,214,186,0.22)'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - st.w, cy + st.dy);
+    ctx.lineTo(cx, cy + st.dy + st.h);
+    ctx.lineTo(cx + st.w, cy + st.dy);
+    ctx.stroke();
+  }
+
+  // деревянный настил-съезд в выработку
+  ctx.strokeStyle = '#7a5a2e'; ctx.lineWidth = 2.4;
+  ctx.beginPath(); ctx.moveTo(cx - 2, cy + 10); ctx.lineTo(cx - 2, cy - 16); ctx.stroke();
+  ctx.strokeStyle = 'rgba(120,92,50,0.75)'; ctx.lineWidth = 1;
+  for (var s2 = 0; s2 < 7; s2++){
+    var yy = cy - 14 + s2 * 3.4;
+    ctx.beginPath(); ctx.moveTo(cx - 8, yy - 4); ctx.lineTo(cx + 4, yy + 2); ctx.stroke();
+  }
+
+  // аккуратный штабель камня слева (два ряда)
+  function blk(bx2, by2, w2, h2){ stoneBlock(bx2, by2, w2, h2); }
+  blk(cx - 30, cy + 2, 9, 9);
+  blk(cx - 14, cy + 3, 9, 9);
+  blk(cx - 30, cy - 8, 9, 9);
+  blk(cx - 40, cy - 2, 7, 7);
+
+  // журавль справа от выработки
+  var px = cx + 24, py = cy + 6;
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#5d431f'; ctx.lineWidth = 3.4;
+  ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px, py - 40); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(px - 9, py + 1); ctx.lineTo(px, py - 12); ctx.lineTo(px + 9, py + 1); ctx.stroke(); // А-опора
+  ctx.beginPath(); ctx.moveTo(px, py - 40); ctx.lineTo(px - 30, py - 27); ctx.stroke();   // стрела
+  ctx.beginPath(); ctx.moveTo(px, py - 40); ctx.lineTo(px + 13, py - 33); ctx.stroke();   // противовес
+  ctx.fillStyle = '#6b5232'; ctx.fillRect(px - 33, py - 29, 7, 5);
+  ctx.strokeStyle = '#9a8a66'; ctx.lineWidth = 1.1;
+  ctx.beginPath(); ctx.moveTo(px - 30, py - 27); ctx.lineTo(px - 30, py - 10); ctx.stroke();
+  stoneBlock(px - 30, py - 6, 5, 5);
+
+  // тачка и обломки
+  ctx.fillStyle = '#6f5127'; ctx.fillRect(cx + 8, cy + 18, 12, 4);
+  ctx.strokeStyle = '#4c3719'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(cx + 11, cy + 23, 2.6, 0, Math.PI*2); ctx.arc(cx + 17, cy + 23, 2.6, 0, Math.PI*2); ctx.stroke();
+  ctx.fillStyle = 'rgba(214,206,188,0.5)';
+  for (var i2 = 0; i2 < 6; i2++){
+    var a2 = hash2(c + i2, r, 41) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.ellipse(cx + Math.cos(a2)*(hw-14)*0.8, cy + 3 + Math.sin(a2)*(hh-10)*0.8, 2.6, 1.4, 0, 0, Math.PI*2);
+    ctx.fill();
+  }
 }
 
 function drawSea(t){
@@ -3881,11 +4388,43 @@ function draw(){
     ctx.lineWidth = 2; ctx.stroke();
   }
 
-  // крепостная стена, деревья и здания в порядке глубины
+  // крепостная стена — единым кольцом: дальняя половина под городом,
+  // ближняя поверх построек, с воротами и лестницами
   var draws = [];
-  for (var wi=0; wi<wallCells.length; wi++){
-    (function(wc){ draws.push({d: wc.c+wc.r, fn: function(){ drawWallSeg(wc.c, wc.r); }}); })(wallCells[wi]);
+  var WC = wallCorners();
+  var wtL = (typeof wallLevel === 'function') ? wallLevel() : 0;
+  var wtH = 40 + wtL * 5;
+  // уголки стен вынесены наружу ровно на толщину пояса — башни стоят НА стене,
+  // а не висят в стороне от неё
+  var CENX = (WC.N.x + WC.S.x)/2, CENY = (WC.N.y + WC.S.y)/2;
+  function wallOut(P, dist){
+    var dx = P.x - CENX, dy = P.y - CENY, l = Math.sqrt(dx*dx + dy*dy) || 1;
+    return { x: P.x + dx/l*dist, y: P.y + dy/l*dist };
   }
+  var T_N = wallOut(WC.N, WALL_T), T_E = wallOut(WC.E, WALL_T);
+  var T_S = wallOut(WC.S, WALL_T), T_W = wallOut(WC.W, WALL_T);
+
+  draws.push({ d: -1e6, fn: function(){
+    drawWallSide(WC.N, WC.E, true);
+    drawWallSide(WC.W, WC.N, true);
+    drawWallTower(T_N.x, T_N.y, 17, wtH);
+  }});
+  draws.push({ d: 1e6, fn: function(){
+    drawWallSide(WC.E, WC.S, false);
+    drawWallSide(WC.S, WC.W, false);
+    drawWallTower(T_E.x, T_E.y, 17, wtH);
+    drawWallTower(T_W.x, T_W.y, 17, wtH);
+    drawWallTower(T_S.x, T_S.y, 17, wtH);
+    // ворота — по центру нижней стены, корпус вынесен наружу за линию стены,
+    // чтобы не накрывать клетки стройки во дворе
+    var gmx = WC.S.x + (WC.W.x - WC.S.x)*0.5, gmy = WC.S.y + (WC.W.y - WC.S.y)*0.5;
+    var gdx = WC.W.x - WC.S.x, gdy = WC.W.y - WC.S.y;
+    var gdl = Math.sqrt(gdx*gdx + gdy*gdy) || 1;
+    var gnx = CENX - gmx, gny = CENY - gmy;
+    var gnl = Math.sqrt(gnx*gnx + gny*gny) || 1;
+    var g0x = gmx - gnx/gnl*WALL_T, g0y = gmy - gny/gnl*WALL_T;
+    drawWallGate(g0x, g0y, gdx/gdl, gdy/gdl, gnx/gnl, gny/gnl);
+  }});
   // зелень за стеной — не занимает клетки города
   for (var di=0; di<DECOR.length; di++){
     (function(dd){ draws.push({d: dd.c+dd.r, fn: function(){ drawTree(dd.c, dd.r, dd.s); }}); })(DECOR[di]);
@@ -3899,6 +4438,8 @@ function draw(){
     (function(key){
       var p = key.split('_'), cc = parseInt(p[0]), rr = parseInt(p[1]);
       var cell = S.cells[key];
+      
+      if (cell.type === 'wall') return;   // башня живёт в стене, не во дворе
       var qq1 = queueAt(key);
       var uc = !!qq1;
       var prog = qq1? 1-(qq1.end-Date.now())/(qq1.total*1000) : 0;
@@ -3927,6 +4468,7 @@ function draw(){
   for (var mk in S.cells){
     var cell2 = S.cells[mk];
     var mp = mk.split('_'); var mc = +mp[0], mr = +mp[1];
+    if (cell2.type === 'wall') continue;
     if (queueAt(mk)) continue;
     if (cell2.level >= maxLevel(cell2.type)) continue;
     if (!canAfford(costFor(cell2.type, cell2.level+1))) continue;
@@ -3966,12 +4508,18 @@ function buildingAt(mx, my){
     var cell = S.cells[k];
     var pr = k.split('_'); var c = +pr[0], r = +pr[1];
     if (c<0||r<0||c>=GRID||r>=GRID) continue;
-    var kkey = (cell.type === 'house') ? KSPR_HOUSE[Math.floor(hash2(c, r, 17) * 3)] : (cell.type === 'quarry' ? 'mine' : cell.type);
+    var kkey = (cell.type === 'house') ? KSPR_HOUSE[Math.floor(hash2(c, r, 17) * 3)] : cell.type;
     var kimg = KSPR_IMG[kkey];
-    if (!kimg || !kimg.complete) continue;
     var bx = OX + (c - r) * TW / 2, by = OY + (c + r) * TH / 2 + TH / 2;
-    var x0 = bx - kimg.width/2, y0 = by + TH/2 - kimg.height;
-    if (mx >= x0 && mx <= x0 + kimg.width && my >= y0 && my <= y0 + kimg.height){
+    var x0, y0, wHit, hHit;
+    if (cell.type === 'quarry'){
+      // каменоломня рисуется процедурно — рамка по клетке
+      wHit = TW; hHit = TH + 34; x0 = bx - wHit/2; y0 = by + TH/2 - hHit;
+    } else {
+      if (!kimg || !kimg.complete) continue;
+      wHit = kimg.width; hHit = kimg.height; x0 = bx - wHit/2; y0 = by + TH/2 - hHit;
+    }
+    if (mx >= x0 && mx <= x0 + wHit && my >= y0 && my <= y0 + hHit){
       var d = c + r;
       if (!best || d >= best.d) best = { c: c, r: r, d: d };
     }
@@ -3991,7 +4539,10 @@ cv.addEventListener('click', function(e){
     if (bh){ c = bh.c; r = bh.r; }
   }
   if (c<0||r<0||c>=GRID||r>=GRID) return;
-  if (c===0||r===0||c===GRID-1||r===GRID-1){ toast('Крепостная стена'); return; }
+  if (c===0||r===0||c===GRID-1||r===GRID-1){
+    var wslot = slotAt(c, r);
+    if (!wslot || wslot.t !== 'wall'){ toast('Крепостная стена'); return; }
+  }
   var key = c+'_'+r;
   selC = c; selR = r;
   menuOpen = false;
@@ -4169,6 +4720,37 @@ function stopZoomAnim(){ zoomAnim = null; }
 // ==================== UI ====================
 var tab = 'city';
 var selKey = null;
+function exportSave(){
+  try {
+    var data = localStorage.getItem('gak_save2') || '{}';
+    var blob = new Blob([data], { type: 'application/json' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'golden-age-' + (S.cityName || 'save').replace(/[^\wА-Яа-я-]+/g, '_') + '-' + new Date().toISOString().slice(0,10) + '.json';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    toast('💾 Сохранение скачано');
+  } catch(e){ toast('Не удалось сохранить файл'); }
+}
+function importSave(){
+  var inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = '.json,application/json';
+  inp.onchange = function(){
+    var f = inp.files && inp.files[0];
+    if (!f) return;
+    var fr = new FileReader();
+    fr.onload = function(){
+      try {
+        var obj = JSON.parse(String(fr.result));
+        if (!obj || typeof obj !== 'object' || !obj.cells) throw new Error('bad');
+        localStorage.setItem('gak_save2', String(fr.result));
+        toast('📥 Сохранение загружено — перезапуск');
+        setTimeout(function(){ location.reload(); }, 700);
+      } catch(e){ toast('Это не файл сохранения Golden Age'); }
+    };
+    fr.readAsText(f);
+  };
+  inp.click();
+}
 function panelShow(){ document.getElementById('right').classList.add('open'); }
 function panelHide(){ document.getElementById('right').classList.remove('open'); }
 document.getElementById('pclose').addEventListener('click', panelHide);
@@ -4194,6 +4776,11 @@ function openTab(t){
   showTab(t);
   panelUnfold();
   panelShow();
+  // панель уезжала за нижний край — подкручиваем её в кадр
+  try {
+    var rp = document.getElementById('right');
+    if (rp) rp.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  } catch(e){}
 }
 document.querySelectorAll('[data-tab]').forEach(function(b){
   b.addEventListener('click', function(){ openTab(b.getAttribute('data-tab')); });
@@ -4245,6 +4832,8 @@ function refreshTop(){
       var cell = S.cells[key];
       if (B[cell.type].prod){ var p = prodPerMin(cell.type, cell.level); if (p[k]) pm += p[k]; }
     }
+    // если экономикой владеет сервер — показываем его ставки, а не локальные
+    if (S.net && S.net.cityOn && S.srvRate && typeof S.srvRate[k] === 'number') pm = S.srvRate[k];
     var d = document.createElement('div'); d.className='res';
     var cap = resCap(k);
     var full = S.res[k] >= cap*0.98;
@@ -4508,7 +5097,8 @@ function refreshCity(){
       sb.onclick = function(){ openTab('map'); };
       btns.appendChild(sb);
     }
-    if (cell.type==='townhall'){
+    if (cell.type==='townhall' && !(S.net && S.net.cityOn)){
+      // при серверной экономике урожай зачисляется сам — кнопка не нужна
       var bc2 = document.createElement('button'); bc2.className='gold';
       bc2.textContent = '📦 Собрать всё со построек';
       bc2.onclick = collectAll;
@@ -4551,9 +5141,19 @@ function refreshCity(){
   body.innerHTML = 'Фракция: <b style="color:#ffe9a8">' + FACTIONS[S.faction].icon + ' ' + FACTIONS[S.faction].name + '</b>' +
     '<br>Ратуша: уровень ' + thl + ' — определяет потолок построек.<br>' +
     'Кликните по отведённому участку — построить, по зданию — собрать урожай или улучшить.<br>' + slotsSummary();
-  var bc = document.createElement('button'); bc.className='gold'; bc.textContent='📦 Собрать всё со построек';
-  bc.onclick = collectAll;
-  btns.appendChild(bc);
+  if (!(S.net && S.net.cityOn)){
+    var bc = document.createElement('button'); bc.className='gold'; bc.textContent='📦 Собрать всё со построек';
+    bc.onclick = collectAll;
+    btns.appendChild(bc);
+  } else {
+    var bch = document.createElement('div'); bch.className='muted';
+    bch.textContent = 'Урожай зачисляется автоматически — экономикой управляет сервер.';
+    btns.appendChild(bch);
+  }
+  var expB = document.createElement('button'); expB.className='small'; expB.textContent='💾 Скачать сейв';
+  expB.onclick = exportSave; btns.appendChild(expB);
+  var impB = document.createElement('button'); impB.className='small'; impB.textContent='📥 Загрузить сейв';
+  impB.onclick = importSave; btns.appendChild(impB);
 }
 
 function refreshArmy(){
@@ -5749,6 +6349,17 @@ if (!needStart){
 
 // ==================== ЦИКЛЫ ====================
 var lastTick = Date.now();
+// Анти-мерцание: верхняя панель и вкладки перерисовываются не чаще раза в
+// секунду и никогда — пока курсор внутри панели (иначе кнопки «прыгают» под кликом).
+var __lastTop = 0, __lastPanel = 0, __topHover = false, __panelTab = null;
+(function(){
+  var tb = document.getElementById('topbar');
+  if (tb){
+    tb.addEventListener('mouseenter', function(){ __topHover = true; });
+    tb.addEventListener('mouseleave', function(){ __topHover = false; });
+  }
+})();
+
 setInterval(function(){
   if (!S) { drawIdle(); return; }
   var now = Date.now();
@@ -5759,7 +6370,7 @@ setInterval(function(){
     var cell = S.cells[key];
     var pm = prodPerMin(cell.type, cell.level);
     var cap = capacity(cell.type, cell.level);
-    if (cap){
+    if (cap && !(S.net && S.net.cityOn)){
       for (var k in pm) cell.stored[k] = Math.min(cap, (cell.stored[k]||0) + pm[k]/60*dt);
     }
   }
@@ -5772,14 +6383,19 @@ setInterval(function(){
   updateSmoke(dt);
   updatePaths();
 
-  refreshTop();
+  if (!__topHover && now - __lastTop > 900){ __lastTop = now; refreshTop(); }
   raidWarnTick();
-  if (tab==='city') cityTick();
-  if (tab==='army') refreshArmy();
-  if (tab==='quests') refreshQuests();
-  if (tab==='hero') refreshHero();
-  if (tab==='shop') refreshShop();
-  if (tab==='map') refreshMap();
+  if (tab !== __panelTab){ __panelTab = tab; __lastPanel = 0; }
+  var panelDue = (now - __lastPanel > 900);
+  if (panelDue){
+    if (tab==='city') cityTick();
+    else if (tab==='army') refreshArmy();
+    else if (tab==='quests') refreshQuests();
+    else if (tab==='hero') refreshHero();
+    else if (tab==='shop') refreshShop();
+    else if (tab==='map') refreshMap();
+    __lastPanel = now;
+  }
   draw();
 }, 250);
 setInterval(save, 5000);

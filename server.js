@@ -289,7 +289,10 @@ function denyOwner(res) {
 // 'soft' — режим миграции: пропускаем, но пишем предупреждение в лог.
 const OWNER_MODE = process.env.GA_OWNER_MODE || 'hard';
 function ownerGuard(res, req, pl) {
-  if (!pl.secret) { ensureSecret(pl); return true; }   // первый контакт — привязываем город
+  // Непривязанный город (старый клиент, ещё не слал claim) — пропускаем.
+  // Привязка происходит только по явному claim, иначе клиент остаётся без
+  // токена и любое действие получает 403 — это и ломало набеги.
+  if (!pl.secret) return true;
   if (ownerOk(req, pl)) return true;
   if (OWNER_MODE === 'soft') {
     if (!pl.ownerWarned) { pl.ownerWarned = true; console.warn('⚠ soft-режим: город «' + pl.city + '» без токена'); }
@@ -327,6 +330,240 @@ function resolveBattle(att, def, now) {
   return { win, atkPower, defPower, attLoss, defLoss };
 }
 
+
+
+// ============================================================
+// ЭТАП 2: серверная экономика (ресурсы, постройки, очереди)
+// Клиент больше не присылает золото/провизию «как есть» — считает сервер.
+// ============================================================
+const ECON_RES = ['wood', 'stone', 'food', 'gold'];
+const ECON_B = {
+  sawmill:    { name: 'Лесопилка',    prod: 'wood',  base: 6,  cap: 0 },
+  quarry:     { name: 'Каменоломня',  prod: 'stone', base: 5,  cap: 0 },
+  farm:       { name: 'Ферма',        prod: 'food',  base: 6,  cap: 0 },
+  market:     { name: 'Рынок',        prod: 'gold',  base: 4,  cap: 0 },
+  storehouse: { name: 'Склад',        prod: null,    base: 0,  cap: 220 },
+  granary:    { name: 'Амбар',        prod: null,    base: 0,  cap: 220 },
+  barracks:   { name: 'Казармы',      prod: null,    base: 0,  cap: 0 },
+  house:      { name: 'Дом',          prod: null,    base: 0,  cap: 0 },
+  wall:       { name: 'Башня',        prod: null,    base: 0,  cap: 0 },
+  townhall:   { name: 'Ратуша',       prod: null,    base: 0,  cap: 0 }
+};
+const ECON_MAX_LVL = 30;
+
+function econCost(type, lvl) {
+  const c = { wood: 0, stone: 0, food: 0, gold: 0 };
+  if (type === 'sawmill' || type === 'quarry' || type === 'farm') { c.wood = 25*lvl; c.stone = 15*lvl; }
+  else if (type === 'market') { c.wood = 30*lvl; c.stone = 20*lvl; c.gold = 10*lvl; }
+  else if (type === 'storehouse' || type === 'granary') { c.wood = 40*lvl; c.stone = 35*lvl; }
+  else if (type === 'barracks') { c.wood = 60*lvl; c.stone = 50*lvl; c.gold = 20*lvl; }
+  else if (type === 'house') { c.wood = 20*lvl; c.stone = 10*lvl; }
+  else if (type === 'wall') { c.stone = 45*lvl; c.wood = 20*lvl; }
+  else if (type === 'townhall') { c.wood = 80*lvl; c.stone = 70*lvl; c.gold = 30*lvl; }
+  else return null;
+  return c;
+}
+function econBuildSeconds(type, lvl, townhallLvl) {
+  const base = 20 + lvl * 12;
+  return Math.max(5, Math.round(base / (1 + 0.08 * Math.max(0, (townhallLvl || 1) - 1))));
+}
+
+function econInit(pl) {
+  if (!pl.econ) {
+    pl.econ = {
+      res: { wood: 350, stone: 250, food: 300, gold: 150 },
+      b: { sawmill: 1, quarry: 1, farm: 1, market: 1, storehouse: 1, granary: 1 },
+      q: null,          // { type, lvl, end }
+      lastTick: Date.now()
+    };
+  }
+  return pl.econ;
+}
+
+function econCap(econ, res) {
+  if (res === 'food') return 800 + 220 * ((econ.b.granary || 1) - 1);
+  return 800 + 220 * ((econ.b.storehouse || 1) - 1);
+}
+
+function econRate(econ, res) {
+  let rate = 0;
+  for (const type in econ.b) {
+    const def = ECON_B[type];
+    if (!def || def.prod !== res) continue;
+    const lvl = econ.b[type] || 0;
+    if (lvl > 0) rate += def.base * lvl;      // в минуту
+  }
+  return rate;
+}
+
+function econTick(pl, now) {
+  const e = econInit(pl);
+  const dt = Math.max(0, now - (e.lastTick || now)) / 60000;   // минуты
+  e.lastTick = now;
+  for (const r of ECON_RES) {
+    const cap = econCap(e, r);
+    e.res[r] = Math.min(cap, (e.res[r] || 0) + econRate(e, r) * dt);
+  }
+  // завершение стройки
+  if (e.q && e.q.end <= now) {
+    const done = e.q;
+    e.b[done.type] = done.lvl;
+    e.q = null;
+    return done;
+  }
+  return null;
+}
+
+function econStartBuild(pl, type) {
+  const e = econInit(pl);
+  const def = ECON_B[type];
+  if (!def) return { error: 'Неизвестное здание' };
+  if (e.q) return { error: 'Стройка уже идёт: ' + (ECON_B[e.q.type].name) };
+  const lvl = (e.b[type] || 0) + 1;
+  if (lvl > ECON_MAX_LVL) return { error: 'Максимальный уровень' };
+  if (type !== 'townhall' && (e.b.townhall || 0) > 0 && lvl > (e.b.townhall || 0) + 3)
+    return { error: 'Нужна ратуша выше уровнем' };
+  const cost = econCost(type, lvl);
+  if (!cost) return { error: 'Нельзя построить' };
+  for (const r of ECON_RES) if ((e.res[r] || 0) < cost[r]) return { error: 'Не хватает ' + r };
+  for (const r of ECON_RES) e.res[r] -= cost[r];
+  const sec = econBuildSeconds(type, lvl, e.b.townhall || 1);
+  e.q = { type, lvl, end: Date.now() + sec * 1000 };
+  return { ok: true, queue: e.q, cost };
+}
+
+function econView(pl) {
+  const e = econInit(pl);
+  econTick(pl, Date.now());
+  const out = { res: {}, rate: {}, cap: {}, b: {}, queue: null, maxLvl: ECON_MAX_LVL };
+  for (const r of ECON_RES) {
+    out.res[r] = Math.floor(e.res[r] || 0);
+    out.rate[r] = econRate(e, r);
+    out.cap[r] = econCap(e, r);
+  }
+  for (const type in ECON_B) {
+    const lvl = e.b[type] || 0;
+    const next = lvl + 1;
+    out.b[type] = { lvl, name: ECON_B[type].name, cost: econCost(type, next), time: econBuildSeconds(type, next, e.b.townhall || 1) };
+  }
+  if (e.q) out.queue = { type: e.q.type, lvl: e.q.lvl, end: e.q.end, name: ECON_B[e.q.type].name };
+  return out;
+}
+
+
+// ============================================================
+// ЭТАП 2b: ГОРОД НА СЕРВЕРЕ
+// Сервер хранит клетки города, уровни, очередь и ресурсы.
+// Клиент рисует то, что пришло, и шлёт команды — не считает сам.
+// ============================================================
+const GRIDN = 15;
+const CITY_MAXLVL = 30;
+const CITY_PROD = { sawmill:{wood:14}, quarry:{stone:11}, farm:{food:16}, market:{gold:9} };
+const CITY_COST = {
+  townhall:   l => ({ stone: 120*l*l, wood: 90*l*l, gold: 60*l }),
+  sawmill:    l => ({ wood: 60*l, stone: 40*l, gold: 20*l }),
+  quarry:     l => ({ wood: 80*l, gold: 30*l }),
+  farm:       l => ({ wood: 70*l, stone: 30*l }),
+  market:     l => ({ wood: 90*l, stone: 60*l }),
+  storehouse: l => ({ wood: 120*l, stone: 160*l, gold: 30*l }),
+  granary:    l => ({ wood: 100*l, stone: 60*l, gold: 20*l }),
+  healer:     l => ({ wood: 90*l, stone: 40*l, gold: 50*l }),
+  barracks:   l => ({ wood: 100*l, stone: 80*l, food: 40*l }),
+  scouts:     l => ({ wood: 120*l, gold: 80*l }),
+  house:      l => ({ wood: 50*l, stone: 25*l }),
+  wall:       l => ({ stone: 110*l, wood: 40*l, gold: 30*l })
+};
+
+function cityInit(pl) {
+  if (!pl.town) {
+    pl.town = {
+      cells: { '7_7': { type: 'townhall', level: 1 } },
+      res: { wood: 350, stone: 250, food: 300, gold: 150 },
+      q: null,
+      lastTick: Date.now()
+    };
+  }
+  return pl.town;
+}
+
+function cityLevel(c, type) {
+  let m = 0;
+  for (const k in c.cells) if (c.cells[k].type === type) m = Math.max(m, c.cells[k].level);
+  return m;
+}
+function cityCap(c, res) {
+  return res === 'food' ? 800 + cityLevel(c, 'granary') * 600 : 1200 + cityLevel(c, 'storehouse') * 800;
+}
+function cityRate(c, res) {
+  let r = 0;
+  for (const k in c.cells) {
+    const cell = c.cells[k], p = CITY_PROD[cell.type];
+    if (p && p[res]) r += p[res] * cell.level;
+  }
+  return r;
+}
+function cityCost(type, lvl) {
+  const f = CITY_COST[type];
+  if (!f) return null;
+  const c = { wood: 0, stone: 0, food: 0, gold: 0 };
+  const src = f(lvl);
+  for (const k in src) c[k] = src[k];
+  return c;
+}
+
+function cityTick(pl, now) {
+  const c = cityInit(pl);
+  const dt = Math.max(0, now - (c.lastTick || now)) / 60000;
+  c.lastTick = now;
+  for (const r of ['wood', 'stone', 'food', 'gold']) {
+    const cap = cityCap(c, r);
+    c.res[r] = Math.min(cap, (c.res[r] || 0) + cityRate(c, r) * dt);
+  }
+  if (c.q && c.q.end <= now) {
+    const key = c.q.c + '_' + c.q.r;
+    const cell = c.cells[key];
+    if (cell) cell.level = c.q.target;
+    else c.cells[key] = { type: c.q.type, level: c.q.target };
+    c.q = null;
+  }
+  return c;
+}
+
+function cityBuild(pl, cc, rr, type) {
+  const c = cityInit(pl);
+  cityTick(pl, Date.now());
+  cc = Math.round(Number(cc)); rr = Math.round(Number(rr));
+  const isWall = (type === 'wall');
+  const lo = isWall ? 0 : 1, hi = isWall ? GRIDN - 1 : GRIDN - 2;
+  if (!(cc >= lo && cc <= hi && rr >= lo && rr <= hi)) return { error: 'Клетка вне города' };
+  if (!CITY_COST[type]) return { error: 'Неизвестное здание' };
+  if (c.q) return { error: 'Стройка уже идёт: ' + c.q.type + ' → ур.' + c.q.target };
+  const key = cc + '_' + rr;
+  const cell = c.cells[key];
+  if (cell && cell.type !== type) return { error: 'Клетка занята другим зданием' };
+  const target = (cell ? cell.level : 0) + 1;
+  if (target > CITY_MAXLVL) return { error: 'Максимальный уровень' };
+  const thLvl = cityLevel(c, 'townhall');
+  if (type !== 'townhall' && thLvl > 0 && target > thLvl + 3) return { error: 'Нужна ратуша выше уровнем' };
+  const cost = cityCost(type, target);
+  for (const r in cost) if ((c.res[r] || 0) < cost[r]) return { error: 'Не хватает ресурсов' };
+  for (const r in cost) c.res[r] -= cost[r];
+  const secs = target <= 5 ? target * 60 : Math.min(604800, Math.round(300 * Math.pow(1.35, target - 5)));
+  c.q = { c: cc, r: rr, type, target, end: Date.now() + secs * 1000 };
+  return { ok: true, city: cityView(pl) };
+}
+
+function cityView(pl) {
+  const c = cityInit(pl);
+  cityTick(pl, Date.now());
+  const res = {}, rate = {}, cap = {};
+  for (const r of ['wood', 'stone', 'food', 'gold']) {
+    res[r] = Math.floor(c.res[r] || 0);
+    rate[r] = cityRate(c, r);
+    cap[r] = cityCap(c, r);
+  }
+  return { cells: c.cells, res, rate, cap, q: c.q, maxLvl: CITY_MAXLVL };
+}
 
 // Пакеты дукатов — должны совпадать с DPACKS в игре
 const PACKS = { p100: { ducats: 100, price: 99, name: 'Горсть дукатов' }, p500: { ducats: 500, price: 449, name: 'Кошель дукатов' }, p1200: { ducats: 1200, price: 999, name: 'Сундук дукатов' } };
@@ -436,14 +673,29 @@ const server = http.createServer(async (req, res) => {
       const prev = players[k];
       if (prev && prev.banned) return send(res, 403, { error: 'Город забанен' });
       const pl = prev || emptyPlayer(cityName);
-      if (!ownerGuard(res, req, pl)) return;
-      pl.lastSeen = Date.now();
+      // Привязка к устройству — только когда клиент сам об этом просит (claim),
+      // и только если город ещё ни к кому не привязан.
+      const claimedNow = (b.claim === true && !pl.secret);
+      if (claimedNow) ensureSecret(pl);          // привязка в этом же запросе
+      // чужое устройство = у города есть секрет, а токен не совпал
+      const locked = !claimedNow && !!(pl.secret && !ownerOk(req, pl));
+      if (!locked) pl.lastSeen = Date.now();
       // админ-сброс: не принимаем рейтинги, пока клиент не подтвердит обнуление
       if (pl.hardReset && !b.resetAck){
         return send(res, 200, { ok: true, name: 'Летопись Королевства', hardReset: true,
           incoming: pl.incoming || null, lastRaid: pl.lastRaid || null });
       }
       if (pl.hardReset && b.resetAck) delete pl.hardReset;
+      if (locked) {
+        settleWorld(Date.now());
+        return send(res, 200, { ok: true, name: 'Летопись Королевства', locked: true,
+          error: 'Город привязан к другому устройству — прогресс только для чтения',
+          incoming: pl.incoming || null, lastRaid: pl.lastRaid || null,
+          city: cityView(pl),
+          saved: { gold: pl.gold || 0, food: pl.food || 0, ducats: pl.ducats || 0, heroLvl: pl.heroLvl || 1,
+            dungeon: pl.dungeon || 1, wave: pl.wave || 0, rep: pl.rep || 0, endlessBest: pl.endlessBest || 0,
+            wall: pl.wall || 0, shieldUntil: pl.shieldUntil || 0, alliance: pl.alliance || null } });
+      }
       settleWorld(Date.now());
       // рейтинг-поля: только вверх (нельзя откатить рекорд)
       pl.heroLvl = Math.max(pl.heroLvl || 1, clampInt(b.heroLvl, 1, 1e6));
@@ -456,8 +708,12 @@ const server = http.createServer(async (req, res) => {
       // боевые поля — перезаписываются (нужны для честного PvP)
       pl.armyPower = clampInt(b.armyPower, 0, 1e9);
       pl.wall = clampInt(b.wall, 0, 100);
-      pl.gold = clampInt(b.gold, 0, 1e9);
-      pl.food = clampInt(b.food, 0, 1e9);
+      // КАПИТАЛ: золото и провизия больше не приходят от клиента —
+      // их ведёт серверная экономика (этап 2).
+      const city = cityTick(pl, Date.now());
+      pl.gold = Math.floor(city.res.gold);
+      pl.food = Math.floor(city.res.food);
+      pl.armyPowerFromCity = 0;
       pl.shieldUntil = clampInt(b.shieldUntil, 0, Date.now() + 48*3600000);
       if (b.alliance) {
         const an = validName(b.alliance);
@@ -504,6 +760,7 @@ const server = http.createServer(async (req, res) => {
         reinf: (pl.reinf && pl.reinf.length) ? pl.reinf : null,
         reinfOut: pl.reinfOut || null,
         lootIn: pl.lootIn || null,
+        city: cityView(pl),
         saved: { gold: pl.gold || 0, food: pl.food || 0, ducats: pl.ducats || 0, heroLvl: pl.heroLvl || 1, dungeon: pl.dungeon || 1, wave: pl.wave || 0, rep: pl.rep || 0, endlessBest: pl.endlessBest || 0, wall: pl.wall || 0, shieldUntil: pl.shieldUntil || 0, alliance: pl.alliance || null },
         clientVersion: getClientVer(),
         donateGrant: (function(){ const ds = clampInt(b.donateSeen, 0, 1e15) || 0; const arr = Object.values(donateDone).filter(g => g.city === pl.city && g.ts > ds); return arr.length ? arr.map(g => ({ ts: g.ts, ducats: g.ducats })) : null; })() });
@@ -648,6 +905,31 @@ const server = http.createServer(async (req, res) => {
     }
 
     // ---------- глобальная карта и PvP ----------
+    // ---------- этап 2b: город на сервере ----------
+    if (p === '/api/city' || p === '/api/city/build' || p === '/api/econ' || p === '/api/econ/build'){
+      const b = (req.method === 'POST') ? await body(req) : {};
+      const cityName = req.method === 'POST'
+        ? validName(b.city)
+        : validName(new URL(req.url, 'http://x').searchParams.get('city'));
+      if (!cityName) return send(res, 400, { error: 'Не указан город' });
+      const k = keyOf(cityName);
+      const pl = players[k];
+      if (!pl) return send(res, 404, { error: 'Город не найден — сначала подключитесь к серверу' });
+      if (pl.banned) return send(res, 403, { error: 'Город забанен' });
+      if (!ownerGuard(res, req, pl)) return;
+
+      const isBuild = /build$/.test(p);
+      if (!isBuild) return send(res, 200, { ok: true, city: cityView(pl) });
+
+      if (!rateLimit(req, 'citybuild', 30, 60000)) return send(res, 429, { error: 'Слишком часто' });
+      const r = cityBuild(pl, b.c, b.r, String(b.type || ''));
+      if (r.error) return send(res, 400, r);
+      pl.gold = Math.floor(pl.town.res.gold);
+      pl.food = Math.floor(pl.town.res.food);
+      savePlayers();
+      return send(res, 200, { ok: true, city: cityView(pl) });
+    }
+
     if (req.method === 'GET' && p === '/api/map'){
       const arr = Object.values(players).filter(x => !x.banned).map(x => ({
         city: x.city, x: x.x, y: x.y, heroLvl: x.heroLvl, armyPower: x.armyPower || 0,
@@ -765,6 +1047,13 @@ const server = http.createServer(async (req, res) => {
           });
           savePlayers();
         }
+      }
+      // награбленное падает в город атакующего (серверная казна), а не только в рейтинг
+      if (win && (lootG > 0 || lootF > 0) && att.town) {
+        att.town.res.gold = Math.min(cityCap(att.town, 'gold'), (att.town.res.gold || 0) + lootG);
+        att.town.res.food = Math.min(cityCap(att.town, 'food'), (att.town.res.food || 0) + lootF);
+        att.gold = Math.floor(att.town.res.gold);
+        att.food = Math.floor(att.town.res.food);
       }
       def.lastRaid = { from: isCoop ? att.city + ' и союзники (' + r.members.length + ')' : att.city,
         win: win, gold: lootG, food: lootF, ts: now };
