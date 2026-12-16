@@ -1399,6 +1399,33 @@ function applyRestore(sv){
     save();
   } catch(e){ console.log('RESTORE err ' + e); }
 }
+// Сервер потерял данные (перезапуск/передеплой Render без постоянного диска) и
+// присылает пустую ратушу — отправляем ему свои постройки из локального сейва.
+function restoreCityToServer(){
+  if (!(S.net && S.net.url && S.net.cityOn)) return;
+  var now = Date.now();
+  if (S.net.restoreBusy || (S.net.restoreNext && now < S.net.restoreNext)) return;
+  var cells = {}, n = 0;
+  for (var k in S.cells){ cells[k] = { type: S.cells[k].type, level: S.cells[k].level || 1 }; n++; }
+  if (n < 2) return;
+  S.net.restoreBusy = true;
+  fetchTO(S.net.url + '/api/city/restore', {
+    method:'POST', headers:{ 'Content-Type':'application/json' },
+    body: JSON.stringify({ city: S.cityName || 'Город безымянный', cells: cells })
+  }, 30000).then(function(r){ return r.json(); }).then(function(j){
+    S.net.restoreBusy = false;
+    if (j && j.ok){
+      S.net.restoreNext = 0;
+      log('♻ Город восстановлен на сервере: перенесено построек — ' + n, 'lgood');
+      toast('♻ Город восстановлен на сервере');
+      if (j.city){ S.net.forceAdopt = true; adoptServerCity(j.city); S.net.forceAdopt = false; }
+      refreshUI(); save();
+      return;
+    }
+    if (j && j.error === 'not found'){ S.net.restoreNext = now + 3600000; return; }  // старый сервер — не долбим
+    S.net.restoreNext = now + 15000;   // повторим чуть позже
+  }).catch(function(){ S.net.restoreBusy = false; S.net.restoreNext = now + 15000; });
+}
 // Сервер — хозяин города: клетки, уровни, очередь и ресурсы приходят оттуда.
 function adoptServerCity(city){
   if (!city || !city.cells) return;
@@ -1408,11 +1435,15 @@ function adoptServerCity(city){
   for (var sk in city.cells){ srvN++; srvLvl += (city.cells[sk].level || 1); }
   if (S.cells) for (var lk in S.cells){ locN++; locLvl += (S.cells[lk].level || 1); }
   if (!S.net.forceAdopt && srvN <= 1 && (locN > 1 || locLvl > 2)){
-    try { localStorage.setItem('gak_save2_prev', localStorage.getItem('gak_save2') || ''); } catch(e){}
-    S.net.adoptBlocked = true;
-    log('⚠ Сервер прислал пустой город — ваш прогресс не тронут. Копия сохранена, вернуть можно кнопкой «Вернуть локальный прогресс».', 'lwarn');
+    if (!S.net.adoptBlocked){
+      S.net.adoptBlocked = true;
+      try { localStorage.setItem('gak_save2_prev', localStorage.getItem('gak_save2') || ''); } catch(e){}
+      log('⚠ Сервер прислал пустой город (данные сервера сброшены) — возвращаю ему ваши постройки из локального сейва…', 'lwarn');
+    }
+    restoreCityToServer();
     return;
   }
+  if (S.net.adoptBlocked){ S.net.adoptBlocked = false; }
   if (!S.net) S.net = {};
   S.net.cityOn = true;
   var cells = {};
@@ -3865,47 +3896,331 @@ function drawBuilding(c, r, type, level, underConstruction, prog){
   ctx.restore();
 }
 
-// ==================== ЖИТЕЛИ ====================
-var villagers = [];
-function initVillagers(){
-  villagers = [];
-  for (var i=0;i<7;i++){
-    var c = Math.random()*GRID, r = Math.random()*GRID;
-    if (!island(Math.floor(c),Math.floor(r))) { i--; continue; }
-    villagers.push({c:c, r:r, tc:c, tr:r, sp:0.35+Math.random()*0.4});
+// ==================== ЖИТЕЛИ И СТРАЖА ====================
+// Горожане ходят по мощёным дорожкам от здания к зданию. У каждого постоянная
+// внешность (одежда, платок/колпак, цвет волос) и собственная походка — раньше
+// фигурки перекрашивались на ходу (цвет брался от индекса в отсортированном
+// списке) и ходили сквозь поля. Теперь они рисуются в общем глубинном порядке
+// вместе с домами, поэтому скрываются за зданиями, а не поверх них.
+var walkers = [];
+var walkerCheckAt = 0;
+var WALKER_LOOKS = {
+  peasant: [
+    { tunic:'#7a5a34', trim:'#573d20', pants:'#46382a', hair:'#3d2a16', hat:'cap',  hatC:'#6b4a28' },
+    { tunic:'#5f6b3e', trim:'#40492a', pants:'#45402f', hair:'#5a4028', hat:'none', hatC:'' },
+    { tunic:'#8a6a45', trim:'#63492c', pants:'#4f4330', hair:'#2f2114', hat:'cap',  hatC:'#7a5a34' },
+    { tunic:'#6b5a72', trim:'#493d52', pants:'#3f3a44', hair:'#4a3320', hat:'none', hatC:'' }
+  ],
+  woman: [
+    { dress:'#8b4a3c', apron:'#d8c9a8', hair:'#5a3a20', kerchief:'#c9b48a' },
+    { dress:'#4f6a7a', apron:'#e0d6bd', hair:'#7a5a34', kerchief:'#ddd0ae' },
+    { dress:'#6e7a4a', apron:'#d5c7a4', hair:'#3d2a16', kerchief:'#b9a37a' }
+  ],
+  monk:    [ { robe:'#5a4630', hood:'#48361f', rope:'#c9b48a' } ],
+  merchant:[ { tunic:'#7a3f2e', trim:'#c9a24b', pants:'#3f3428', hair:'#3d2a16', hat:'cap', hatC:'#8a3a2a', beard:true } ],
+  child:   [ { tunic:'#9a7b4a', trim:'#6e5632', pants:'#4a3d2c', hair:'#4a3320', hat:'none', hatC:'' },
+             { tunic:'#6a7b52', trim:'#4d5a3a', pants:'#474032', hair:'#5a3a20', hat:'none', hatC:'' } ]
+};
+function pickOne(arr){ return arr[Math.floor(Math.random()*arr.length)]; }
+function guardColor(){
+  var f = S && S.faction;
+  return f === 'templars' ? '#7a2a22' : f === 'ibero' ? '#3f5a36' : '#2f4a63';
+}
+function walkerCells(){
+  // куда ходят жители: все постройки, кроме башен, встроенных в стену
+  var out = [];
+  for (var k in S.cells){
+    var t = S.cells[k].type;
+    if (t === 'wall') continue;
+    var q = k.split('_');
+    out.push({ c: +q[0], r: +q[1], type: t, key: k });
   }
+  return out;
+}
+function makeWalker(kind, cell){
+  var w = { kind: kind, c: cell.c, r: cell.r, path: [], pi: 0,
+            speed: kind === 'guard' ? 1.25 : 0.85 + Math.random()*0.4,
+            ph: Math.random()*Math.PI*2, dir: Math.random() < 0.5 ? -1 : 1,
+            idleUntil: Date.now() + 300 + Math.random()*5000,
+            home: cell.key, seed: Math.random()*6.28, look: null };
+  if (kind === 'guard') w.look = { tunic: guardColor(), trim:'#c9a24b', pants:'#3a3a3a' };
+  else if (kind === 'woman') w.look = pickOne(WALKER_LOOKS.woman);
+  else if (kind === 'monk') w.look = WALKER_LOOKS.monk[0];
+  else if (kind === 'merchant') w.look = WALKER_LOOKS.merchant[0];
+  else if (kind === 'child') w.look = pickOne(WALKER_LOOKS.child);
+  else w.look = pickOne(WALKER_LOOKS.peasant);
+  return w;
+}
+// кратчайший путь по мощёным клеткам (BFS): от клетки до клетки, 4 направления
+function findTilePath(c0, r0, c1, r1){
+  if (c0 === c1 && r0 === r1) return [];
+  var prev = {}, seen = {}, q = [[c0, r0]], head = 0;
+  seen[c0 + '_' + r0] = 1;
+  var dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+  while (head < q.length){
+    var cur = q[head++];
+    for (var i = 0; i < 4; i++){
+      var nc = cur[0] + dirs[i][0], nr = cur[1] + dirs[i][1];
+      if (nc < 0 || nr < 0 || nc >= GRID || nr >= GRID) continue;
+      var key = nc + '_' + nr;
+      if (seen[key]) continue;
+      var isDest = (nc === c1 && nr === r1);
+      if (!isDest && !pathSet[key]) continue;
+      seen[key] = 1; prev[key] = cur;
+      if (isDest){
+        var out = [], p = [nc, nr];
+        while (!(p[0] === c0 && p[1] === r0)){ out.push({ c: p[0], r: p[1] }); p = prev[p[0] + '_' + p[1]]; }
+        out.reverse();
+        return out;
+      }
+      q.push([nc, nr]);
+    }
+  }
+  return null;
+}
+function walkerDest(w, cs){
+  var here = null, cand = [];
+  var hc = Math.round(w.c), hr = Math.round(w.r);
+  for (var i = 0; i < cs.length; i++){
+    if (cs[i].c === hc && cs[i].r === hr) here = cs[i];
+    else cand.push(cs[i]);
+  }
+  if (!cand.length) return null;
+  if (w.kind === 'guard'){
+    // стража обходит посты: ратуша, казармы, рынок, лагерь разведчиков
+    var posts = cand.filter(function(x){ return x.type === 'townhall' || x.type === 'barracks' || x.type === 'market' || x.type === 'scouts'; });
+    var townhall = null;
+    for (var j = 0; j < cand.length; j++) if (cand[j].type === 'townhall') townhall = cand[j];
+    if (here && here.type !== 'townhall' && townhall) return townhall;   // с поста — обратно к ратуше
+    if (posts.length) return pickOne(posts);
+  }
+  return pickOne(cand);
+}
+function syncWalkers(cs){
+  var wantCiv = Math.min(9, Math.max(3, Math.floor(cs.length * 0.5)));
+  var wantGuard = cs.length >= 3 ? 2 : 1;
+  var civs = [], gds = [];
+  for (var i = 0; i < walkers.length; i++) (walkers[i].kind === 'guard' ? gds : civs).push(walkers[i]);
+  while (civs.length < wantCiv){
+    var kinds = ['peasant', 'peasant', 'woman', 'peasant', 'child', 'peasant', 'merchant', 'woman', 'peasant', 'monk'];
+    var nw = makeWalker(kinds[civs.length % kinds.length], pickOne(cs));
+    walkers.push(nw); civs.push(nw);
+  }
+  while (civs.length > wantCiv){ var rm = civs.pop(); walkers.splice(walkers.indexOf(rm), 1); }
+  if (gds.length < wantGuard){
+    var th = null;
+    for (var k = 0; k < cs.length; k++) if (cs[k].type === 'townhall') th = cs[k];
+    th = th || cs[0];
+    while (gds.length < wantGuard){ var gw = makeWalker('guard', th); walkers.push(gw); gds.push(gw); }
+  }
+  while (gds.length > wantGuard){ var rg = gds.pop(); walkers.splice(walkers.indexOf(rg), 1); }
+}
+function initVillagers(){
+  walkers = [];
+  walkerCheckAt = 0;
+  if (!S || !S.cells) return;
+  syncWalkers(walkerCells());
 }
 function updateVillagers(dt){
-  for (var i=0;i<villagers.length;i++){
-    var v = villagers[i];
-    var dx = v.tc-v.c, dy = v.tr-v.r;
-    if (Math.abs(dx)+Math.abs(dy)<0.05){
-      var keys = Object.keys(S.cells);
-      if (keys.length){
-        var k = keys[Math.floor(Math.random()*keys.length)];
-        var p = k.split('_');
-        v.tc = parseInt(p[0]); v.tr = parseInt(p[1]);
-      } else { v.tc = 1+Math.random()*(GRID-2); v.tr = 1+Math.random()*(GRID-2); }
-    } else {
-      v.c += Math.sign(dx)*Math.min(Math.abs(dx), v.sp*dt);
-      v.r += Math.sign(dy)*Math.min(Math.abs(dy), v.sp*dt);
+  if (!S || !S.cells) return;
+  var now = Date.now();
+  var cs = walkerCells();
+  if (!cs.length){ walkers = []; return; }
+  if (now > walkerCheckAt){ walkerCheckAt = now + 1500; syncWalkers(cs); }
+  for (var i = 0; i < walkers.length; i++){
+    var w = walkers[i];
+    if (w.path.length && w.pi < w.path.length){
+      var wp = w.path[w.pi];
+      var dx = wp.c - w.c, dy = wp.r - w.r;
+      var d = Math.sqrt(dx*dx + dy*dy) || 1;
+      var step = w.speed * dt;
+      if (Math.abs(dx) > 0.05) w.dir = dx > 0 ? 1 : -1;
+      if (d <= step){
+        w.c = wp.c; w.r = wp.r; w.pi++;
+        w.ph += 1.2;
+      } else {
+        w.c += dx/d*step; w.r += dy/d*step;
+        w.ph += step * 5.0;
+      }
+      if (w.pi >= w.path.length){
+        w.path = [];
+        w.c = Math.round(w.c); w.r = Math.round(w.r);
+        w.idleUntil = now + (w.kind === 'guard' ? 800 : 1500) + Math.random()*2800;
+      }
+    } else if (now >= w.idleUntil){
+      var dest = walkerDest(w, cs);
+      var p = dest ? findTilePath(Math.round(w.c), Math.round(w.r), dest.c, dest.r) : null;
+      if (p && p.length){ w.path = p; w.pi = 0; }
+      else w.idleUntil = now + 1200 + Math.random()*1000;
     }
   }
 }
-function drawVillagers(){
-  // сортируем по глубине (c+r)
-  var vs = villagers.slice().sort((a,b)=>(a.c+a.r)-(b.c+b.r));
-  for (var i=0;i<vs.length;i++){
-    var v = vs[i];
-    if (!island(Math.floor(v.c),Math.floor(v.r))) continue;
-    var x = isoX(v.c,v.r), y = isoY(v.c,v.r);
-    ctx.fillStyle='#2a1c10';
-    ctx.beginPath(); ctx.ellipse(x, y+4, 3,1.5, 0,0,Math.PI*2); ctx.fill();
-    ctx.fillStyle=['#7c5a2c','#5a6c8c','#7c3c2c','#4a6c3c'][i%4];
-    ctx.fillRect(x-2, y-8, 4, 9);
-    ctx.fillStyle='#e8c49a';
-    ctx.beginPath(); ctx.arc(x, y-10, 2.5, 0, Math.PI*2); ctx.fill();
+// Тело горожанина в локальных координатах: ноги в (0,0), лицом вправо.
+function paintWalkerBody(w, t){
+  var L = w.look || {}, kind = w.kind;
+  var moving = w.path && w.path.length && w.pi < w.path.length;
+  var stride = moving ? Math.sin(w.ph) : 0;
+  var idleSway = moving ? 0 : Math.sin((t || 0) / 900 + (w.seed || 0)) * 0.45;
+  var sc = kind === 'child' ? 0.72 : (kind === 'guard' ? 1.08 : 1);
+
+  if (kind === 'woman'){
+    // длинное платье: подол колышется в такт шагу
+    ctx.fillStyle = L.dress;
+    ctx.beginPath();
+    ctx.moveTo(-3.2*sc, -12.4*sc); ctx.lineTo(3.2*sc, -12.4*sc);
+    ctx.lineTo((4.8 + stride*0.9)*sc, -2.2*sc); ctx.lineTo((-4.8 + stride*0.9)*sc, -2.2*sc);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,0.16)';
+    ctx.beginPath();
+    ctx.moveTo(1.2*sc, -12.4*sc); ctx.lineTo(3.2*sc, -12.4*sc);
+    ctx.lineTo((4.8 + stride*0.9)*sc, -2.2*sc); ctx.lineTo((2.6 + stride*0.9)*sc, -2.2*sc);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = L.apron;
+    ctx.beginPath();
+    ctx.moveTo(-2.2*sc, -9.2*sc); ctx.lineTo(2.4*sc, -9.2*sc);
+    ctx.lineTo((3.6 + stride*0.7)*sc, -2.8*sc); ctx.lineTo((-3.4 + stride*0.7)*sc, -2.8*sc);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#3c2a18';
+    ctx.fillRect((-2.4 + stride*1.1)*sc, -2.0*sc, 2.2*sc, 1.8*sc);
+    ctx.fillRect((0.4 - stride*1.1)*sc, -2.0*sc, 2.2*sc, 1.8*sc);
+  } else if (kind === 'monk'){
+    ctx.fillStyle = L.robe;
+    ctx.beginPath();
+    ctx.moveTo(-3.4*sc, -12.6*sc); ctx.lineTo(3.4*sc, -12.6*sc);
+    ctx.lineTo((4.6 + stride*0.6)*sc, -1.2*sc); ctx.lineTo((-4.6 + stride*0.6)*sc, -1.2*sc);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,0.18)';
+    ctx.beginPath();
+    ctx.moveTo(1.4*sc, -12.6*sc); ctx.lineTo(3.4*sc, -12.6*sc);
+    ctx.lineTo((4.6 + stride*0.6)*sc, -1.2*sc); ctx.lineTo((2.4 + stride*0.6)*sc, -1.2*sc);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = L.rope; ctx.lineWidth = 1.3*sc;
+    ctx.beginPath(); ctx.moveTo(-3.0*sc, -8.2*sc); ctx.lineTo(3.2*sc, -8.2*sc); ctx.stroke();
+    ctx.fillStyle = L.rope; ctx.beginPath(); ctx.arc(1.8*sc, -7.6*sc, 1.0*sc, 0, Math.PI*2); ctx.fill();
+  } else {
+    // штаны и сапоги: ноги шагают
+    var legA = stride*1.5, legB = -stride*1.5;
+    ctx.strokeStyle = L.pants || '#43382a'; ctx.lineWidth = 2.1*sc; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-1.2*sc, -6.6*sc); ctx.lineTo((-1.2 + legA)*sc, -1.0*sc); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(1.2*sc, -6.6*sc); ctx.lineTo((1.2 + legB)*sc, -1.0*sc); ctx.stroke();
+    ctx.fillStyle = '#2e2116';
+    ctx.fillRect((-2.3 + legA)*sc, -1.2*sc, 2.6*sc, 1.4*sc);
+    ctx.fillRect((0.3 + legB)*sc, -1.2*sc, 2.6*sc, 1.4*sc);
+    // туника / табард
+    ctx.fillStyle = L.tunic;
+    ctx.beginPath();
+    ctx.moveTo(-3.5*sc, -12.6*sc); ctx.lineTo(3.5*sc, -12.6*sc);
+    ctx.lineTo(4.6*sc, -6.4*sc); ctx.lineTo(-4.6*sc, -6.4*sc);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,0.17)';
+    ctx.beginPath();
+    ctx.moveTo(1.3*sc, -12.6*sc); ctx.lineTo(3.5*sc, -12.6*sc);
+    ctx.lineTo(4.6*sc, -6.4*sc); ctx.lineTo(2.6*sc, -6.4*sc);
+    ctx.closePath(); ctx.fill();
+    // пояс с пряжкой
+    ctx.fillStyle = L.trim || '#4d3a22';
+    ctx.fillRect(-4.2*sc, -8.6*sc, 8.4*sc, 1.3*sc);
+    ctx.fillStyle = '#c9a24b';
+    ctx.fillRect(-0.5*sc, -8.7*sc, 1.6*sc, 1.5*sc);
   }
+  // руки: при ходьбе качаются в противофазе
+  var swing = moving ? stride * 1.7 : 0;
+  var armCol = (kind === 'woman') ? L.dress : (kind === 'monk') ? L.robe : L.tunic;
+  ctx.strokeStyle = shade(armCol, -14); ctx.lineWidth = 1.9*sc; ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-2.6*sc, -11.8*sc);
+  ctx.lineTo((-4.2 - swing*0.8)*sc, (-7.6 + idleSway*0.4)*sc);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(2.6*sc, -11.8*sc);
+  ctx.lineTo((4.2 + swing*0.8)*sc, (-7.6 - idleSway*0.4)*sc);
+  ctx.stroke();
+  // голова
+  var hy = -15.0*sc;
+  ctx.fillStyle = '#e2bd92';
+  ctx.beginPath(); ctx.arc(0.2*sc, hy, 2.7*sc, 0, Math.PI*2); ctx.fill();
+  if (kind === 'guard'){
+    // кольчужный капюшон, шлем с ободом и наносником, наплечники
+    ctx.fillStyle = '#7d858c';
+    ctx.beginPath(); ctx.arc(0.2*sc, hy - 0.4*sc, 3.1*sc, Math.PI*0.95, Math.PI*2.05); ctx.fill();
+    ctx.fillRect(-2.9*sc, hy - 0.6*sc, 6.2*sc, 1.3*sc);
+    ctx.fillStyle = '#a9b1b8';
+    ctx.beginPath(); ctx.arc(0.2*sc, hy - 1.2*sc, 2.7*sc, Math.PI, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#8b939a';
+    ctx.fillRect(0.0*sc, hy - 1.4*sc, 1.3*sc, 3.2*sc);
+    ctx.fillStyle = '#8b939a';
+    ctx.beginPath(); ctx.ellipse(-2.9*sc, -12.2*sc, 1.8*sc, 1.1*sc, -0.4, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(2.9*sc, -12.2*sc, 1.8*sc, 1.1*sc, 0.4, 0, Math.PI*2); ctx.fill();
+    // копьё: древко, стальной наконечник, вымпел цвета фракции
+    ctx.strokeStyle = '#5a3f1e'; ctx.lineWidth = 1.4*sc;
+    ctx.beginPath();
+    ctx.moveTo(5.2*sc, (-0.4 + Math.abs(swing)*0.15)*sc);
+    ctx.lineTo((5.2 + swing*0.25)*sc, -25.5*sc);
+    ctx.stroke();
+    ctx.fillStyle = '#c9d0d6';
+    ctx.beginPath();
+    ctx.moveTo((5.2 + swing*0.25)*sc, -29.8*sc);
+    ctx.lineTo((5.2 + swing*0.25 + 1.6)*sc, -25.4*sc);
+    ctx.lineTo((5.2 + swing*0.25 - 1.6)*sc, -25.4*sc);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = guardColor();
+    ctx.beginPath();
+    ctx.moveTo((5.2 + swing*0.25)*sc, -25.2*sc);
+    ctx.lineTo((8.6 + swing*0.25)*sc, -24.2*sc);
+    ctx.lineTo((5.2 + swing*0.25)*sc, -23.2*sc);
+    ctx.closePath(); ctx.fill();
+  } else if (L.hat === 'cap'){
+    ctx.fillStyle = L.hatC || '#6b4a28';
+    ctx.beginPath();
+    ctx.arc(0.2*sc, hy - 1.3*sc, 2.9*sc, Math.PI, Math.PI*2);
+    ctx.lineTo(3.1*sc, hy - 0.6*sc); ctx.lineTo(-2.7*sc, hy - 0.6*sc);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = shade(L.hatC || '#6b4a28', -20);
+    ctx.fillRect(-3.0*sc, hy - 1.0*sc, 6.4*sc, 0.9*sc);
+  } else if (kind === 'woman'){
+    ctx.fillStyle = L.hair || '#5a3a20';
+    ctx.beginPath(); ctx.arc(0.2*sc, hy + 0.2*sc, 2.8*sc, Math.PI*0.9, Math.PI*2.1); ctx.fill();
+    ctx.fillStyle = L.kerchief || '#c9b48a';
+    ctx.beginPath();
+    ctx.arc(0.2*sc, hy - 0.7*sc, 2.9*sc, Math.PI, Math.PI*2);
+    ctx.lineTo(3.0*sc, hy + 1.8*sc); ctx.lineTo(-2.6*sc, hy + 1.8*sc);
+    ctx.closePath(); ctx.fill();
+  } else if (kind === 'monk'){
+    ctx.fillStyle = L.hood || '#48361f';
+    ctx.beginPath();
+    ctx.arc(0.2*sc, hy - 0.6*sc, 3.2*sc, Math.PI*0.92, Math.PI*2.08);
+    ctx.lineTo(2.9*sc, hy + 2.4*sc); ctx.lineTo(-2.6*sc, hy + 2.4*sc);
+    ctx.closePath(); ctx.fill();
+  } else {
+    ctx.fillStyle = L.hair || '#3d2a16';
+    ctx.beginPath(); ctx.arc(0.2*sc, hy - 0.6*sc, 2.75*sc, Math.PI*0.95, Math.PI*2.05); ctx.fill();
+  }
+  if (L.beard){
+    ctx.fillStyle = L.hair || '#4a3320';
+    ctx.beginPath(); ctx.ellipse(1.2*sc, hy + 2.0*sc, 1.5*sc, 1.1*sc, 0, 0, Math.PI*2); ctx.fill();
+  }
+}
+// тень + фигура; используется и для прохожих, и для стражи у ворот
+function drawWalkerAt(w, x, y){
+  ctx.fillStyle = 'rgba(28,18,8,0.26)';
+  ctx.beginPath(); ctx.ellipse(x, y + 1, 4.4, 1.6, 0, 0, Math.PI*2); ctx.fill();
+  var moving = w.path && w.path.length && w.pi < w.path.length;
+  var bob = moving ? Math.abs(Math.cos(w.ph)) * 1.2 : 0;
+  ctx.save();
+  ctx.translate(x, y - bob);
+  if (w.dir < 0) ctx.scale(-1, 1);
+  paintWalkerBody(w, Date.now());
+  ctx.restore();
+}
+function drawWalker(w){
+  drawWalkerAt(w, isoX(w.c, w.r), isoY(w.c, w.r) + TH/2);
+}
+function drawGateGuards(gx, gy, ux, uy, nx, ny){
+  // двое стражников по сторонам от ворот, лицом наружу (n смотрит в город)
+  var mk = function(seed, dir){ return { kind:'guard', look:{ tunic: guardColor(), trim:'#c9a24b', pants:'#3a3a3a' },
+    dir: dir, ph: 0, path: [], seed: seed }; };
+  drawWalkerAt(mk(1.3, 1), gx - ux*30 - nx*12, gy - uy*30 - ny*12 + 2);
+  drawWalkerAt(mk(3.1, -1), gx + ux*30 - nx*12, gy + uy*30 - ny*12 + 2);
 }
 
 // ==================== ДЕРЕВЬЯ И ВОДА ====================
@@ -4640,6 +4955,8 @@ function draw(){
     var gnl = Math.sqrt(gnx*gnx + gny*gny) || 1;
     var g0x = gmx - gnx/gnl*WALL_T, g0y = gmy - gny/gnl*WALL_T;
     drawWallGate(g0x, g0y, gdx/gdl, gdy/gdl, gnx/gnl, gny/gnl);
+    // стража у ворот
+    drawGateGuards(g0x, g0y, gdx/gdl, gdy/gdl, gnx/gnl, gny/gnl);
   }});
   // зелень за стеной — не занимает клетки города
   for (var di=0; di<DECOR.length; di++){
@@ -4673,10 +4990,15 @@ function draw(){
       draws.push({d: dd, fn: function(){ drawSlotMarker(sl.c, sl.r, sl.t); }});
     })(SLOTS[si]);
   }
+  // горожане и стража — в общем глубинном порядке: скрываются за домами
+  for (var wi=0; wi<walkers.length; wi++){
+    (function(w){
+      draws.push({ d: w.c + w.r + 0.35, fn: function(){ drawWalker(w); } });
+    })(walkers[wi]);
+  }
   draws.sort((a,b)=>a.d-b.d);
   for (var d2=0; d2<draws.length; d2++) draws[d2].fn();
 
-  drawVillagers();
   drawSmoke();
 
   // маркер доступного улучшения над зданием — горит только когда ресурсов хватает
