@@ -528,7 +528,7 @@ var KSPR_IMG = {};
 var W = cv.width, H = cv.height;
 
 var RES = ['wood','stone','food','gold'];
-var RIC = {wood:'🪵', stone:'🪨', food:'🌾', gold:'💰', gems:'💎'};
+var RIC = {wood:'🪵', stone:'🪨', food:'🌾', gold:'💰', gems:'💎', potions:'🧪', artifacts:'⚜'};
 var RNM = {wood:'Дерево', stone:'Камень', food:'Провизия', gold:'Золото', gems:'Кристаллы'};
 
 var FACTIONS = {
@@ -652,7 +652,7 @@ function freshState(faction){
     shields: {h8: 0, h12: 0, h24: 0},
     shieldUntil: 0,
     alliance: null,
-    quests: [], questLog: [],
+    quests: [], questLog: [], questStep: 0, brewed: 0,
     potionsInv: {},
     explored: {},
     marches: [],
@@ -697,6 +697,8 @@ function load(){
         if (S.mapSeed === undefined) S.mapSeed = Math.floor(Math.random()*99999);
         if (S.nextRaid < Date.now() + 60*1000) S.nextRaid = Date.now() + 60*1000;
         if (!S.potionsInv) S.potionsInv = {};
+        if (typeof S.questStep !== 'number') S.questStep = 0;   // цепочка заданий
+        if (typeof S.brewed !== 'number') S.brewed = 0;
         if (!S.explored) S.explored = {};
         if (!S.marches) S.marches = [];
         if (!S.raidCd) S.raidCd = {};
@@ -769,8 +771,8 @@ function prodMul(k){
   var m = 1;
   if (k==='food') m = f.foodMul;
   else if (k==='gold') m = f.goldMul;
-  // репутация: каждая 5 единиц сверх/ниже нормы 50 — ±1% добычи
-  m *= (1 + (S.rep||0)/500) * 2 / 2;   // репутация: ±20%
+  // репутация: ±20% к добыче на краях шкалы (как и в силе армии — clampRep)
+  m *= (1 + clampRep(S.rep || 0) / 500);
   var comp = activeComp();
   if (comp && comp.prod) m *= (1+comp.prod);
   return m;
@@ -783,10 +785,63 @@ function canAfford(cost){
   return true;
 }
 function pay(cost){
+  var resCost = {};
   for (var k in cost){
     if (k === 'gems') S.gems = Math.max(0, (S.gems||0) - cost[k]);
-    else S.res[k] = Math.max(0, (S.res[k]||0) - cost[k]);
+    else { S.res[k] = Math.max(0, (S.res[k]||0) - cost[k]); resCost[k] = cost[k]; }
   }
+  spendServer(resCost, 'pay');
+}
+// Списание ресурсов на сервере: при серверной экономике локальные траты затираются
+// следующим sync, поэтому сервер обязан списать их из городской казны.
+function spendServer(cost, why){
+  if (!(S.net && S.net.cityOn && S.net.url)) return;
+  if (S.net.noSpend) return;   // сервер старой версии — эндпоинта списания нет
+  var pack = { city: S.cityName || 'Город безымянный' };
+  var any = false;
+  ['wood','stone','food','gold'].forEach(function(k){
+    var n = Math.round(Number(cost && cost[k]) || 0);
+    if (n > 0){ pack[k] = n; any = true; }
+  });
+  if (!any) return;
+  if (why) pack.reason = String(why).slice(0, 24);
+  fetchTO(S.net.url + '/api/econ/spend', {
+    method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(pack)
+  }, 20000).then(function(r){ return r.json(); }).then(function(j){
+    if (j && j.ok){
+      if (j.res){ S.res.gold = j.res.gold; S.res.food = j.res.food; S.res.wood = j.res.wood; S.res.stone = j.res.stone; refreshTop(); }
+    } else if (j){
+      if (j.error === 'not found'){
+        // на сервере ещё старая версия без /api/econ/spend: траты не спишутся и
+        // вернутся со следующим sync — сообщаем один раз и не спамим запросами
+        if (!S.net.noSpendWarned){
+          S.net.noSpendWarned = true; S.net.noSpend = true;
+          log('⚠ Сервер не поддерживает списание ресурсов (/api/econ/spend): обновите server.js на сервере — иначе траты возвращаются.', 'lbad');
+          toast('⚠ Сервер устарел — обновите его');
+        }
+        return;
+      }
+      if (j.res){ S.res.gold = j.res.gold; S.res.food = j.res.food; S.res.wood = j.res.wood; S.res.stone = j.res.stone; }
+      toast(j.error || 'Сервер не подтвердил списание');
+      refreshUI();
+    }
+  }).catch(function(){});
+}
+// трата ресурса «на месте» (событие, пошлина) с подтверждением сервера
+function spendRes(k, n, why){
+  if (!n) return;
+  S.res[k] = Math.max(0, (S.res[k]||0) - n);
+  var c = {}; c[k] = n; spendServer(c, why);
+}
+// армия: сервер сообщил силу меньше локальной — подрезаем отряды пропорционально
+function applyArmyPowerCap(pw){
+  if (typeof pw !== 'number' || !(S.army)) return;
+  var cur = armyPower();
+  if (pw <= 0){ if (cur <= 0) return; S.army = {inf:0, cav:0, mage:0, treb:0}; refreshUI(); save(); return; }
+  if (cur <= pw * 1.02) return;   // расхождение в пределах округления
+  var k = pw / cur;
+  ['inf','cav','mage','treb'].forEach(function(u){ S.army[u] = Math.floor((S.army[u] || 0) * k); });
+  refreshUI(); save();
 }
 function costStr(cost){ return Object.keys(cost).map(k=>cost[k]+' '+RIC[k]).join(', '); }
 function prodPerMin(type, level){
@@ -896,26 +951,38 @@ function startWork(idx, type, level, cost, secs){
   log((level===1? 'Закладка: ' : 'Ремонтники у ') + B[type].name + (level>1? ' — улучшение до ур.'+level : ' (ур.1)') + '. Готово через ' + fmtBuildDur(secs) + '.', 'lwarn');
   refreshUI(); save();
 }
-function speedUpDucats(qi){
+function speedUpDucats(qi){ speedUpNet(qi, 'ducats'); }
+function speedUpGems(qi){ speedUpNet(qi, 'gems'); }
+// Ускорение стройки: в онлайне очередь на сервере, поэтому достраивает и списывает
+// дукаты/кристаллы сервер (/api/city/speedup), клиент только показывает результат.
+function speedUpNet(qi, kind){
   var q = S.queues[qi]; if (!q) return;
   var left = Math.max(0, q.end - Date.now());
   if (left < 1000){ toast('Стройка уже завершена'); return; }
-  var cost = Math.max(1, Math.ceil(left/86400000*100)); // 1 день = 100 дукатов
-  if ((S.dukats||0) < cost){ toast('Нужно ' + cost + ' дукатов 🪙 — пополните в лавке'); return; }
-  S.dukats -= cost;
+  var cost = Math.max(1, Math.ceil(left/86400000*100)) * (kind === 'gems' ? 2 : 1); // 1 день = 100 🪙 или 200 💎
+  var cur = kind === 'gems' ? (S.gems||0) : (S.dukats||0);
+  if (cur < cost){ toast(kind === 'gems' ? ('Нужно ' + cost + ' кристаллов 💎') : ('Нужно ' + cost + ' дукатов 🪙 — пополните в лавке')); return; }
+  if (S.net && S.net.cityOn && S.net.url){
+    fetchTO(S.net.url + '/api/city/speedup', {
+      method:'POST', headers:{ 'Content-Type':'application/json' },
+      body: JSON.stringify({ city: S.cityName || 'Город безымянный', kind: kind, dukats: S.dukats||0, gems: S.gems||0, donateSeen: S.donateSeen||0 })
+    }, 30000).then(function(r){ return r.json(); }).then(function(j){
+      if (typeof j.ducats === 'number') S.dukats = j.ducats;
+      if (typeof j.gems === 'number') S.gems = j.gems;
+      if (j.error){
+        if (j.error === 'not found'){ toast('⚠ Сервер устарел — ускорение стройки недоступно, обновите server.js'); }
+        else toast(j.error);
+        refreshUI(); save(); return;
+      }
+      if (j.city) adoptServerCity(j.city);
+      log('⚡ «' + B[q.type].name + '» достроена мгновенно за ' + (j.cost || cost) + (kind === 'gems' ? ' кристаллов' : ' дукатов'), 'lgold');
+      refreshUI(); save();
+    }).catch(function(){ toast('Сервер недоступен — ускорение не применено'); });
+    return;
+  }
+  if (kind === 'gems') S.gems -= cost; else S.dukats -= cost;
   q.end = Date.now();
-  log('⚡ «' + B[q.type].name + '» достроена мгновенно за ' + cost + ' дукатов', 'lgold');
-  refreshUI(); save();
-}
-function speedUpGems(qi){
-  var q = S.queues[qi]; if (!q) return;
-  var left = Math.max(0, q.end - Date.now());
-  if (left < 1000){ toast('Стройка уже завершена'); return; }
-  var cost = Math.max(1, Math.ceil(left/86400000*100)) * 2; // курс: 10 дукатов = 20 кристаллов
-  if ((S.gems||0) < cost){ toast('Нужно ' + cost + ' кристаллов 💎'); return; }
-  S.gems -= cost;
-  q.end = Date.now();
-  log('⚡ «' + B[q.type].name + '» достроена мгновенно за ' + cost + ' кристаллов', 'lgold');
+  log('⚡ «' + B[q.type].name + '» достроена мгновенно за ' + cost + (kind === 'gems' ? ' кристаллов' : ' дукатов'), 'lgold');
   refreshUI(); save();
 }
 function finishWork(){
@@ -1025,6 +1092,7 @@ function doRaid(){
   } else {
     var stolen = {};
     for (var k in S.res){ var s = Math.floor(S.res[k]*0.15); stolen[k]=s; S.res[k]-=s; }
+    spendServer(stolen, 'raid');
     var lost2 = Math.floor(armyCount()*0.3);
     var lostInf = Math.ceil(lost2*0.6), lostCav = Math.floor(lost2*0.25), lostMag = Math.floor(lost2*0.15);
     S.army.inf = Math.max(0,S.army.inf-lostInf);
@@ -1060,13 +1128,13 @@ var EVENTS = [
       { label:'Разработать жилу', hint:'+80 камня, +45 золота, репутация +2',
         fx: function(){ gain('stone',80); gain('gold',45); S.rep=clampRep(S.rep+2); log('⛏ Жилу разработали: +80 камня, +45 золота, жители довольны', 'lgood'); } },
       { label:'Отказаться', hint:'−20 золота, репутация −3',
-        fx: function(){ S.res.gold=Math.max(0,S.res.gold-20); S.rep=clampRep(S.rep-3); log('Шахтёр ушёл, ропща на скупость правителя', 'lwarn'); } }
+        fx: function(){ spendRes('gold',20,'event'); S.rep=clampRep(S.rep-3); log('Шахтёр ушёл, ропща на скупость правителя', 'lwarn'); } }
     ] },
   { title:'🗺 Бродячий торговец',
     text:'Торговец разворачивает потёртую карту: «Старый маршрут караванов, господин. Продам за 50 золотых — а вдруг он ведёт к сокровищу?»',
     opts: [
       { label:'Купить карту (50 золота)', hint:'шанс сокровища: золото, еда или кристалл',
-        fx: function(){ if (S.res.gold<50){ toast('Не хватает золота'); return; } S.res.gold-=50;
+        fx: function(){ if (S.res.gold<50){ toast('Не хватает золота'); return; } spendRes('gold',50,'event');
           var roll = Math.random();
           if (roll<0.25){ S.gems+=1; log('🗺 Карта привела к тайнику: +1 💎', 'lgold'); }
           else if (roll<0.65){ gain('gold',140); gain('food',30); log('🗺 В указанном месте — богатый тайник: +140 золота, +30 провизии', 'lgood'); }
@@ -1078,7 +1146,7 @@ var EVENTS = [
     text:'У ворот стоит группа паломников: «Милости ради, господин. Голодные дороги выгнали нас из дома».',
     opts: [
       { label:'Поделиться (40 еды)', hint:'репутация +5',
-        fx: function(){ if (S.res.food<40){ toast('Не хватает провизии'); return; } S.res.food-=40; S.rep=clampRep(S.rep+5);
+        fx: function(){ if (S.res.food<40){ toast('Не хватает провизии'); return; } spendRes('food',40,'event'); S.rep=clampRep(S.rep+5);
           log('🥖 Пилигримы накормлены — по всему тракту хвалят вашего величество', 'lgood'); } },
       { label:'Прогнать', hint:'репутация −5',
         fx: function(){ S.rep=clampRep(S.rep-5); log('Паломники ушли пустыми. Слухи не заставят себя ждать', 'lwarn'); } }
@@ -1087,26 +1155,26 @@ var EVENTS = [
     text:'Ключник докладывает: крысы расплодились в амбарах и грызут запасы. Охота потребует провизии для загонщиков.',
     opts: [
       { label:'Собрать охоту (25 еды)', hint:'запасы спасены, репутация +2',
-        fx: function(){ if (S.res.food<25){ toast('Не хватает провизии для загонщиков'); return; } S.res.food-=25; S.rep=clampRep(S.rep+2);
+        fx: function(){ if (S.res.food<25){ toast('Не хватает провизии для загонщиков'); return; } spendRes('food',25,'event'); S.rep=clampRep(S.rep+2);
           log('🐀 Крыс изгнали — амбары под охраной котов', 'lgood'); } },
       { label:'Оставить как есть', hint:'−25% провизии',
-        fx: function(){ S.res.food=Math.floor(S.res.food*0.75); log('Крысы погрызли мешки: потери провизии', 'lbad'); } }
+        fx: function(){ var los = Math.floor((S.res.food||0)*0.25); spendRes('food', los, 'event'); log('Крысы погрызли мешки: потери провизии', 'lbad'); } }
     ] },
   { title:'🔥 Сухой грозовой сезон',
     text:'Виден дым за холмами — пожар подбирается к хвойному бору у ваших стен. Столяры ждут распоряжения.',
     opts: [
       { label:'Снарядить тушение (30 дерева)', hint:'лес спасён, репутация +3',
-        fx: function(){ if (S.res.wood<30){ toast('Не хватает дерева на бочки и топоры'); return; } S.res.wood-=30; S.rep=clampRep(S.rep+3);
+        fx: function(){ if (S.res.wood<30){ toast('Не хватает дерева на бочки и топоры'); return; } spendRes('wood',30,'event'); S.rep=clampRep(S.rep+3);
           log('🔥 Пожар остановлен на рубеже — лесные угодья целы', 'lgood'); } },
       { label:'Пусть выгорает', hint:'−60 дерева, репутация −4',
-        fx: function(){ S.res.wood=Math.max(0, S.res.wood-60); S.rep=clampRep(S.rep-4);
+        fx: function(){ spendRes('wood',60,'event'); S.rep=clampRep(S.rep-4);
           log('🔥 Бор выгорел — дровосеки в отчаянии, молва дурная', 'lbad'); } }
     ] },
   { title:'🎭 Труппа бродячих артистов',
     text:'Менестрели просят позволения сыграть на площади. «Играем весело, господин, — но просим угостить труппу».',
     opts: [
       { label:'Устроить праздник (30 еды)', hint:'репутация +6',
-        fx: function(){ if (S.res.food<30){ toast('Не хватает провизии на пир'); return; } S.res.food-=30; S.rep=clampRep(S.rep+6);
+        fx: function(){ if (S.res.food<30){ toast('Не хватает провизии на пир'); return; } spendRes('food',30,'event'); S.rep=clampRep(S.rep+6);
           log('🎭 Праздник на площади! Народ поёт дифирамбы правителю', 'lgood'); } },
       { label:'Прогнать', hint:'репутация −3',
         fx: function(){ S.rep=clampRep(S.rep-3); log('Артисты ушли, насвистывая обидные куплеты', 'lwarn'); } }
@@ -1123,7 +1191,7 @@ var EVENTS = [
     text:'У стены ночлега просит серый странник. Голос у него тихий: «У меня есть вести для правителя… за миску похлёбки».',
     opts: [
       { label:'Угостить и выслушать (15 еды)', hint:'вести: золото или кристалл',
-        fx: function(){ if (S.res.food<15){ toast('Не хватает провизии'); return; } S.res.food-=15;
+        fx: function(){ if (S.res.food<15){ toast('Не хватает провизии'); return; } spendRes('food',15,'event');
           if (Math.random()<0.4){ S.gems+=1; log('🕯 Странник подарил светящийся камень: +1 💎', 'lgold'); }
           else { gain('gold',20); log('🕯 Странник указал на заброшенный обоз: +20 золота', 'lgood'); } } },
       { label:'Не пускать', hint:'без последствий',
@@ -1272,7 +1340,7 @@ function netAttackGo(city, coop, ap){
 }
 function netSyncBody(){
   return { city: S.cityName || 'Город безымянный', claim: true, heroLvl: S.hero.lvl, dungeon: S.dungeon,
-    wave: S.wave||0, rep: S.rep||0, endlessBest: S.endlessBest||0, dukats: S.dukats||0,
+    wave: S.wave||0, rep: S.rep||0, endlessBest: S.endlessBest||0, dukats: S.dukats||0, gems: S.gems||0,
     armyPower: armyPower(), wall: thLevel(), gold: S.res.gold||0, food: S.res.food||0,
     shieldUntil: S.shieldUntil||0, alliance: S.alliance||null,
     renameFrom: S.netRenameFrom || null, donateSeen: S.donateSeen || 0 };
@@ -1362,6 +1430,7 @@ function adoptServerCity(city){
     flushLoot();
   }
   S.srvRate = city.rate || null;      // добыча в минуту с сервера
+  S.srvCap = city.cap || null;        // потолок хранения с сервера
   S.queues = [];
   if (city.q){
     S.queues.push({ idx: city.q.c + '_' + city.q.r, type: city.q.type, level: city.q.target,
@@ -1392,6 +1461,8 @@ function netSyncNow(cb){
     }
     applyRestore(j.saved);
     if (j.city) adoptServerCity(j.city);
+    // потери в PvP сервер списывает сам — подгоняем отряды под серверную силу
+    if (j.saved && typeof j.saved.armyPower === 'number') applyArmyPowerCap(j.saved.armyPower);
     // автообновление: сервер сообщает актуальную версию клиента (game.html)
     if (j.clientVersion && j.clientVersion !== 'none'){
       // автообновление: сравниваем build этой страницы с актуальной версией на сервере
@@ -1433,7 +1504,7 @@ function netSyncNow(cb){
     // трофеи от группового штурма (доля по вкладу войск) — раздаёт сервер
     if (j.lootIn && j.lootIn.ts && j.lootIn.ts > (S.lootInSeen || 0)){
       S.lootInSeen = j.lootIn.ts;
-      gain('gold', j.lootIn.gold || 0); gain('food', j.lootIn.food || 0);
+      // ресурсы уже зачислены сервером в казну города (придут в city.res) — не дублируем
       log('⚔ Ваша доля трофеев от «' + (j.lootIn.from || 'штурма') + '»: ' + (j.lootIn.gold || 0) + ' 💰 и ' + (j.lootIn.food || 0) + ' 🌾', 'lgood');
       toast('Трофеи от штурма: ' + (j.lootIn.gold || 0) + ' 💰, ' + (j.lootIn.food || 0) + ' 🌾');
       save();
@@ -1451,9 +1522,7 @@ function netSyncNow(cb){
     if (j.lastRaid && j.lastRaid.ts && j.lastRaid.ts > (S.lastRaidSeen || 0)){
       S.lastRaidSeen = j.lastRaid.ts;
       if (j.lastRaid.win){
-        // сервер списал ресурсы жертвы — синхронизируем локальный сейв, иначе sync перезапишет серверные
-        S.res.gold = Math.max(0, (S.res.gold||0) - (j.lastRaid.gold||0));
-        S.res.food = Math.max(0, (S.res.food||0) - (j.lastRaid.food||0));
+        // ресурсы уже списаны сервером из городской казны и придут в city.res
         log('⚔ «' + j.lastRaid.from + '» разграбил твой город! Потеряно ' + j.lastRaid.gold + ' 💰 и ' + j.lastRaid.food + ' 🌾', 'lbad');
         toast('⚠ «' + j.lastRaid.from + '» разграбил твой город!');
       } else {
@@ -1507,10 +1576,12 @@ function netPvpResult(win){
     method:'POST', headers:{ 'Content-Type':'application/json' },
     body: JSON.stringify({ city: S.cityName || 'Город безымянный', target: target, win: win })
   }, 90000).then(function(r){ return r.json(); }).then(function(j){
+    if (j && typeof j.armyPower === 'number') applyArmyPowerCap(j.armyPower);
     if (win && j.ok){
-      // лут раздаёт сервер всем участникам по вкладу — придёт через lootIn на ближайшем sync
+      // лут сервер уже раздал по казнам участников (доля — в lootIn), казна придёт на sync
       log('⚔ «' + target + '» разграблено! Награблено: ' + (j.lootGold||0) + ' 💰 и ' + (j.lootFood||0) + ' 🌾 — делится между участниками штурма', 'lgold');
       toast('Победа! Трофеи распределяются между участниками');
+      netSyncNow();
     } else if (win){
       log('⚔ Трофеи «' + target + '» не удалось забрать: ' + (j.error || 'сервер не подтвердил победу'), 'lwarn');
     } else {
@@ -1549,7 +1620,7 @@ function netConnect(skipName){
     fetchTO(url + '/api/sync', {
       method:'POST', headers:{ 'Content-Type':'application/json' },
       body: JSON.stringify({ city: city, heroLvl: S.hero.lvl, dungeon: S.dungeon,
-        wave: S.wave||0, rep: S.rep||0, endlessBest: S.endlessBest||0, dukats: S.dukats||0,
+        wave: S.wave||0, rep: S.rep||0, endlessBest: S.endlessBest||0, dukats: S.dukats||0, gems: S.gems||0,
         armyPower: armyPower(), wall: thLevel(), gold: S.res.gold||0, food: S.res.food||0,
         shieldUntil: S.shieldUntil||0, alliance: S.alliance||null,
         renameFrom: S.netRenameFrom || null })
@@ -1639,7 +1710,7 @@ function attackCity(cityName){
   var ap = armyPower();
   if (ap <= 0){ toast('Нужна армия!'); return; }
   if (S.res.food < 40){ toast('Нужно 40 провизии на поход'); return; }
-  S.res.food -= 40;
+  spendRes('food', 40, 'march');
   var travel = 60*1000;
   S.raidCd[cityName] = Date.now() + 3*60*1000;
   clearCell();
@@ -1874,7 +1945,7 @@ function tickMarches(){
 }
 function sendCaravan(cityName){
   if (S.res.food < 30){ toast('Нужно 30 провизии на снаряжение каравана'); return; }
-  S.res.food -= 30;
+  spendRes('food', 30, 'caravan');
   var profit = 45 + Math.floor(Math.random()*40);
   var travel = (45 + Math.floor(Math.random()*45))*1000;
   S.caravans.push({ city: cityName, end: Date.now()+travel, profit: profit });
@@ -1988,8 +2059,10 @@ function heroDefMul(){
 }
 function lootMul(){
   var m = 1 + (equipItem('amulet')? (equipItem('amulet').loot||0) : 0);
-  var ring = equipItem('ring');
-  if (ring && ring.loot) m += ring.loot;
+  ['ring','cloak','boots'].forEach(function(sl){
+    var it = equipItem(sl);
+    if (it && it.loot) m += it.loot;
+  });
   return m;
 }
 // ==================== ДОНАТ-ВАЛЮТА: ДУКАТЫ ====================
@@ -2194,6 +2267,7 @@ function brew(kind, i){
   if (healerLevel() < need){ toast('Нужна палатка целителя уровня ' + need); return; }
   if (!canAfford(recipe.cost)){ toast('Не хватает ресурсов: ' + costStr(recipe.cost)); return; }
   pay(recipe.cost);
+  S.brewed = (S.brewed||0) + 1;
   S.potionsInv[recipe.id] = (S.potionsInv[recipe.id]||0) + 1;
   log('⚗ Сварено: ' + recipe.name + ' (всего: ' + S.potionsInv[recipe.id] + ')', 'lgood');
   refreshUI(); save();
@@ -2349,6 +2423,7 @@ function heroAtk(){
     (equipItem('weapon')? equipItem('weapon').atk : 0) +
     (equipItem('ring')? (equipItem('ring').atk||0) : 0) +
     (equipItem('cloak')? (equipItem('cloak').atk||0) : 0) +
+    (equipItem('amulet')? (equipItem('amulet').atk||0) : 0) +
     (activeComp()? (activeComp().atk||0) : 0);
   var cls = heroCls();
   if (cls) a *= cls.atk;
@@ -2582,10 +2657,10 @@ function dPotionInv(id){
     D.hero.hp = Math.min(heroMaxHp(), D.hero.hp + Math.round(heroMaxHp()*val));
     dlog('❤ ' + potionName(id) + ': +' + (D.hero.hp - before) + ' HP');
   } else if (id.indexOf('war')===0){
-    D.atkMul = 1 + val;
+    D.atkMul = Math.max(D.atkMul || 1, 1 + val);
     dlog('⚔ ' + potionName(id) + ': +' + Math.round(val*100) + '% атаки до конца подземелья');
   } else {
-    D.dmgMul = 1 - val;
+    D.dmgMul = Math.min(D.dmgMul == null ? 1 : D.dmgMul, 1 - val);
     dlog('🛡 ' + potionName(id) + ': −' + Math.round(val*100) + '% урона до конца подземелья');
   }
   S.potionsInv[id]--; if (S.potionsInv[id]<=0) delete S.potionsInv[id];
@@ -2687,46 +2762,77 @@ function addXp(n){
 }
 
 // ==================== КВЕСТЫ ====================
-var QUESTS = [
-  { id:'q_build', text:'Постройте лесопилку', check: ()=>hasBuilding('sawmill'), reward:{gold:60, wood:60} },
-  { id:'q_army5', text:'Соберите войско из 10 бойцов', check: ()=>armyCount()>=10, reward:{gold:100, food:60} },
-  { id:'q_th2', text:'Улучшите ратушу до уровня 2', check: ()=>thLevel()>=2, reward:{gold:150, stone:100} },
-  { id:'q_dungeon', text:'Пройдите подземелье', check: ()=>S.dungeon>1, reward:{gold:120, potions:2} },
-  { id:'q_market', text:'Постройте рынок', check: ()=>hasBuilding('market'), reward:{wood:80, stone:60} },
-  { id:'q_army25', text:'Соберите войско из 25 бойцов', check: ()=>armyCount()>=25, reward:{gold:250, food:150} },
-  { id:'q_hero3', text:'Прокачайте героя до 3 уровня', check: ()=>S.hero.lvl>=3, reward:{gold:200, artifacts:1} },
-  { id:'q_th3', text:'Улучшите ратушу до уровня 3', check: ()=>thLevel()>=3, reward:{gold:300, stone:200} },
-  { id:'q_wave2', text:'Отбейте 2 волны разбойников', check: ()=>S.wave>2, reward:{gold:200, food:150} },
-  { id:'q_dungeon3', text:'Пройдите 3 подземелья', check: ()=>S.dungeon>3, reward:{gold:400, artifacts:2} },
-  { id:'q_all', text:'Постройте все типы построек', check: ()=>{
-      var seen = {}; for (var k in S.cells) seen[S.cells[k].type]=1;
-      return ['sawmill','quarry','farm','market','barracks','house','wall'].every(t=>seen[t]);
-    }, reward:{gold:500, wood:200, stone:200} },
-  { id:'q_wall2', text:'Улучшите башню до уровня 2', check: ()=>wallLevel()>=2, reward:{gold:250, stone:150} }
-];
+// Линейная цепочка: задания идут строго по порядку, каждое можно выполнить и
+// забрать награду только один раз (раньше тройка случайных заданий выдавалась
+// заново сразу после получения награды — ресурсы можно было фармить бесконечно).
+// S.questStep — номер текущего задания в цепочке (сколько уже пройдено).
 function hasBuilding(t){ for (var k in S.cells) if (S.cells[k].type===t) return true; return false; }
 function wallLevel(){ var m=0; for (var k in S.cells) if (S.cells[k].type==='wall') m=Math.max(m,S.cells[k].level); return m; }
+function buildingLvl(t){ var m=0; for (var k in S.cells) if (S.cells[k].type===t) m=Math.max(m,S.cells[k].level); return m; }
+function buildingCount(t){ var n=0; for (var k in S.cells) if (S.cells[k].type===t) n++; return n; }
+var QUESTS = [
+  { id:'build_sawmill',   text:'Постройте лесопилку',                  check: function(){ return hasBuilding('sawmill'); },        reward:{gold:60,  wood:40} },
+  { id:'up_sawmill2',     text:'Улучшите лесопилку до 2 уровня',       check: function(){ return buildingLvl('sawmill')>=2; },      reward:{gold:80,  stone:50} },
+  { id:'build_farm',      text:'Постройте ферму',                      check: function(){ return hasBuilding('farm'); },           reward:{gold:60,  wood:50} },
+  { id:'build_quarry',    text:'Постройте каменоломню',                check: function(){ return hasBuilding('quarry'); },         reward:{gold:60,  wood:50} },
+  { id:'build_barracks',  text:'Постройте казармы',                    check: function(){ return hasBuilding('barracks'); },       reward:{gold:80,  food:60} },
+  { id:'hire_inf5',       text:'Наймите 5 мечников',                   check: function(){ return (S.army.inf||0)>=5; },             reward:{gold:100, food:60} },
+  { id:'up_barracks2',    text:'Улучшите казармы до 2 уровня',         check: function(){ return buildingLvl('barracks')>=2; },    reward:{gold:120, stone:80} },
+  { id:'hire_mage5',      text:'Наймите 5 лучников',                   check: function(){ return (S.army.mage||0)>=5; },            reward:{gold:120, food:80} },
+  { id:'build_house',     text:'Постройте жилые дома',                 check: function(){ return hasBuilding('house'); },          reward:{gold:100, wood:80} },
+  { id:'up_th2',          text:'Улучшите ратушу до 2 уровня',          check: function(){ return thLevel()>=2; },                  reward:{gold:150, stone:100} },
+  { id:'up_farm2',        text:'Улучшите ферму до 2 уровня',           check: function(){ return buildingLvl('farm')>=2; },        reward:{gold:80,  wood:60} },
+  { id:'build_market',    text:'Постройте рынок',                      check: function(){ return hasBuilding('market'); },         reward:{gold:100, wood:80} },
+  { id:'build_storehouse',text:'Постройте склад',                      check: function(){ return hasBuilding('storehouse'); },     reward:{gold:100, stone:80} },
+  { id:'build_granary',   text:'Постройте амбар',                      check: function(){ return hasBuilding('granary'); },        reward:{gold:100, wood:80} },
+  { id:'build_healer',    text:'Постройте палатку целителя',           check: function(){ return hasBuilding('healer'); },         reward:{gold:100, wood:60, stone:60} },
+  { id:'brew_potion',     text:'Сварите зелье в палатке целителя',     check: function(){ return (S.brewed||0)>=1; },              reward:{gold:100, food:60} },
+  { id:'dungeon1',        text:'Пройдите первое подземелье',           check: function(){ return (S.dungeon||1)>1; },              reward:{gold:120, potions:1} },
+  { id:'wave2',           text:'Отбейте 2 волны разбойников',         check: function(){ return (S.wave||0)>=3; },                reward:{gold:150, food:100} },
+  { id:'build_scouts',    text:'Постройте лагерь разведчиков',        check: function(){ return hasBuilding('scouts'); },         reward:{gold:120, wood:100} },
+  { id:'build_wall',      text:'Постройте оборонительную башню',      check: function(){ return hasBuilding('wall'); },           reward:{gold:120, stone:100} },
+  { id:'up_wall2',        text:'Улучшите башню до 2 уровня',           check: function(){ return wallLevel()>=2; },                reward:{gold:150, stone:120} },
+  { id:'up_barracks3',    text:'Улучшите казармы до 3 уровня',         check: function(){ return buildingLvl('barracks')>=3; },    reward:{gold:200, stone:150} },
+  { id:'hire_cav5',       text:'Наймите 5 всадников',                  check: function(){ return (S.army.cav||0)>=5; },             reward:{gold:200, food:100} },
+  { id:'hire_treb1',      text:'Постройте требушет',                   check: function(){ return (S.army.treb||0)>=1; },            reward:{gold:200, wood:100} },
+  { id:'up_th3',          text:'Улучшите ратушу до 3 уровня',          check: function(){ return thLevel()>=3; },                  reward:{gold:250, stone:200} },
+  { id:'hero3',           text:'Прокачайте героя до 3 уровня',         check: function(){ return (S.hero.lvl||1)>=3; },             reward:{gold:200, artifacts:1} },
+  { id:'dungeon3',        text:'Пройдите 3 подземелья',                check: function(){ return (S.dungeon||1)>3; },              reward:{gold:300, potions:2} },
+  { id:'sawmill2',        text:'Постройте вторую лесопилку',          check: function(){ return buildingCount('sawmill')>=2; },   reward:{gold:150, wood:100} },
+  { id:'army25',          text:'Соберите войско из 25 бойцов',        check: function(){ return armyCount()>=25; },               reward:{gold:250, food:150} },
+  { id:'up_market2',      text:'Улучшите рынок до 2 уровня',           check: function(){ return buildingLvl('market')>=2; },      reward:{gold:200, wood:120} },
+  { id:'up_quarry2',      text:'Улучшите каменоломню до 2 уровня',     check: function(){ return buildingLvl('quarry')>=2; },      reward:{gold:150, stone:100} },
+  { id:'up_th4',          text:'Улучшите ратушу до 4 уровня',          check: function(){ return thLevel()>=4; },                  reward:{gold:300, stone:250} },
+  { id:'wave5',           text:'Отбейте 5 волн разбойников',          check: function(){ return (S.wave||0)>=6; },                reward:{gold:300, food:200} },
+  { id:'dungeon5',        text:'Пройдите 5 подземелий',                check: function(){ return (S.dungeon||1)>5; },              reward:{gold:400, artifacts:2} },
+  { id:'army50',          text:'Соберите войско из 50 бойцов',        check: function(){ return armyCount()>=50; },               reward:{gold:400, food:250} },
+  { id:'up_th5',          text:'Улучшите ратушу до 5 уровня',          check: function(){ return thLevel()>=5; },                  reward:{gold:500, wood:300, stone:300} }
+];
+function questStep(){ return Math.min(QUESTS.length, Math.max(0, S.questStep|0)); }
 function ensureQuests(){
-  while (S.quests.length<3){
-    var avail = QUESTS.filter(function(q){ return S.quests.every(function(qq){ return qq.id!==q.id; }); });
-    if (!avail.length) break;
-    var q = avail[Math.floor(Math.random()*avail.length)];
-    S.quests.push({id:q.id, done:false});
-    log('Новое задание: ' + q.text, 'linfo');
-  }
+  // миграция старых сохранений: прежние случайные задания отбрасываем, цепочка с начала
+  if (typeof S.questStep !== 'number') S.questStep = 0;
+  if (S.quests && S.quests.length) S.quests = [];
 }
-function claimQuest(i){
-  var qid = S.quests[i];
-  var q = QUESTS.find(x=>x.id===qid.id);
-  if (!q || !q.check()) { toast('Задание ещё не выполнено'); return; }
+function claimQuest(){
+  var step = questStep();
+  var q = QUESTS[step];
+  if (!q){ toast('Все задания цепочки уже выполнены'); return; }
+  if (!q.check()){ toast('Задание ещё не выполнено'); return; }
   for (var k in q.reward){
     if (k==='potions') S.hero.potions += q.reward[k];
     else if (k==='artifacts') S.hero.artifacts += q.reward[k];
     else gain(k, q.reward[k]);
   }
+  S.questStep = step + 1;
   log('✔ Задание выполнено: «' + q.text + '». Награда: ' + costStr(q.reward), 'lgold');
-  S.quests.splice(i,1);
-  ensureQuests(); refreshUI(); save();
+  if (S.questStep >= QUESTS.length){
+    log('🏆 Цепочка заданий пройдена! Вы — достойный правитель королевства.', 'lgold');
+    toast('🏆 Все задания выполнены!');
+  } else {
+    log('Новое задание: ' + QUESTS[S.questStep].text, 'linfo');
+  }
+  refreshUI(); save();
 }
 
 // ==================== ИЗОМЕТРИЯ ====================
@@ -4664,15 +4770,10 @@ cv.addEventListener('click', function(e){
   }
   if (cell){
     if (cell.type==='townhall'){
-      if (cell.level>=B.townhall.max){ showCell(key); toast('Ратуша достигла максимального уровня'); }
-      else {
-        var cost = costFor('townhall', cell.level+1);
-        if (S.queues.length >= buildSlots()){ toast('Все очереди стройки заняты (' + S.queues.length + '/' + buildSlots() + ')'); showCell(key); }
-        else if (canAfford(cost)){
-          startWork(key, 'townhall', cell.level+1, cost, buildTimeSec(cell.level+1));
-          toast('Начато улучшение ратуши');
-        } else { showCell(key); toast('Нужно: ' + costStr(cost)); }
-      }
+      // Как и у остальных зданий: клик открывает панель, а улучшение начинается
+      // только по кнопке «⬆ Улучшить» (раньше ратуша улучшалась сразу от клика).
+      showCell(key);
+      if (cell.level>=B.townhall.max) toast('Ратуша достигла максимального уровня');
     } else if (B[cell.type].prod){
       var stored = 0; for (var k in cell.stored) stored += cell.stored[k]||0;
       if (stored < 1){ showCell(key); }
@@ -4970,8 +5071,13 @@ function refreshTop(){
     if (S.net && S.net.cityOn && S.srvRate && typeof S.srvRate[k] === 'number') pm = S.srvRate[k];
     var d = document.createElement('div'); d.className='res';
     var cap = resCap(k);
-    var full = S.res[k] >= cap*0.98;
-    d.innerHTML = RIC[k] + ' <b>' + Math.floor(S.res[k]) + '</b> <span class="rate"'+(full? ' style="color:#c97a6a" title="Лимит хранения — постройте ' + (k==='food'? 'амбар':'склад') + '"':'') + '>' + (full? 'склад полон' : '+' + pm.toFixed(0) + '/мин') + '</span>';
+    // при серверной экономике потолок берём с сервера (он и ограничивает накопление)
+    if (S.net && S.net.cityOn && S.srvCap && typeof S.srvCap[k] === 'number') cap = S.srvCap[k];
+    cap = Math.round(cap);
+    var have = Math.floor(S.res[k] || 0);
+    var full = have >= cap*0.98;
+    d.title = (k==='food'? 'Амбар' : 'Склад') + ': ' + have + ' из ' + cap + ' — лимит растёт от уровня постройки';
+    d.innerHTML = RIC[k] + ' <b' + (full? ' style="color:#e0917f"' : '') + '>' + have + '/' + cap + '</b> <span class="rate"'+(full? ' style="color:#c97a6a"':'') + '>' + (full? 'склад полон' : '+' + pm.toFixed(0) + '/мин') + '</span>';
     tb.appendChild(d);
   });
   var d2 = document.createElement('div'); d2.className='res';
@@ -5187,7 +5293,7 @@ function refreshCity(){
         bs.disabled = (S.res[tr.res]||0) < 50;
         bs.onclick = function(){
           if ((S.res[tr.res]||0) < 50){ toast('Не хватает ' + tr.label); return; }
-          S.res[tr.res] -= 50; gain('gold', tr.sell);
+          spendRes(tr.res, 50, 'market'); gain('gold', tr.sell);
           log('🛒 Продано 50 ' + tr.label + ' за ' + tr.sell + ' золота', 'lgood');
           refreshUI(); showCell(selKey); save();
         };
@@ -5358,17 +5464,33 @@ function refreshQuests(){
   var body = document.getElementById('questsbody');
   body.innerHTML = '';
   ensureQuests();
-  S.quests.forEach(function(qid, i){
-    var q = QUESTS.find(x=>x.id===qid.id);
-    var row = document.createElement('div'); row.className='brow';
-    var span = document.createElement('span');
-    span.innerHTML = '<span class="name">' + q.text + '</span><br><span class="cost">Награда: ' + costStr(q.reward) + '</span>';
-    var b = document.createElement('button'); b.className='small';
-    if (q.check()){ b.className='small gold'; b.textContent='✔ Забрать'; b.onclick=function(){ claimQuest(i); }; }
-    else { b.textContent='⏳ В процессе'; b.disabled=true; }
-    row.appendChild(span); row.appendChild(b);
-    body.appendChild(row);
-  });
+  var step = questStep();
+  var head = document.createElement('div'); head.className='brow';
+  head.innerHTML = '<span class="cost">Цепочка заданий ' + Math.min(step+1, QUESTS.length) + ' из ' + QUESTS.length +
+    ' — задания идут по порядку и не повторяются</span>';
+  body.appendChild(head);
+  if (step >= QUESTS.length){
+    var done = document.createElement('div'); done.className='brow';
+    done.innerHTML = '<span class="name">🏆 Все задания цепочки выполнены!</span>';
+    body.appendChild(done);
+    return;
+  }
+  var q = QUESTS[step];
+  var row = document.createElement('div'); row.className='brow';
+  var span = document.createElement('span');
+  span.innerHTML = '<span class="name">' + (step+1) + '. ' + q.text + '</span><br><span class="cost">Награда: ' + costStr(q.reward) + '</span>';
+  var b = document.createElement('button'); b.className='small';
+  if (q.check()){ b.className='small gold'; b.textContent='✔ Забрать'; b.onclick=function(){ claimQuest(); }; }
+  else { b.textContent='⏳ В процессе'; b.disabled=true; }
+  row.appendChild(span); row.appendChild(b);
+  body.appendChild(row);
+  // следующие задания цепочки — для ориентира, ещё не активны
+  for (var j = step+1; j < Math.min(step+4, QUESTS.length); j++){
+    var r2 = document.createElement('div'); r2.className='brow';
+    r2.innerHTML = '<span class="name" style="opacity:0.55">' + (j+1) + '. ' + QUESTS[j].text + '</span><br>' +
+      '<span class="cost">Награда: ' + costStr(QUESTS[j].reward) + ' • после предыдущего задания</span>';
+    body.appendChild(r2);
+  }
 }
 
 // ==================== КЛАССЫ И НАВЫКИ ГЕРОЯ ====================
@@ -5564,7 +5686,7 @@ function renderClassPanel(body, btns){
         bb.onclick = function(){
           if ((S.hero.sp||0) < 1){ toast('Нужны очки умений ✨'); return; }
           if (S.res.gold < cost){ toast('Нужно ' + cost + ' золота'); return; }
-          S.hero.sp--; S.res.gold -= cost; S.hero.skills[sk.id] = lv+1;
+          S.hero.sp--; spendRes('gold', cost, 'skill'); S.hero.skills[sk.id] = lv+1;
           log('✨ «' + sk.name + '» усилено до уровня ' + (lv+1), 'lgood'); refreshUI(); save();
         };
       } else {
@@ -6445,8 +6567,8 @@ function sendArmyShare(city, mode, share){
   var withHero = false;
   if (mode === 'reinf'){
     withHero = document.getElementById('reinfhero').checked;
-    if (withHero) ap += heroAtk();
   }
+  // на сервер уходит только сила отряда; героя сервер добавляет сам
   var path = (mode === 'raid') ? '/api/raid-join' : '/api/reinforce';
   fetchTO(S.net.url + path, {
     method:'POST', headers:{ 'Content-Type':'application/json' },

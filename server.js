@@ -318,8 +318,8 @@ function rateLimit(req, bucket, limit, windowMs) {
 
 // Бой считает сервер: сила атакующего — из его записи, оборона — из записи цели
 // плюс подкрепления и стена. Клиент больше не присылает ни power, ни win.
-function resolveBattle(att, def, now) {
-  const atkPower = Math.max(0, Math.round(att.armyPower || 0));
+function resolveBattle(att, def, now, atkOverride) {
+  const atkPower = Math.max(0, Math.round(atkOverride != null ? atkOverride : (att.armyPower || 0)));
   const wallMul = 1 + 0.05 * clampInt(def.wall, 0, 100);
   const defPower = Math.round(defPowerOf(def, now) * wallMul);
   const roll = 0.9 + Math.random() * 0.2;            // ±10% удачи
@@ -565,6 +565,11 @@ function cityView(pl) {
   return { cells: c.cells, res, rate, cap, q: c.q, maxLvl: CITY_MAXLVL };
 }
 
+function floorRes(res){
+  return { wood: Math.floor(res.wood || 0), stone: Math.floor(res.stone || 0),
+           food: Math.floor(res.food || 0), gold: Math.floor(res.gold || 0) };
+}
+
 // Пакеты дукатов — должны совпадать с DPACKS в игре
 const PACKS = { p100: { ducats: 100, price: 99, name: 'Горсть дукатов' }, p500: { ducats: 500, price: 449, name: 'Кошель дукатов' }, p1200: { ducats: 1200, price: 999, name: 'Сундук дукатов' } };
 
@@ -694,19 +699,31 @@ const server = http.createServer(async (req, res) => {
           city: cityView(pl),
           saved: { gold: pl.gold || 0, food: pl.food || 0, ducats: pl.ducats || 0, heroLvl: pl.heroLvl || 1,
             dungeon: pl.dungeon || 1, wave: pl.wave || 0, rep: pl.rep || 0, endlessBest: pl.endlessBest || 0,
-            wall: pl.wall || 0, shieldUntil: pl.shieldUntil || 0, alliance: pl.alliance || null } });
+            wall: pl.wall || 0, shieldUntil: pl.shieldUntil || 0, alliance: pl.alliance || null, armyPower: pl.armyPower || 0, gems: pl.gems || 0 } });
       }
       settleWorld(Date.now());
       // рейтинг-поля: только вверх (нельзя откатить рекорд)
       pl.heroLvl = Math.max(pl.heroLvl || 1, clampInt(b.heroLvl, 1, 1e6));
       pl.dungeon = Math.max(pl.dungeon || 1, clampInt(b.dungeon, 1, 1e6));
       pl.wave = Math.max(pl.wave || 0, clampInt(b.wave, 0, 1e6));
-      pl.rep = Math.max(pl.rep || 0, clampInt(b.rep, 0, 100));
+      // репутация может уходить и в минус (набеги, события) и возвращаться вверх
+      pl.rep = clampInt(b.rep, -100, 100);
       pl.endlessBest = Math.max(pl.endlessBest || 0, clampInt(b.endlessBest, 0, 1e6));
       // Дукаты клиенту больше не доверяем: только подтверждённые платежи
       // (вебхук ЮKassa / settleDonatePending).
       // боевые поля — перезаписываются (нужны для честного PvP)
-      pl.armyPower = clampInt(b.armyPower, 0, 1e9);
+      // Потери в PvP копятся в долг армии (armyDebt): клиент присылает прежнюю
+      // силу, а сервер вычитает из неё уже потерянное в бою — иначе потери
+      // стирались бы следующим же sync.
+      const reportedPower = clampInt(b.armyPower, 0, 1e9);
+      if (reportedPower > (pl.armyPower || 0) && (pl.armyDebt || 0) > 0) {
+        // клиент ещё не знает о потерях — вычитаем их из присланной силы
+        pl.armyPower = Math.max(0, reportedPower - clampInt(pl.armyDebt, 0, 1e9));
+      } else {
+        // клиент уже учёл потери (или армия выросла наймом) — доверяем отчёту
+        pl.armyPower = reportedPower;
+      }
+      delete pl.armyDebt;
       pl.wall = clampInt(b.wall, 0, 100);
       // КАПИТАЛ: золото и провизия больше не приходят от клиента —
       // их ведёт серверная экономика (этап 2).
@@ -752,6 +769,15 @@ const server = http.createServer(async (req, res) => {
         }
       }
       await settleDonatePending();
+      // дукаты и кристаллы: баланс ведёт сервер (ускорение стройки тратит их на сервере).
+      // К присланному клиентом балансу добавляем ещё не увиденные им начисления ЮKassa —
+      // иначе оплата терялась бы, если sync обогнал выданный grant.
+      const dsSeen = clampInt(b.donateSeen, 0, 1e15) || 0;
+      const unseenGrant = Object.values(donateDone)
+        .filter(g => g.city === pl.city && g.ts > dsSeen)
+        .reduce((s, g) => s + (g.ducats || 0), 0);
+      pl.ducats = clampInt(b.dukats, 0, 1e7) + unseenGrant;
+      pl.gems = clampInt(b.gems, 0, 1e8);
       pl.updated = Date.now();
       players[k] = pl;
       savePlayers();
@@ -761,7 +787,7 @@ const server = http.createServer(async (req, res) => {
         reinfOut: pl.reinfOut || null,
         lootIn: pl.lootIn || null,
         city: cityView(pl),
-        saved: { gold: pl.gold || 0, food: pl.food || 0, ducats: pl.ducats || 0, heroLvl: pl.heroLvl || 1, dungeon: pl.dungeon || 1, wave: pl.wave || 0, rep: pl.rep || 0, endlessBest: pl.endlessBest || 0, wall: pl.wall || 0, shieldUntil: pl.shieldUntil || 0, alliance: pl.alliance || null },
+        saved: { gold: pl.gold || 0, food: pl.food || 0, ducats: pl.ducats || 0, gems: pl.gems || 0, heroLvl: pl.heroLvl || 1, dungeon: pl.dungeon || 1, wave: pl.wave || 0, rep: pl.rep || 0, endlessBest: pl.endlessBest || 0, wall: pl.wall || 0, shieldUntil: pl.shieldUntil || 0, alliance: pl.alliance || null, armyPower: pl.armyPower || 0 },
         clientVersion: getClientVer(),
         donateGrant: (function(){ const ds = clampInt(b.donateSeen, 0, 1e15) || 0; const arr = Object.values(donateDone).filter(g => g.city === pl.city && g.ts > ds); return arr.length ? arr.map(g => ({ ts: g.ts, ducats: g.ducats })) : null; })() });
     }
@@ -913,7 +939,7 @@ const server = http.createServer(async (req, res) => {
       const pl = players[keyOf(name)];
       if (!pl) return send(res, 404, { error: 'Город не найден' });
       if (!ownerGuard(res, req, pl)) return;
-      if (!rateLimit(req, 'grant:' + keyOf(name), 6, 10000)) return send(res, 429, { error: 'Слишком часто' });
+      if (!rateLimit(req, 'grant:' + keyOf(name), 20, 10000)) return send(res, 429, { error: 'Слишком часто' });
       const t = cityTick(pl, Date.now());
       let total = 0, applied = {};
       for (const k of ['wood', 'stone', 'food', 'gold']){
@@ -922,11 +948,47 @@ const server = http.createServer(async (req, res) => {
         total += n;
         if (total > 12000) n = Math.max(0, n - (total - 12000));
         if (!n) continue;
-        t.res[k] = Math.min(cityCap(pl, k), (t.res[k] || 0) + n);
+        t.res[k] = Math.min(cityCap(t, k), (t.res[k] || 0) + n);
         applied[k] = n;
-        }
-        saveFile();
-        return send(res, 200, { ok: true, applied: applied, res: t.res });
+      }
+      pl.gold = Math.floor(t.res.gold || 0);
+      pl.food = Math.floor(t.res.food || 0);
+      savePlayers();
+      // отдаём целыми: клиент кладёт эти числа прямо в S.res
+      const resOut = { wood: Math.floor(t.res.wood || 0), stone: Math.floor(t.res.stone || 0),
+                       food: Math.floor(t.res.food || 0), gold: Math.floor(t.res.gold || 0) };
+      return send(res, 200, { ok: true, applied: applied, res: resOut });
+    }
+
+    // ---------- списание ресурсов (найм, грейды, зелья, походы, события) ----------
+    // Клиент больше не тратит «локальные» ресурсы: платит сервер, из городской казны.
+    if (p === '/api/econ/spend' && req.method === 'POST'){
+      const b = await body(req);
+      const name = validName(b.city);
+      if (!name) return send(res, 400, { error: 'Не указан город' });
+      const pl = players[keyOf(name)];
+      if (!pl) return send(res, 404, { error: 'Город не найден' });
+      if (pl.banned) return send(res, 403, { error: 'Город забанен' });
+      if (!ownerGuard(res, req, pl)) return;
+      if (!rateLimit(req, 'spend:' + keyOf(name), 120, 10000)) return send(res, 429, { error: 'Слишком часто' });
+      const t = cityTick(pl, Date.now());
+      const cost = {};
+      for (const k of ['wood', 'stone', 'food', 'gold']){
+        const raw = Number(b[k] || 0);
+        if (!isFinite(raw) || raw < 0) return send(res, 400, { error: 'Некорректное количество ресурсов' });
+        const n = Math.min(1e6, Math.round(raw));
+        if (n > 0) cost[k] = n;
+      }
+      if (!Object.keys(cost).length) return send(res, 200, { ok: true, res: floorRes(t.res) });
+      for (const k of Object.keys(cost)){
+        if ((t.res[k] || 0) + 1e-6 < cost[k])
+          return send(res, 400, { error: 'Не хватает ресурсов: ' + (ECON_RES.includes(k) ? ({wood:'дерева',stone:'камня',food:'провизии',gold:'золота'}[k]) : k), res: floorRes(t.res) });
+      }
+      for (const k of Object.keys(cost)) t.res[k] = Math.max(0, (t.res[k] || 0) - cost[k]);
+      pl.gold = Math.floor(t.res.gold || 0);
+      pl.food = Math.floor(t.res.food || 0);
+      savePlayers();
+      return send(res, 200, { ok: true, spent: cost, res: floorRes(t.res) });
     }
 
     // ---------- облачное сохранение прогресса ----------
@@ -979,6 +1041,55 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true, city: cityView(pl) });
     }
 
+    // ---------- ускорение стройки за дукаты/кристаллы (очередь живёт на сервере) ----------
+    if (p === '/api/city/speedup' && req.method === 'POST'){
+      const b = await body(req);
+      const name = validName(b.city);
+      if (!name) return send(res, 400, { error: 'Не указан город' });
+      const k = keyOf(name);
+      const pl = players[k];
+      if (!pl) return send(res, 404, { error: 'Город не найден — сначала подключитесь' });
+      if (pl.banned) return send(res, 403, { error: 'Город забанен' });
+      if (!ownerGuard(res, req, pl)) return;
+      if (!rateLimit(req, 'speedup:' + k, 30, 10000)) return send(res, 429, { error: 'Слишком часто' });
+      const now = Date.now();
+      // баланс дукатов и кристаллов клиент присылает вместе с командой (тот же
+      // принцип, что и в sync) — иначе локально добытые с боссов дукаты не успевали
+      // бы дойти до сервера и ускорение ложно отклонялось.
+      if (b.dukats != null){
+        const dsSeen = clampInt(b.donateSeen, 0, 1e15) || 0;
+        const unseenGrant = Object.values(donateDone)
+          .filter(g => g.city === pl.city && g.ts > dsSeen)
+          .reduce((s, g) => s + (g.ducats || 0), 0);
+        pl.ducats = clampInt(b.dukats, 0, 1e7) + unseenGrant;
+      }
+      if (b.gems != null) pl.gems = clampInt(b.gems, 0, 1e8);
+      const t = cityTick(pl, now);
+      if (!t.q){
+        savePlayers();
+        return send(res, 200, { ok: true, city: cityView(pl), ducats: pl.ducats || 0, gems: pl.gems || 0, cost: 0 });
+      }
+      const left = Math.max(0, t.q.end - now);
+      const units = Math.max(1, Math.ceil(left / 86400000 * 100));   // 1 день = 100 дукатов
+      const kind = (b.kind === 'gems') ? 'gems' : 'ducats';
+      const price = kind === 'gems' ? units * 2 : units;            // 10 дукатов = 20 кристаллов
+      if (kind === 'ducats'){
+        if ((pl.ducats || 0) < price)
+          return send(res, 400, { error: 'Нужно ' + price + ' дукатов 🪙 — пополните в лавке', ducats: pl.ducats || 0, gems: pl.gems || 0 });
+        pl.ducats = (pl.ducats || 0) - price;
+      } else {
+        if ((pl.gems || 0) < price)
+          return send(res, 400, { error: 'Нужно ' + price + ' кристаллов 💎', ducats: pl.ducats || 0, gems: pl.gems || 0 });
+        pl.gems = (pl.gems || 0) - price;
+      }
+      t.q.end = now;            // cityTick ниже закроет стройку и выдаст уровень
+      cityTick(pl, now);
+      pl.gold = Math.floor(t.res.gold || 0);
+      pl.food = Math.floor(t.res.food || 0);
+      savePlayers();
+      return send(res, 200, { ok: true, city: cityView(pl), ducats: pl.ducats || 0, gems: pl.gems || 0, cost: price });
+    }
+
     if (req.method === 'GET' && p === '/api/map'){
       const arr = Object.values(players).filter(x => !x.banned).map(x => ({
         city: x.city, x: x.x, y: x.y, heroLvl: x.heroLvl, armyPower: x.armyPower || 0,
@@ -1007,13 +1118,17 @@ const server = http.createServer(async (req, res) => {
       if ((def.shieldUntil || 0) > now)
         return send(res, 403, { error: 'На цель наложен щит — атака невозможна до ' + new Date(def.shieldUntil).toLocaleString('ru-RU') });
       if (now - (rateAttack[ak] || 0) < 60000) return send(res, 429, { error: 'Набеги не чаще 1 раза в минуту' });
-      rateAttack[ak] = now;
       // марш: войска идут до цели ~ минуту, жертва получает оповещение и может подготовиться
       const eta = process.env.GA_TEST ? 3000 : 60000;
       // Сила армии берётся из серверной записи, а не из тела запроса:
       // раньше сюда можно было прислать power: 1e9.
       const power = Math.max(0, Math.round(att.armyPower || 0));
       if (power <= 0) return send(res, 400, { error: 'У города нет войска для набега' });
+      // На один город одновременно идёт только один набег/штурм: иначе второй
+      // марш затирал оповещение и ломал уже объявленный групповой штурм.
+      if (def.incoming && !def.incoming.claimed && def.incoming.end > now)
+        return send(res, 409, { error: 'На этот город уже идёт набег или штурм — дождитесь исхода' });
+      rateAttack[ak] = now;
       if (b.coop){
         // групповой штурм: до 5 городов, союзники могут присоединиться до прибытия войска
         const rid = 'r' + now.toString(36) + Math.floor(Math.random()*1e5);
@@ -1074,35 +1189,66 @@ const server = http.createServer(async (req, res) => {
       const isCoop = !!(r && r.ikey === ak);
       // Исход боя определяет сервер: сила атакующего из записи, оборона —
       // армия цели + подкрепления + стена. Клиентский win больше не принимается.
-      const battle = resolveBattle(att, def, now);
+      // В групповом штурме бьёт сумма: инициатор + отряды союзников, которые
+      // уже списаны с их армий при вступлении в штурм.
+      let ownAtk = Math.max(0, Math.round(att.armyPower || 0));
+      let atkTotal = ownAtk;
+      if (isCoop){
+        const allies = r.members.filter(m => m.key !== ak).reduce((s, m) => s + Math.max(0, Math.round(m.power || 0)), 0);
+        atkTotal += allies;
+      }
+      const battle = resolveBattle(att, def, now, atkTotal);
       const win = battle.win;
       let lootG = 0, lootF = 0;
-      // потери в агрегатной модели: у сервера хранится сила армии, а не отряды
-      att.armyPower = Math.max(0, Math.round(battle.atkPower * (1 - battle.attLoss)));
-      def.armyPower = Math.max(0, Math.round((def.armyPower || 0) * (1 - battle.defLoss)));
+      // потери в агрегатной модели: у сервера хранится сила армии, а не отряды.
+      // Потери записываем в armyDebt — иначе следующий sync со старой силой
+      // от клиента стёр бы их. Инициатор штурма теряет только соразмерно своей
+      // доле (ownAtk), а не всей сумме союзников.
+      const attAfter = Math.max(0, Math.round(ownAtk * (1 - battle.attLoss)));
+      const attLost = Math.max(0, ownAtk - attAfter);
+      const defAfter = Math.max(0, Math.round((def.armyPower || 0) * (1 - battle.defLoss)));
+      const defLost = Math.max(0, Math.max(0, Math.round(def.armyPower || 0)) - defAfter);
+      att.armyPower = attAfter;
+      att.armyDebt = (att.armyDebt || 0) + attLost;
+      def.armyPower = defAfter;
+      def.armyDebt = (def.armyDebt || 0) + defLost;
       if (win){
-        lootG = Math.round((def.gold || 0) * 0.2);
-        lootF = Math.round((def.food || 0) * 0.2);
-        def.gold = Math.max(0, (def.gold || 0) - lootG);
-        def.food = Math.max(0, (def.food || 0) - lootF);
+        // грабим из настоящей городской казны жертвы (с учётом накопившейся добычи)
+        const tdef = cityTick(def, now);
+        lootG = Math.round((tdef.res.gold || 0) * 0.2);
+        lootF = Math.round((tdef.res.food || 0) * 0.2);
+        tdef.res.gold = Math.max(0, (tdef.res.gold || 0) - lootG);
+        tdef.res.food = Math.max(0, (tdef.res.food || 0) - lootF);
+        def.gold = Math.floor(tdef.res.gold);
+        def.food = Math.floor(tdef.res.food);
+      }
+      // награбленное раскладываем по казнам победителей (один раз!)
+      if (win && (lootG > 0 || lootF > 0)){
         if (isCoop){
           // лут делится между участниками пропорционально вкладу войск
-          const total = r.members.reduce((s, m) => s + (m.power || 0), 0);
+          const total = r.members.reduce((s, m) => s + Math.max(0, Math.round(m.power || 0)), 0);
           r.members.forEach(m => {
             const p = players[m.key];
             if (!p) return;
             const share = total > 0 ? (m.power || 0) / total : 1/r.members.length;
-            p.lootIn = { gold: Math.round(lootG * share), food: Math.round(lootF * share), ts: now, from: def.city };
+            const g = Math.round(lootG * share), f = Math.round(lootF * share);
+            if (p.town){
+              cityTick(p, now);
+              p.town.res.gold = Math.min(cityCap(p.town, 'gold'), (p.town.res.gold || 0) + g);
+              p.town.res.food = Math.min(cityCap(p.town, 'food'), (p.town.res.food || 0) + f);
+              p.gold = Math.floor(p.town.res.gold);
+              p.food = Math.floor(p.town.res.food);
+            }
+            // lootIn — только для сообщения клиенту; ресурсы уже в казне
+            p.lootIn = { gold: g, food: f, ts: now, from: def.city };
           });
-          savePlayers();
+        } else if (att.town){
+          cityTick(att, now);
+          att.town.res.gold = Math.min(cityCap(att.town, 'gold'), (att.town.res.gold || 0) + lootG);
+          att.town.res.food = Math.min(cityCap(att.town, 'food'), (att.town.res.food || 0) + lootF);
+          att.gold = Math.floor(att.town.res.gold);
+          att.food = Math.floor(att.town.res.food);
         }
-      }
-      // награбленное падает в город атакующего (серверная казна), а не только в рейтинг
-      if (win && (lootG > 0 || lootF > 0) && att.town) {
-        att.town.res.gold = Math.min(cityCap(att.town, 'gold'), (att.town.res.gold || 0) + lootG);
-        att.town.res.food = Math.min(cityCap(att.town, 'food'), (att.town.res.food || 0) + lootF);
-        att.gold = Math.floor(att.town.res.gold);
-        att.food = Math.floor(att.town.res.food);
       }
       def.lastRaid = { from: isCoop ? att.city + ' и союзники (' + r.members.length + ')' : att.city,
         win: win, gold: lootG, food: lootF, ts: now };
@@ -1123,7 +1269,8 @@ const server = http.createServer(async (req, res) => {
                         : (isCoop
                         ? '🛡 «' + def.city + '» отбил групповой штурм ' + r.members.length + ' городов!'
                         : '🛡 «' + def.city + '» отбил штурм «' + att.city + '»!')), true);
-      return send(res, 200, { ok: true, lootGold: lootG, lootFood: lootF, defPower: rec.defPower });
+      return send(res, 200, { ok: true, lootGold: lootG, lootFood: lootF, defPower: rec.defPower,
+        armyPower: att.armyPower, atkPower: battle.atkPower });
     }
 
     // ---------- подкрепления и присоединение к штурму ----------
@@ -1140,10 +1287,21 @@ const server = http.createServer(async (req, res) => {
         return send(res, 403, { error: 'Подкрепления можно отправлять только союзникам по альянсу' });
       const now = Date.now();
       if (now - (rateReinf[sk] || 0) < 60000) return send(res, 429, { error: 'Подкрепления не чаще 1 раза в минуту' });
-      rateReinf[sk] = now;
+      // Силу отряда берём не из тела запроса: ограничиваем её реальной армией
+      // и списываем с армии отправителя (клиент уже убрал эти отряды у себя).
+      // герой усиливает гарнизон по формуле сервера, а не по присланному числу
+      const heroBonus = b.hero ? Math.round(14 + 3 * (s.heroLvl || 1)) : 0;
+      const have = Math.max(0, Math.round(s.armyPower || 0));
       const power = clampInt(b.power, 0, 1e9);
       if (power <= 0) return send(res, 400, { error: 'Нулевая сила отряда' });
-      s.reinfOut = { to: d.city, end: now + REINF_TRAVEL, power: power, hero: !!b.hero };
+      if (power > have) return send(res, 400, { error: 'Отряд больше вашей армии — обновите игру (sync) и попробуйте снова' });
+      if (s.reinfOut && s.reinfOut.end > now) return send(res, 409, { error: 'Подкрепление уже в пути — дождитесь его прибытия' });
+      rateReinf[sk] = now;
+      const sendPower = Math.min(power, have);
+      s.armyPower = have - sendPower;
+      // страховка от sync «в полёте» со старой силой: долг вычтётся из неё
+      s.armyDebt = (s.armyDebt || 0) + sendPower;
+      s.reinfOut = { to: d.city, end: now + REINF_TRAVEL, power: power + heroBonus, hero: !!b.hero };
       settleWorld(now);
       savePlayers();
       pushChat('', '⚜ «' + s.city + '» отправляет подкрепление «' + d.city + '» (' + power + ' силы' + (b.hero ? ', с героем' : '') + ') — в пути ~1 мин', true);
@@ -1165,10 +1323,16 @@ const server = http.createServer(async (req, res) => {
       if (pl.alliance && def.alliance && pl.alliance === def.alliance)
         return send(res, 403, { error: 'На союзников по альянсу нападать нельзя' });
       if (r.members.some(m => m.key === k)) return send(res, 400, { error: 'Вы уже в этом штурме' });
+      // Отряд берём из реальной армии и списываем его с отправителя
+      const have = Math.max(0, Math.round(pl.armyPower || 0));
       const power = clampInt(b.power, 0, 1e9);
       if (power <= 0) return send(res, 400, { error: 'Нулевая сила отряда' });
+      if (power > have) return send(res, 400, { error: 'Отряд больше вашей армии — обновите игру (sync) и попробуйте снова' });
+      pl.armyPower = have - power;
+      pl.armyDebt = (pl.armyDebt || 0) + power;   // страховка от sync «в полёте»
       r.members.push({ city: pl.city, key: k, power: power });
-      saveRaids();
+      settleWorld(Date.now());
+      saveRaids(); savePlayers();
       pushChat('', '⚔ «' + pl.city + '» присоединился к штурму на «' + def.city + '» (' + r.members.length + '/' + RAID_MAX + ')', true);
       return send(res, 200, { ok: true, members: r.members.length, end: r.end });
     }
