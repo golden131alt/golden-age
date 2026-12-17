@@ -177,6 +177,7 @@ function settleWorld(now){
   Object.keys(players).forEach(k => {
     const pl = players[k];
     if (pl.incoming && !pl.incoming.claimed && now > pl.incoming.end + 10*60000) delete pl.incoming;
+    if (pl.incoming && pl.incoming.claimed && now > (pl.incoming.claimedAt || pl.incoming.end) + 30*60000) delete pl.incoming;
     if (pl.pvpRaid && now > pl.pvpRaid.end + 10*60000) delete pl.pvpRaid;
     if (pl.reinf) pl.reinf = pl.reinf.filter(r => (r.expire || 0) > now);
   });
@@ -186,6 +187,28 @@ function defPowerOf(def, now){
   const base = def.armyPower || 0;
   const reinf = (def.reinf || []).filter(r => (r.expire || 0) > now).reduce((s, r) => s + (r.power || 0), 0);
   return Math.round(base + reinf);
+}
+// Уровень оборонительных башен города. Берём из серверной записи города (pl.town.cells),
+// а не из присланного клиентом числа: клиент может врать, а планировка города у сервера своя.
+function wallLevelOf(pl){
+  let m = 0;
+  try {
+    const cells = pl && pl.town && pl.town.cells;
+    if (cells) for (const kk in cells){ const c = cells[kk]; if (c && c.type === 'wall') m = Math.max(m, clampInt(c.level, 1, 30)); }
+  } catch(e){}
+  return m;
+}
+function hasTownCells(pl){
+  try { const cells = pl && pl.town && pl.town.cells; return !!(cells && Object.keys(cells).length); } catch(e){ return false; }
+}
+// Единые числа пошаговой осады: считаются на сервере и уходят клиенту, чтобы в окне
+// штурма показывались ровно те значения, по которым сервер потом определяет исход.
+function siegeBlueprint(defPower, wallLvl){
+  const dp = Math.max(0, Math.round(defPower || 0));
+  const wl = clampInt(wallLvl, 0, 100);
+  const wallMax = Math.max(20, Math.round(dp * 0.6 * (1 + 0.05 * wl)));
+  return { wall: wl, defPower: dp, wallMax: wallMax,
+           garHp: Math.max(1, Math.round(dp * 3)), garAtk: Math.max(1, Math.round(6 + dp / 10)) };
 }
 
 function loadFile(f, def){
@@ -734,7 +757,9 @@ const server = http.createServer(async (req, res) => {
         pl.armyPower = reportedPower;
       }
       delete pl.armyDebt;
-      pl.wall = clampInt(b.wall, 0, 100);
+      // Стены города: если сервер знает постройки (pl.town.cells) — уровень башен
+      // берём оттуда и не доверяем присланному числу; иначе — из sync (старый город).
+      pl.wall = hasTownCells(pl) ? wallLevelOf(pl) : clampInt(b.wall, 0, 100);
       // КАПИТАЛ: золото и провизия больше не приходят от клиента —
       // их ведёт серверная экономика (этап 2).
       const city = cityTick(pl, Date.now());
@@ -1263,15 +1288,20 @@ const server = http.createServer(async (req, res) => {
       if (now < inc.end)
         return send(res, 409, { error: 'Войско ещё в пути (' + Math.ceil((inc.end - now)/1000) + ' с)' });
       inc.claimed = true;
+      inc.claimedAt = now;
       // групповой штурм: собираем всех присоединившихся
       let total = Math.round(inc.power || 0);
       let members = [att.city];
       if (inc.coop && raids[dk]){ const r = raids[dk]; total = r.members.reduce((s, m) => s + (m.power || 0), 0); members = r.members.map(m => m.city); }
+      const wl = hasTownCells(def) ? wallLevelOf(def) : (def.wall || 0);
+      const defPow = defPowerOf(def, now);
+      const bp = siegeBlueprint(defPow, wl);
+      bp.apStart = total;
       savePlayers();
       return send(res, 200, { ok: true,
-        def: { power: defPowerOf(def, now), wall: def.wall || 0, name: def.city,
+        def: { power: defPow, wall: wl, name: def.city,
                reinf: (def.reinf || []).filter(r => (r.expire || 0) > now).map(r => ({ from: r.from, power: r.power, hero: r.hero })) },
-        total: total, members: members });
+        siege: bp, total: total, members: members });
     }
     if (req.method === 'POST' && p === '/api/attack-result'){
       const b = await body(req);
@@ -1298,16 +1328,43 @@ const server = http.createServer(async (req, res) => {
         const allies = r.members.filter(m => m.key !== ak).reduce((s, m) => s + Math.max(0, Math.round(m.power || 0)), 0);
         atkTotal += allies;
       }
-      const battle = resolveBattle(att, def, now, atkTotal);
-      const win = battle.win;
+      const wl2 = hasTownCells(def) ? wallLevelOf(def) : (def.wall || 0);
+      const defPow2 = defPowerOf(def, now);
+      const bp2 = siegeBlueprint(defPow2, wl2);
+      let win, attLoss, defLoss, atkPowerRec = Math.round(atkTotal), defPowerRec = Math.round(defPow2 * (1 + 0.05 * wl2));
+      let siegeUsed = false;
+      const sgRep = (b.siege && typeof b.siege === 'object') ? b.siege : null;
+      if (sgRep){
+        // Отчёт пошаговой осады: проверяем, что он не противоречит сам себе и
+        // серверным числам (гарнизон, войско). Победа — только если гарнизон разбит
+        // в ноль, а войско и герой живы; поражение — гарнизон цел.
+        const apStart = Math.max(1, atkTotal);
+        const apLeft = clampInt(Math.round(Number(sgRep.apLeft) || 0), 0, Math.round(apStart * 1.05));
+        const garLeft = clampInt(Math.round(Number(sgRep.garLeft) || 0), 0, bp2.garHp);
+        const heroHp = clampInt(Math.round(Number(sgRep.heroHp) || 0), 0, 1e9);
+        const turns = clampInt(Math.round(Number(sgRep.turns) || 0), 0, 500);
+        const claimed = !!sgRep.win;
+        const consistent = turns >= 1 && (claimed ? (garLeft <= 0 && apLeft > 0 && heroHp > 0) : (garLeft > 0));
+        if (consistent){
+          siegeUsed = true;
+          win = claimed;
+          attLoss = Math.min(0.95, Math.max(0, 1 - apLeft / apStart));          // по потерям силы войска в осаде
+          defLoss = Math.min(0.95, Math.max(0, (1 - garLeft / bp2.garHp) * 0.8)); // по разбитому гарнизону
+        }
+      }
+      if (!siegeUsed){
+        // старый клиент или несогласованный отчёт — считаем как раньше, одной формулой
+        const battle = resolveBattle(att, def, now, atkTotal);
+        win = battle.win; attLoss = battle.attLoss; defLoss = battle.defLoss;
+      }
       let lootG = 0, lootF = 0;
       // потери в агрегатной модели: у сервера хранится сила армии, а не отряды.
       // Потери записываем в armyDebt — иначе следующий sync со старой силой
       // от клиента стёр бы их. Инициатор штурма теряет только соразмерно своей
       // доле (ownAtk), а не всей сумме союзников.
-      const attAfter = Math.max(0, Math.round(ownAtk * (1 - battle.attLoss)));
+      const attAfter = Math.max(0, Math.round(ownAtk * (1 - attLoss)));
       const attLost = Math.max(0, ownAtk - attAfter);
-      const defAfter = Math.max(0, Math.round((def.armyPower || 0) * (1 - battle.defLoss)));
+      const defAfter = Math.max(0, Math.round((def.armyPower || 0) * (1 - defLoss)));
       const defLost = Math.max(0, Math.max(0, Math.round(def.armyPower || 0)) - defAfter);
       att.armyPower = attAfter;
       att.armyDebt = (att.armyDebt || 0) + attLost;
@@ -1360,7 +1417,7 @@ const server = http.createServer(async (req, res) => {
       savePlayers();
       const rec = { id: attacks.length ? attacks[attacks.length-1].id + 1 : 1,
         from: att.city, to: def.city, win: win, lootG: lootG, lootF: lootF,
-        atkPower: battle.atkPower, defPower: battle.defPower, ts: now };
+        atkPower: atkPowerRec, defPower: defPowerRec, ts: now };
       attacks.push(rec);
       while (attacks.length > 100) attacks.shift();
       saveAttacks();
@@ -1370,8 +1427,8 @@ const server = http.createServer(async (req, res) => {
                         : (isCoop
                         ? '🛡 «' + def.city + '» отбил групповой штурм ' + r.members.length + ' городов!'
                         : '🛡 «' + def.city + '» отбил штурм «' + att.city + '»!')), true);
-      return send(res, 200, { ok: true, lootGold: lootG, lootFood: lootF, defPower: rec.defPower,
-        armyPower: att.armyPower, atkPower: battle.atkPower });
+      return send(res, 200, { ok: true, win: win, siegeUsed: siegeUsed, lootGold: lootG, lootFood: lootF, defPower: rec.defPower,
+        armyPower: att.armyPower, atkPower: rec.atkPower });
     }
 
     // ---------- подкрепления и присоединение к штурму ----------

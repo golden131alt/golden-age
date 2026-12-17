@@ -205,7 +205,8 @@
     position: fixed; inset: 0; z-index: 42; background: rgba(10,5,2,0.93);
     display: none; align-items: center; justify-content: center;
   }
-  #sgbox { width: 500px; max-width: 94%; background: linear-gradient(180deg, #2a1a0d, #170f07); border: 2px solid #a84a3a; border-radius: 12px; padding: 18px; box-shadow: 0 10px 40px #000; }
+  #sgcv { width: 100%; height: auto; display: block; border-radius: 8px; border: 1px solid #7a3a20; background: #0d0906; margin: 0 0 8px; }
+  #sgbox { width: 560px; max-width: 94%; background: linear-gradient(180deg, #2a1a0d, #170f07); border: 2px solid #a84a3a; border-radius: 12px; padding: 18px; box-shadow: 0 10px 40px #000; }
   #sgbox h3 { color: #f2b56b; text-align: center; font-variant: small-caps; letter-spacing: 1px; margin-bottom: 8px; }
   #sgbody { font-size: 13.5px; line-height: 1.55; color: #e8d9b5; }
   #sgbody .wallbar { background: #2c2c3a; border: 1px solid #5a5a72; border-radius: 4px; height: 13px; overflow: hidden; position: relative; margin: 3px 0 8px; }
@@ -329,6 +330,7 @@
 <div id="siege">
   <div id="sgbox">
     <h3 id="sgtitle">Осада</h3>
+    <canvas id="sgcv" width="720" height="205"></canvas>
     <div id="sgbody"></div>
     <div id="sgbtns"></div>
     <div id="sglog"></div>
@@ -1394,7 +1396,7 @@ function netAttackGo(city, coop, ap){
 function netSyncBody(){
   return { city: S.cityName || 'Город безымянный', claim: true, heroLvl: S.hero.lvl, dungeon: S.dungeon,
     wave: S.wave||0, rep: S.rep||0, endlessBest: S.endlessBest||0, dukats: S.dukats||0, gems: S.gems||0,
-    armyPower: armyPower(), wall: thLevel(), gold: S.res.gold||0, food: S.res.food||0,
+    armyPower: armyPower(), wall: wallLevel(), gold: S.res.gold||0, food: S.res.food||0,
     shieldUntil: S.shieldUntil||0, alliance: S.alliance||null,
     renameFrom: S.netRenameFrom || null, donateSeen: S.donateSeen || 0 };
 }
@@ -1455,7 +1457,11 @@ function applyRestore(sv){
 // Сервер потерял данные (перезапуск/передеплой Render без постоянного диска) и
 // присылает пустую ратушу — отправляем ему свои постройки из локального сейва.
 function restoreCityToServer(){
-  if (!(S.net && S.net.url && S.net.cityOn)) return;
+  // Срабатывает и когда город на сервере пуст (adoptBlocked): раньше условие требовало
+  // cityOn, который выставлялся только после успешного принятия города — и свежий
+  // город никогда не догружал свою планировку (сервер жил с одной ратушей и стенами 0).
+  if (!(S.net && S.net.url && (S.net.cityOn || S.net.adoptBlocked))) return;
+  if (!S.net.token) return;   // без секрета устройства сервер не примет восстановление
   var now = Date.now();
   if (S.net.restoreBusy || (S.net.restoreNext && now < S.net.restoreNext)) return;
   var cells = {}, n = 0;
@@ -1652,7 +1658,8 @@ function netPvpArrive(m){
     // войско остаётся в осаде до конца штурма (endSiege вернёт его домой)
     m.siege = true; m.resolved = true; m.end = Date.now() + 3600000;
     S.marches.push(m);
-    openSiege(m.city, { def: (j.def && j.def.power) || 0, loot: j.loot || {}, reinf: (j.def && j.def.reinf) || [] }, (j.total || m.ap));
+    openSiege(m.city, { def: (j.def && j.def.power) || 0, wall: (j.def && j.def.wall) || 0, siege: j.siege || null,
+      loot: j.loot || {}, reinf: (j.def && j.def.reinf) || [] }, (j.total || m.ap));
     if (SG) SG.pvp = m.city;
     log('⚔ Войско у стен «' + m.city + '»! Оборона: ' + Math.round((j.def && j.def.power) || 0) + ((j.members && j.members.length > 1) ? ' • штурмуют ' + j.members.length + ' городов: ' + j.members.join(', ') : '') + '. Начинается штурм', 'lgold');
     save();
@@ -1665,11 +1672,16 @@ function netPvpResult(win){
   var target = SG ? SG.pvp : null;
   if (SG) SG.pvp = null;
   if (!S.net || !S.net.url || !target) return;
+  // протокол осады: сервер по нему подтверждает исход и считает потери
+  var rep = SG ? { win: !!win, turns: SG.turn, apLeft: Math.max(0, Math.round(SG.ap)), garLeft: Math.max(0, Math.round(SG.gar.hp)),
+    wallLeft: Math.max(0, Math.round(SG.wall)), heroHp: Math.max(0, Math.round(SG.heroHp)) } : null;
   fetchTO(S.net.url + '/api/attack-result', {
     method:'POST', headers:{ 'Content-Type':'application/json' },
-    body: JSON.stringify({ city: S.cityName || 'Город безымянный', target: target, win: win })
+    body: JSON.stringify({ city: S.cityName || 'Город безымянный', target: target, win: win, siege: rep })
   }, 90000).then(function(r){ return r.json(); }).then(function(j){
     if (j && typeof j.armyPower === 'number') applyArmyPowerCap(j.armyPower);
+    if (j && j.ok && typeof j.win === 'boolean' && j.win !== !!win)
+      log('⚠ Сервер рассчитал исход штурма иначе: ' + (j.win ? 'победа' : 'поражение') + (j.siegeUsed ? '' : ' (протокол осады не принят)'), 'lwarn');
     if (win && j.ok){
       // лут сервер уже раздал по казнам участников (доля — в lootIn), казна придёт на sync
       log('⚔ «' + target + '» разграблено! Награблено: ' + (j.lootGold||0) + ' 💰 и ' + (j.lootFood||0) + ' 🌾 — делится между участниками штурма', 'lgold');
@@ -1714,7 +1726,7 @@ function netConnect(skipName){
       method:'POST', headers:{ 'Content-Type':'application/json' },
       body: JSON.stringify({ city: city, heroLvl: S.hero.lvl, dungeon: S.dungeon,
         wave: S.wave||0, rep: S.rep||0, endlessBest: S.endlessBest||0, dukats: S.dukats||0, gems: S.gems||0,
-        armyPower: armyPower(), wall: thLevel(), gold: S.res.gold||0, food: S.res.food||0,
+        armyPower: armyPower(), wall: wallLevel(), gold: S.res.gold||0, food: S.res.food||0,
         shieldUntil: S.shieldUntil||0, alliance: S.alliance||null,
         renameFrom: S.netRenameFrom || null })
     }, 90000).then(function(r2){ return r2.json(); }).then(function(j2){
@@ -1819,13 +1831,432 @@ function attackCity(cityName){
 }
 // ==================== ОСАДА ЧУЖОГО ГОРОДА ====================
 var SG = null;
+
+// ==================== ЖИВАЯ ОСАДА ЧУЖОГО ГОРОДА ====================
+// Та же идея, что и в подземелье: слева — войско и герой (вид героя из класса и
+// экипировки), справа — стены города, лучники на стенах и гарнизон. Сцена живёт
+// на своих событиях (SGX), а рисование героя и снарядов переиспользует движок боя.
+var SGX = null, SGCV = null, SGCTX = null, SG_RAF = 0;
+var SG_W = 720, SG_H = 205, SG_FLOOR = 172, SG_HERO_X = 260;
+function sgxReset(){
+  SGX = { heroPose:'idle', heroT0:0, heroDur:0, poseOpt:{}, events:[], floats:[], shots:[], bursts:[],
+          enemyHitT0:0, enemyLungeT0:0, enemyLungeDur:0, enemyLungeIdx:0, shakeT0:0, hurtT0:0, ultGlow:0,
+          garHitT0:0, wallHitT0:0, armyLungeT0:0, armyLungeDur:0, garLungeT0:0, garLungeDur:0,
+          trebT0:0, wallCrumbleT0:0, volleyT0:0 };
+}
+function sgxDo(fn){ if (!SGX) return; var sf = DFX; DFX = SGX; try { fn(); } finally { DFX = sf; } }
+function sgxSwap(ctx, fx, fn){ var sc = DCTX, sf = DFX; DCTX = ctx; DFX = fx; try { fn(); } finally { DCTX = sc; DFX = sf; } }
+function sgxStart(){
+  sgxReset();
+  var el = document.getElementById('siege');
+  if (!el || el.style.display === 'none') return;
+  sgxEnsureLoop();
+}
+function sgxEnsureLoop(){
+  if (!SGCTX){ SGCV = document.getElementById('sgcv'); if (SGCV){ SGCTX = SGCV.getContext('2d'); } }
+  if (!SGCTX || SG_RAF) return;
+  var step = function(){
+    var el = document.getElementById('siege');
+    if (!SG || !SGX || !el || el.style.display === 'none'){ SG_RAF = 0; return; }
+    try { sgxDraw(); } catch(e){}
+    SG_RAF = requestAnimationFrame(step);
+  };
+  SG_RAF = requestAnimationFrame(step);
+}
+function sgxWallH(){ if (!SG) return 44; var r = Math.max(0, Math.min(1, SG.wall / (SG.wallMax || 1))); return Math.round(10 + 52 * r); }
+function sgxGarCount(){ if (!SG) return 0; return Math.max(0, Math.min(5, Math.ceil(SG.gar.hp / SG.gar.maxhp * 5))); }
+// --- события осады ---
+function sgxPlayStrike(dmg, wallUp){
+  if (!SGX) return;
+  SGX.heroPose = 'attack'; SGX.heroT0 = dfxNow(); SGX.heroDur = 460; SGX.poseOpt = { style:'bigslash' };
+  SGX.armyLungeT0 = dfxNow(); SGX.armyLungeDur = 560;
+  sgxDo(function(){
+    dfxAt(200, function(){
+      SGX.garHitT0 = dfxNow();
+      dfxBurst(548, SG_FLOOR - 36, 'slash', '#ffe2b0', 1.4);
+      dfxFloat(560, SG_FLOOR - 78, '-' + dmg, '#ffe2b0', 18);
+      if (wallUp) dfxFloat(455, SG_FLOOR - 96, 'стены гасят 70%', '#c9b48a', 12);
+    });
+  });
+}
+function sgxPlayBreach(dmg, broke){
+  if (!SGX) return;
+  var trebs = Math.min(2, Math.max(1, S.army.treb || 0));
+  var wh = sgxWallH();
+  sgxDo(function(){
+    for (var i=0;i<trebs;i++){
+      (function(i){
+        dfxAt(i * 120, function(){
+          SGX.trebT0 = dfxNow();
+          var tx = (i === 0) ? 524 : 648;
+          dfxShot('stone', 62, SG_FLOOR - 58, tx, SG_FLOOR - wh * 0.62, 500, '#8a7a66', function(){
+            SGX.wallHitT0 = dfxNow(); SGX.shakeT0 = dfxNow();
+            dfxBurst(tx, SG_FLOOR - wh * 0.6, 'dust', '#c9b48a', 1.2);
+            dfxBurst(tx, SG_FLOOR - wh * 0.55, 'blocks', '#837c6d', 1);
+          });
+        });
+      })(i);
+    }
+    dfxAt(trebs * 120 + 430, function(){
+      dfxFloat(566, SG_FLOOR - wh - 14, '-' + dmg + ' 🧱', '#e8dcc0', 17);
+      if (broke){
+        SGX.wallCrumbleT0 = dfxNow();
+        dfxFloat(560, SG_FLOOR - 84, '💥 Стены пали!', '#ffd27a', 19);
+        dfxBurst(566, SG_FLOOR - 20, 'dust', '#b3a58a', 2.2);
+        dfxBurst(600, SG_FLOOR - 16, 'dust', '#a89a80', 1.8);
+        dfxBurst(520, SG_FLOOR - 18, 'blocks', '#837c6d', 1.4);
+      }
+    });
+  });
+}
+function sgxPlayEnemy(eDmg, heroPart, wallMode){
+  if (!SGX) return;
+  var wh = sgxWallH();
+  sgxDo(function(){
+    if (wallMode){
+      // лучники со стен бьют по войску и по герою
+      for (var i=0;i<4;i++){
+        (function(i){
+          var tx = 102 + i * 26, ty = SG_FLOOR - 24 - (i % 2) * 8;
+          dfxAt(40 + i * 80, function(){
+            SGX.volleyT0 = dfxNow();
+            dfxShot('arrow', 486 + (i % 2) * 150, SG_FLOOR - wh - 18, tx, ty, 340, '#ffd8b0', function(){
+              dfxBurst(tx, ty - 8, 'hit', '#ffe2b0', 0.55);
+            });
+          });
+        })(i);
+      }
+      dfxAt(80, function(){
+        dfxShot('arrow', 612, SG_FLOOR - wh - 18, SG_HERO_X, SG_FLOOR - 50, 360, '#ffd0a0', function(){
+          SGX.heroPose = 'hurt'; SGX.heroT0 = dfxNow(); SGX.heroDur = 340; SGX.poseOpt = {};
+        });
+      });
+      dfxAt(500, function(){
+        dfxFloat(160, SG_FLOOR - 58, 'войско −' + eDmg + ' силы', '#ff9a7a', 15);
+        dfxFloat(SG_HERO_X, SG_FLOOR - 92, '-' + heroPart + ' HP', '#ff6a5a', 16);
+        SGX.shakeT0 = dfxNow();
+      });
+    } else {
+      // гарнизон контратакует из пролома
+      SGX.garLungeT0 = dfxNow(); SGX.garLungeDur = 500;
+      dfxAt(230, function(){
+        dfxBurst(210, SG_FLOOR - 36, 'slash', '#ff9a7a', 1.25);
+        dfxFloat(160, SG_FLOOR - 58, 'войско −' + eDmg + ' силы', '#ff9a7a', 15);
+        dfxFloat(SG_HERO_X, SG_FLOOR - 92, '-' + heroPart + ' HP', '#ff6a5a', 16);
+        SGX.shakeT0 = dfxNow();
+      });
+    }
+  });
+}
+function sgxPlayPotion(id, amount){
+  if (!SGX) return;
+  SGX.heroPose = 'drink'; SGX.heroT0 = dfxNow(); SGX.heroDur = 600; SGX.poseOpt = {};
+  sgxDo(function(){
+    if (id.indexOf('heal') === 0){
+      dfxBurst(SG_HERO_X, SG_FLOOR - 44, 'heal', '#7fe08a', 1);
+      dfxFloat(SG_HERO_X, SG_FLOOR - 92, '+' + amount + ' HP', '#7fe08a', 17);
+    } else if (id.indexOf('war') === 0){
+      dfxBurst(SG_HERO_X, SG_FLOOR - 44, 'aura', '#ff4a3a', 1);
+      dfxFloat(SG_HERO_X, SG_FLOOR - 92, 'Атака +' + Math.round(amount * 100) + '%', '#ff9a6a', 15);
+    } else {
+      dfxBurst(SG_HERO_X, SG_FLOOR - 44, 'shield', '#8fd0ff', 1);
+      dfxFloat(SG_HERO_X, SG_FLOOR - 92, 'Урон −' + Math.round(amount * 100) + '%', '#9fd8ff', 15);
+    }
+  });
+}
+function sgxPlayRetreat(){
+  if (!SGX) return;
+  sgxDo(function(){ dfxFloat(150, SG_FLOOR - 70, '🏳 Отступление', '#ffcf8a', 18); });
+}
+// --- отрисовка ---
+function sgxDraw(){
+  if (!SG || !SGX || !SGCTX) return;
+  var c = SGCTX, now = dfxNow();
+  c.setTransform(1,0,0,1,0,0);
+  c.clearRect(0, 0, SG_W, SG_H);
+  sgxSwap(SGCTX, SGX, function(){ dfxUpdate(now); });
+  if (SGX.shakeT0 && now - SGX.shakeT0 < 220){
+    var k = 1 - (now - SGX.shakeT0) / 220;
+    c.translate((Math.random()*2-1) * 4 * k, (Math.random()*2-1) * 3 * k);
+  }
+  sgxDrawBg(now, c);
+  sgxDrawArmy(now, c);
+  sgxDrawCity(now, c);
+  sgxSwap(SGCTX, SGX, function(){
+    dfxDrawShots(now);
+    dfxDrawBursts(now);
+    dfxDrawFloats(now);
+  });
+  var vg = c.createLinearGradient(0, 0, 0, SG_H);
+  vg.addColorStop(0, 'rgba(0,0,0,0.30)'); vg.addColorStop(0.3, 'rgba(0,0,0,0)'); vg.addColorStop(0.8, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.40)');
+  c.fillStyle = vg; c.fillRect(0, 0, SG_W, SG_H);
+}
+function sgxDrawBg(t, c){
+  var W = SG_W, H = SG_H, F = SG_FLOOR;
+  var g = c.createLinearGradient(0, 0, 0, F);
+  g.addColorStop(0, '#181428'); g.addColorStop(0.5, '#2a1c24'); g.addColorStop(1, '#53301c');
+  c.fillStyle = g; c.fillRect(0, 0, W, F);
+  // закатное зарево за городом
+  var sun = c.createRadialGradient(600, 108, 6, 600, 108, 120);
+  sun.addColorStop(0, 'rgba(255,160,80,0.38)'); sun.addColorStop(1, 'rgba(255,140,60,0)');
+  c.fillStyle = sun; c.beginPath(); c.arc(600, 108, 120, 0, Math.PI*2); c.fill();
+  // дым пожаров
+  c.fillStyle = 'rgba(60,40,30,0.35)';
+  for (var d=0; d<4; d++){
+    var dx = 500 + d * 46, dy = 96 - ((t/60 + d * 40) % 70) * 0.5;
+    c.beginPath(); c.ellipse(dx + Math.sin(t/900 + d) * 8, dy, 16 + d * 3, 8 + d, 0, 0, Math.PI*2); c.fill();
+  }
+  // далёкие холмы
+  c.fillStyle = 'rgba(26,20,18,0.75)';
+  c.beginPath(); c.moveTo(0, F - 26); c.quadraticCurveTo(150, F - 48, 320, F - 28); c.quadraticCurveTo(450, F - 40, 600, F - 26); c.lineTo(W, F - 30); c.lineTo(W, F); c.lineTo(0, F); c.closePath(); c.fill();
+  // земля
+  var fg = c.createLinearGradient(0, F - 4, 0, H);
+  fg.addColorStop(0, '#3c2b18'); fg.addColorStop(0.5, '#2b1f12'); fg.addColorStop(1, '#19110a');
+  c.fillStyle = fg; c.fillRect(0, F - 4, W, H - F + 4);
+  c.strokeStyle = 'rgba(0,0,0,0.22)'; c.lineWidth = 1;
+  for (var i=0;i<8;i++){ var x = 24 + i * 100; c.beginPath(); c.moveTo(x, F + 2); c.lineTo(x - 26, H); c.stroke(); }
+  c.beginPath(); c.moveTo(0, F - 2); c.lineTo(W, F - 2); c.stroke();
+}
+function sgxDrawArmy(t, c){
+  var F = SG_FLOOR, a = S.army || {};
+  var fac = (typeof guardColor === 'function') ? guardColor() : '#7a2a22';
+  var al = 0;
+  if (SGX && SGX.armyLungeDur){
+    var p = (t - SGX.armyLungeT0) / SGX.armyLungeDur;
+    if (p >= 0 && p < 1) al = Math.sin(Math.PI * p); else SGX.armyLungeDur = 0;
+  }
+  if ((a.treb || 0) > 0) sgxTrebuchet(46, F, t);
+  var infN = Math.min(4, Math.ceil((a.inf || 0) / 4));
+  for (var i=0;i<infN;i++) sgxFig(86 + i * 21, F + (i % 2) * 3, t, 'spear', fac, al * (16 + i * 3), i);
+  var cavN = (a.cav || 0) > 0 ? Math.min(2, Math.ceil(a.cav / 4)) : 0;
+  for (var j=0;j<cavN;j++) sgxFig(170 + j * 40, F + 3, t, 'cav', fac, al * (24 + j * 4), j + 6);
+  if ((a.mage || 0) > 0) sgxFig(232, F, t, 'mage', fac, al * 10, 9);
+  sgxSwap(SGCTX, SGX, function(){ dfxDrawHero(SG_HERO_X, F, t); });
+}
+function sgxFig(x, F, t, kind, fac, dx, idx){
+  var c = SGCTX;
+  var bob = Math.sin(t / 430 + idx * 1.3) * 0.8;
+  c.save();
+  c.translate(x + dx, F);
+  var flip = (kind === 'guard');
+  if (flip) c.scale(-1, 1);
+  c.fillStyle = 'rgba(0,0,0,0.32)';
+  c.beginPath(); c.ellipse(0, 1, 13, 3.6, 0, 0, Math.PI*2); c.fill();
+  var steel = '#9aa3aa', steelD = '#6f777e';
+  if (kind === 'spear' || kind === 'sword' || kind === 'guard'){
+    var tab = (kind === 'guard') ? '#7a2a2a' : fac;
+    // ноги
+    c.fillStyle = '#4a4034'; c.fillRect(-5.4, -12, 4.4, 12); c.fillRect(1, -12, 4.4, 12);
+    c.fillStyle = '#2e2820'; c.fillRect(-6, -3, 5.2, 3); c.fillRect(0.8, -3, 5.2, 3);
+    // торс
+    c.fillStyle = tab;
+    c.beginPath(); c.moveTo(-6.4, -30 - bob); c.lineTo(6.4, -30 - bob); c.lineTo(5, -11); c.lineTo(-5, -11); c.closePath(); c.fill();
+    c.fillStyle = 'rgba(0,0,0,0.18)'; c.fillRect(1.6, -30 - bob, 4.8, 19);
+    c.fillStyle = '#3a2a18'; c.fillRect(-5.4, -15, 10.8, 3);
+    // наплечники
+    c.fillStyle = steel;
+    c.beginPath(); c.ellipse(-7, -29 - bob, 3.6, 2.8, 0, 0, Math.PI*2); c.fill();
+    c.beginPath(); c.ellipse(7, -29 - bob, 3.6, 2.8, 0, 0, Math.PI*2); c.fill();
+    // голова и шлем
+    c.fillStyle = '#e0b48a'; c.beginPath(); c.arc(0, -36 - bob, 4.7, 0, Math.PI*2); c.fill();
+    c.fillStyle = steel;
+    c.beginPath(); c.arc(0, -37 - bob, 5.3, Math.PI, 0); c.lineTo(5.3, -35.2 - bob); c.lineTo(-5.3, -35.2 - bob); c.closePath(); c.fill();
+    c.fillStyle = steelD; c.fillRect(-5.3, -36.2 - bob, 10.6, 1.4);
+    c.fillStyle = '#2a1c10'; c.fillRect(2.2, -37.8 - bob, 1.6, 1.6);
+    if (kind === 'spear'){
+      c.strokeStyle = '#6b4a26'; c.lineWidth = 2.2;
+      c.beginPath(); c.moveTo(2, -6); c.lineTo(14, -46); c.stroke();
+      c.fillStyle = '#cfd6db'; c.beginPath(); c.moveTo(14.4, -50); c.lineTo(16.6, -42); c.lineTo(9.6, -42); c.closePath(); c.fill();
+      c.fillStyle = '#8a6a3c'; c.strokeStyle = '#4a3418'; c.lineWidth = 1.2;
+      c.beginPath(); c.arc(2.4, -22 - bob * 0.5, 5.4, 0, Math.PI*2); c.fill(); c.stroke();
+      c.fillStyle = steelD; c.beginPath(); c.arc(2.4, -22 - bob * 0.5, 1.7, 0, Math.PI*2); c.fill();
+    } else if (kind === 'sword'){
+      c.strokeStyle = '#c9d2d8'; c.lineWidth = 2.8;
+      c.beginPath(); c.moveTo(7, -24 - bob); c.lineTo(14, -41 - bob); c.stroke();
+      c.strokeStyle = '#c9a24b'; c.lineWidth = 2; c.beginPath(); c.moveTo(6, -25 - bob); c.lineTo(9.6, -28.4 - bob); c.stroke();
+      c.fillStyle = '#8a6a3c'; c.strokeStyle = '#4a3418'; c.lineWidth = 1.2;
+      c.beginPath(); c.arc(2.4, -22 - bob, 5.4, 0, Math.PI*2); c.fill(); c.stroke();
+    } else {
+      // защитник города: копьё и каплевидный щит с гербом
+      c.strokeStyle = '#6b4a26'; c.lineWidth = 2.2; c.beginPath(); c.moveTo(3, -8); c.lineTo(12, -48); c.stroke();
+      c.fillStyle = '#cfd6db'; c.beginPath(); c.moveTo(12.4, -52); c.lineTo(14.6, -44); c.lineTo(7.6, -44); c.closePath(); c.fill();
+      c.fillStyle = '#8a8f96'; c.strokeStyle = '#4a3418'; c.lineWidth = 1.2;
+      c.beginPath(); c.moveTo(-8, -31 - bob); c.lineTo(0, -33 - bob); c.lineTo(8, -31 - bob); c.lineTo(6.6, -17); c.quadraticCurveTo(0, -11, -6.6, -17); c.closePath(); c.fill(); c.stroke();
+      c.fillStyle = '#7a2a2a'; c.beginPath(); c.moveTo(-4.4, -29.6 - bob); c.lineTo(4.4, -29.6 - bob); c.lineTo(3.4, -18.6); c.lineTo(-3.4, -18.6); c.closePath(); c.fill();
+    }
+  } else if (kind === 'cav'){
+    var hc = '#6b4a2e', hcd = '#4e341f';
+    c.fillStyle = hcd; c.fillRect(-11, -14, 3.6, 14); c.fillRect(6, -14, 3.6, 14);
+    c.fillStyle = hc; c.beginPath(); c.ellipse(0, -19 - bob * 0.4, 16, 8.2, 0, 0, Math.PI*2); c.fill();
+    c.beginPath(); c.moveTo(12, -22); c.lineTo(20, -33); c.lineTo(24, -31); c.lineTo(22, -24); c.lineTo(16, -19); c.closePath(); c.fill();
+    c.fillStyle = '#2a1c10'; c.beginPath(); c.moveTo(15, -31); c.lineTo(16, -37); c.lineTo(19, -32); c.closePath(); c.fill();
+    c.fillStyle = hcd; c.beginPath(); c.moveTo(-15, -21); c.quadraticCurveTo(-23, -18, -21, -8); c.lineTo(-17, -13); c.lineTo(-13, -18); c.closePath(); c.fill();
+    c.fillStyle = fac; c.beginPath(); c.moveTo(-4.4, -32 - bob); c.lineTo(4.4, -32 - bob); c.lineTo(3.6, -22); c.lineTo(-3.6, -22); c.closePath(); c.fill();
+    c.fillStyle = '#e0b48a'; c.beginPath(); c.arc(0, -38 - bob, 4.6, 0, Math.PI*2); c.fill();
+    c.fillStyle = steel; c.beginPath(); c.arc(0, -39 - bob, 5.1, Math.PI, 0); c.lineTo(5.1, -37.4 - bob); c.lineTo(-5.1, -37.4 - bob); c.closePath(); c.fill();
+    c.strokeStyle = '#6b4a26'; c.lineWidth = 2; c.beginPath(); c.moveTo(4, -30 - bob); c.lineTo(12, -56); c.stroke();
+    c.fillStyle = '#cfd6db'; c.beginPath(); c.moveTo(12.4, -60); c.lineTo(14.4, -52); c.lineTo(7.4, -52); c.closePath(); c.fill();
+  } else if (kind === 'mage'){
+    var rob = '#3d4274', rob2 = '#2f345c';
+    c.fillStyle = rob2; c.beginPath(); c.moveTo(-6, -30); c.lineTo(-8, -1); c.quadraticCurveTo(0, 2, 8, -1); c.lineTo(6, -30); c.closePath(); c.fill();
+    c.fillStyle = '#c9a24b'; c.fillRect(-7.6, -4, 15.2, 2);
+    c.fillStyle = '#e0b48a'; c.beginPath(); c.arc(0, -36 - bob, 4.6, 0, Math.PI*2); c.fill();
+    c.fillStyle = rob; c.beginPath(); c.moveTo(-7.4, -37 - bob); c.quadraticCurveTo(0, -41 - bob, 7.4, -37 - bob); c.quadraticCurveTo(1.4, -40 - bob, 1.6, -50 - bob); c.quadraticCurveTo(-2, -42 - bob, -7.4, -37 - bob); c.closePath(); c.fill();
+    c.strokeStyle = '#6b4a26'; c.lineWidth = 2.2; c.beginPath(); c.moveTo(8, -4); c.lineTo(10, -46 - bob); c.stroke();
+    var og = c.createRadialGradient(10.4, -48 - bob, 0.5, 10.4, -48 - bob, 10);
+    og.addColorStop(0, '#ffd27a'); og.addColorStop(0.5, 'rgba(255,170,80,0.5)'); og.addColorStop(1, 'rgba(255,140,60,0)');
+    c.fillStyle = og; c.beginPath(); c.arc(10.4, -48 - bob, 10, 0, Math.PI*2); c.fill();
+    c.fillStyle = '#ffe09a'; c.beginPath(); c.arc(10.4, -48 - bob, 2.6, 0, Math.PI*2); c.fill();
+  }
+  c.restore();
+}
+function sgxTrebuchet(x, F, t){
+  var c = SGCTX;
+  var ang = -0.85;
+  if (SGX && SGX.trebT0){
+    var p = (t - SGX.trebT0) / 700;
+    if (p >= 0 && p < 1) ang = p < 0.25 ? -0.85 - 0.3 * (p / 0.25) : -1.15 + 2.3 * Math.min(1, (p - 0.25) / 0.22);
+  }
+  c.save(); c.translate(x, F);
+  c.fillStyle = 'rgba(0,0,0,0.3)'; c.beginPath(); c.ellipse(0, 1, 34, 5, 0, 0, Math.PI*2); c.fill();
+  c.strokeStyle = '#4a3418'; c.lineWidth = 3;
+  c.beginPath(); c.arc(-16, -8, 8, 0, Math.PI*2); c.stroke();
+  c.beginPath(); c.arc(16, -8, 8, 0, Math.PI*2); c.stroke();
+  c.strokeStyle = '#6b4a26'; c.lineWidth = 4; c.lineCap = 'round';
+  c.beginPath(); c.moveTo(-20, -10); c.lineTo(0, -40); c.lineTo(20, -10); c.stroke();
+  c.beginPath(); c.moveTo(-20, -10); c.lineTo(20, -10); c.stroke();
+  c.save(); c.translate(0, -38); c.rotate(ang);
+  c.strokeStyle = '#8a6a3c'; c.lineWidth = 4.4; c.beginPath(); c.moveTo(-26, 0); c.lineTo(34, 0); c.stroke();
+  c.fillStyle = '#5a5a60'; c.fillRect(-34, -4, 12, 9);
+  c.strokeStyle = 'rgba(90,70,45,0.9)'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(34, 0); c.lineTo(34, 8); c.stroke();
+  c.restore();
+  c.restore();
+}
+function sgxArcherOnWall(x, y, t, idx){
+  var c = SGCTX;
+  var bob = Math.sin(t / 470 + idx * 2) * 0.6;
+  var shooting = (SGX && SGX.volleyT0 && (t - SGX.volleyT0) < 500 && ((Math.floor(idx + (t - SGX.volleyT0) / 160)) % 3 === 0));
+  c.save(); c.translate(x, y);
+  // торс над зубцами
+  c.fillStyle = '#7a2a2a'; c.fillRect(-5.4, -16 - bob, 10.8, 16);
+  c.fillStyle = 'rgba(0,0,0,0.2)'; c.fillRect(1.4, -16 - bob, 4, 16);
+  c.fillStyle = '#9aa3aa'; c.beginPath(); c.ellipse(-6, -15 - bob, 3.2, 2.4, 0, 0, Math.PI*2); c.fill();
+  c.beginPath(); c.ellipse(6, -15 - bob, 3.2, 2.4, 0, 0, Math.PI*2); c.fill();
+  // голова в шлеме
+  c.fillStyle = '#e0b48a'; c.beginPath(); c.arc(0, -21 - bob, 4.4, 0, Math.PI*2); c.fill();
+  c.fillStyle = '#9aa3aa'; c.beginPath(); c.arc(0, -22 - bob, 5, Math.PI, 0); c.lineTo(5, -20.4 - bob); c.lineTo(-5, -20.4 - bob); c.closePath(); c.fill();
+  // лук
+  c.strokeStyle = '#6b4a26'; c.lineWidth = 2;
+  if (shooting){
+    c.translate(-4, -12 - bob); c.rotate(Math.PI - 0.25);
+  } else {
+    c.translate(-9, -8 - bob); c.rotate(0.15);
+  }
+  c.beginPath(); c.moveTo(0, -10); c.quadraticCurveTo(6, 0, 0, 10); c.stroke();
+  c.strokeStyle = 'rgba(240,235,220,0.85)'; c.lineWidth = 1;
+  c.beginPath(); c.moveTo(0, -10); c.lineTo(shooting ? 5 : 1, 0); c.lineTo(0, 10); c.stroke();
+  c.restore();
+}
+function sgxDrawCity(t, c){
+  var F = SG_FLOOR, now = t;
+  var wh = sgxWallH();
+  var x0 = 468, x1 = 714;
+  var baseY = F - wh + 4;
+  // --- донжон и крыши города за стеной
+  c.fillStyle = '#9a9384'; c.fillRect(516, baseY - 62, 46, 68);
+  c.fillStyle = '#7f786a'; c.fillRect(548, baseY - 62, 14, 68);
+  c.fillStyle = 'rgba(0,0,0,0.18)'; c.fillRect(516, baseY - 30, 46, 2); c.fillRect(516, baseY - 50, 46, 2);
+  c.fillStyle = '#20262a'; c.fillRect(528, baseY - 46, 6, 10); c.fillRect(544, baseY - 46, 6, 10); c.fillRect(536, baseY - 20, 6, 9);
+  c.fillStyle = '#6d3626'; c.beginPath(); c.moveTo(510, baseY - 62); c.lineTo(539, baseY - 92); c.lineTo(568, baseY - 62); c.closePath(); c.fill();
+  c.strokeStyle = '#5a4020'; c.lineWidth = 2; c.beginPath(); c.moveTo(539, baseY - 92); c.lineTo(539, baseY - 108); c.stroke();
+  var fl = Math.sin(t / 300) * 2.4;
+  c.fillStyle = '#a83a2a'; c.beginPath(); c.moveTo(539, baseY - 108); c.quadraticCurveTo(550, baseY - 106 + fl, 558, baseY - 101 + fl); c.lineTo(539, baseY - 97); c.closePath(); c.fill();
+  c.fillStyle = '#8a8375'; c.fillRect(600, baseY - 26, 34, 32); c.fillRect(648, baseY - 34, 40, 40);
+  c.fillStyle = '#7a3a2a';
+  c.beginPath(); c.moveTo(596, baseY - 24); c.lineTo(617, baseY - 44); c.lineTo(638, baseY - 24); c.closePath(); c.fill();
+  c.beginPath(); c.moveTo(644, baseY - 32); c.lineTo(668, baseY - 54); c.lineTo(692, baseY - 32); c.closePath(); c.fill();
+  c.fillStyle = 'rgba(0,0,0,0.2)'; c.beginPath(); c.moveTo(668, baseY - 54); c.lineTo(692, baseY - 32); c.lineTo(668, baseY - 32); c.closePath(); c.fill();
+  c.fillStyle = '#2a2018'; c.fillRect(612, baseY - 16, 4, 7); c.fillRect(660, baseY - 22, 4, 8); c.fillRect(674, baseY - 22, 4, 8);
+  // --- стена или её обломки
+  var cr = 0;
+  if (SGX && SGX.wallCrumbleT0){ cr = Math.min(1, (now - SGX.wallCrumbleT0) / 700); if (cr >= 1) cr = 1; }
+  if (wh > 8 && cr < 0.55){
+    var wc = '#837c6d', wc2 = '#6e6859';
+    c.fillStyle = wc; c.fillRect(x0, F - wh, x1 - x0, wh);
+    c.fillStyle = wc2; c.fillRect(x0, F - wh, x1 - x0, 3);
+    c.strokeStyle = 'rgba(0,0,0,0.14)'; c.lineWidth = 1;
+    for (var row = 0; row < Math.floor(wh / 7); row++){
+      var yy = F - wh + 6 + row * 7;
+      c.beginPath(); c.moveTo(x0, yy); c.lineTo(x1, yy); c.stroke();
+      for (var bx = x0 + ((row % 2) ? 8 : 16); bx < x1; bx += 18){ c.beginPath(); c.moveTo(bx, yy - 7); c.lineTo(bx, yy); c.stroke(); }
+    }
+    c.fillStyle = wc;
+    for (var mx = x0; mx < x1; mx += 16) c.fillRect(mx, F - wh - 5, 9, 5);
+    c.fillStyle = '#231a12';
+    for (var sx2 = x0 + 30; sx2 < x1 - 20; sx2 += 52) c.fillRect(sx2, F - wh + 9, 4, 11);
+    // ворота
+    var gx = 566;
+    c.fillStyle = '#3a2a18'; c.fillRect(gx, F - wh + 8, 34, wh - 8);
+    c.fillStyle = '#1c1207'; c.beginPath(); c.moveTo(gx, F - wh + 22); c.arc(gx + 17, F - wh + 22, 17, Math.PI, 0); c.lineTo(gx + 34, F - wh + 22); c.closePath(); c.fill();
+    c.strokeStyle = '#6b6350'; c.lineWidth = 1.6;
+    for (var gb = 1; gb <= 2; gb++){ c.beginPath(); c.moveTo(gx + gb * 11, F - wh + 8); c.lineTo(gx + gb * 11, F); c.stroke(); }
+    // вспышка от попадания
+    if (SGX && SGX.wallHitT0){
+      var hp2 = (now - SGX.wallHitT0) / 260;
+      if (hp2 >= 0 && hp2 < 1){
+        c.fillStyle = 'rgba(255,240,215,' + (0.55 * (1 - hp2)).toFixed(3) + ')';
+        c.fillRect(x0, F - wh - 6, x1 - x0, wh + 8);
+      }
+    }
+    // лучники на стенах
+    if (wh > 24){
+      sgxArcherOnWall(492, F - wh - 6, t, 0);
+      sgxArcherOnWall(634, F - wh - 6, t, 1);
+      sgxArcherOnWall(690, F - wh - 6, t, 2);
+    }
+  } else {
+    // обрушенная стена: низкие обломки и пролом
+    c.fillStyle = '#6e6859';
+    c.beginPath(); c.moveTo(x0, F); c.lineTo(x0, F - 14); c.lineTo(x0 + 22, F - 14); c.lineTo(x0 + 28, F - 6); c.lineTo(x0 + 40, F - 6); c.lineTo(x0 + 44, F); c.closePath(); c.fill();
+    c.beginPath(); c.moveTo(628, F); c.lineTo(628, F - 8); c.lineTo(650, F - 12); c.lineTo(672, F - 7); c.lineTo(690, F - 12); c.lineTo(714, F - 10); c.lineTo(714, F); c.closePath(); c.fill();
+    c.fillStyle = '#837c6d';
+    for (var rb = 0; rb < 9; rb++){ c.fillRect(476 + rb * 25 + (rb % 3) * 4, F - 4 - (rb % 2) * 3, 12, 5); }
+    c.fillStyle = 'rgba(40,32,24,0.7)';
+    c.beginPath(); c.moveTo(540, F); c.lineTo(556, F - 22); c.lineTo(580, F - 14); c.lineTo(600, F - 26); c.lineTo(620, F - 8); c.lineTo(628, F); c.closePath(); c.fill();
+  }
+  // --- гарнизон в проломе / перед воротами
+  var gl = 0;
+  if (SGX && SGX.garLungeDur){
+    var gp = (now - SGX.garLungeT0) / SGX.garLungeDur;
+    if (gp >= 0 && gp < 1) gl = Math.sin(Math.PI * gp); else SGX.garLungeDur = 0;
+  }
+  var gN = sgxGarCount();
+  for (var i=0;i<gN;i++) sgxFig(504 + i * 28, F + (i % 2) * 2, t, 'guard', '#7a2a2a', -gl * (14 + i * 2), i + 20);
+  // вспышка по гарнизону
+  if (SGX && SGX.garHitT0){
+    var gh = (now - SGX.garHitT0) / 240;
+    if (gh >= 0 && gh < 1){
+      var hg = c.createRadialGradient(548, F - 30, 4, 548, F - 30, 80);
+      hg.addColorStop(0, 'rgba(255,246,224,' + (gh * 0.6).toFixed(3) + ')');
+      hg.addColorStop(1, 'rgba(255,230,190,0)');
+      c.fillStyle = hg; c.beginPath(); c.ellipse(548, F - 30, 86, 40, 0, 0, Math.PI*2); c.fill();
+    }
+  }
+}
+
 function openSiege(cityName, info, ap){
-  var wallMax = Math.round(info.def*0.6);
+  // Сервер присылает «чертёж» осады (стены, гарнизон, их атака) — считаем по нему,
+  // чтобы в окне штурма и в расчёте исхода на сервере были одни и те же числа.
+  var bp = info.siege || null;
+  var wallMax = bp ? bp.wallMax : Math.round(info.def*0.6);
+  var garMax = bp ? bp.garHp : Math.round(info.def*3);
+  var garAtk = bp ? bp.garAtk : Math.round(6 + info.def/10);
+  var apStart = (bp && bp.apStart) ? bp.apStart : ap;
   SG = {
     city: cityName, loot: info.loot,
-    wall: wallMax, wallMax: wallMax,
-    gar: { hp: Math.round(info.def*3), maxhp: Math.round(info.def*3), atk: Math.round(6 + info.def/10) },
-    ap: ap, apMax: ap,
+    wall: wallMax, wallMax: wallMax, wallLvl: bp ? bp.wall : (info.wall || 0),
+    gar: { hp: garMax, maxhp: garMax, atk: garAtk },
+    ap: apStart, apMax: apStart, apStart: apStart, srv: !!bp,
     atkMul: 1 + (S.buff.atk||0), dmgMul: 1 - (S.buff.def||0),
     heroHp: S.hero.hp, turn: 0
   };
@@ -1834,8 +2265,10 @@ function openSiege(cityName, info, ap){
     S.buff = {atk:0, def:0};
   }
   document.getElementById('siege').style.display = 'flex';
+  sgxStart();
   document.getElementById('sglog').innerHTML = '';
-  sglog('Войско подошло к стенам ' + cityName + '. Гарнизон: ~' + Math.round(info.def) + ' силы, стены: ' + wallMax);
+  sglog('Войско подошло к стенам ' + cityName + '. Гарнизон: ~' + Math.round(info.def) + ' силы, стены: ' + wallMax +
+    (bp ? ' (башни ур.' + bp.wall + ')' : '') + (bp ? ' — числа с сервера' : ''));
   renderSg();
 }
 function heroAtkS(){ return Math.round(heroAtk() * (SG? SG.atkMul : 1)); }
@@ -1847,6 +2280,7 @@ function siegeStrike(){
   var dmg = Math.round((armyDmg + heroDmg) * mul);
   SG.gar.hp -= dmg;
   sglog('⚔ Штурм: армия ' + armyDmg + ' + герой ' + heroDmg + (SG.wall>0? ' (стены гасят 70%)':'') + ' = ' + dmg + ' урона по гарнизону.');
+  sgxPlayStrike(dmg, SG.wall > 0);
   siegeEnemyTurn();
 }
 function siegeBreach(){
@@ -1856,6 +2290,7 @@ function siegeBreach(){
   SG.wall = Math.max(0, SG.wall - dmg);
   sglog('🏰 Таран и требушеты: стены города получают ' + dmg + ' урона. Осталось: ' + SG.wall + '/' + SG.wallMax + '.');
   if (SG.wall<=0) sglog('💥 Стены ' + SG.city + ' обрушились! Теперь гарнизон беззащитен перед штурмом.');
+  sgxPlayBreach(dmg, SG.wall <= 0);
   siegeEnemyTurn();
 }
 function siegePotion(){
@@ -1876,14 +2311,17 @@ function siegePotion(){
     SG.dmgMul = 1 - val;
     sglog('🛡 Оборонительное зелье выпито: урон по войску −' + Math.round(val*100) + '%');
   }
+  sgxPlayPotion(id, id.indexOf('heal')===0 ? (id==='heal3'? heroMaxHp() : Math.round(heroMaxHp()*val)) : val);
   S.potionsInv[id]--; if (S.potionsInv[id]<=0) delete S.potionsInv[id];
   renderSg(); save();
 }
 function siegeRetreat(){
+  sgxPlayRetreat();
   sglog('🏳 Рог трубит отступление...');
   var lostN = Math.ceil(armyCount()*0.1);
   applyLosses(lostN);
   log('⚔ Осада ' + SG.city + ' снята: войско отступает, потеряв ' + lostN + ' бойцов', 'lwarn');
+  if (SG.pvp) netPvpResult(false);
   endSiege(false);
 }
 function siegeEnemyTurn(){
@@ -1896,11 +2334,13 @@ function siegeEnemyTurn(){
     var heroPart = Math.round(eDmg*0.25);
     SG.heroHp -= heroPart;
     sglog('🏹 Стрелы с стен: войско −' + eDmg + ' силы, герой −' + heroPart + ' HP');
+    sgxPlayEnemy(eDmg, heroPart, true);
   } else {
     eDmg = Math.round(SG.gar.atk * (0.8+Math.random()*0.5) * SG.dmgMul);
     SG.ap = Math.max(0, SG.ap - eDmg/5);
     SG.heroHp -= Math.round(eDmg*0.35);
     sglog('💢 Гарнизон контратакует: войско −' + eDmg + ' силы, герой −' + Math.round(eDmg*0.35) + ' HP');
+    sgxPlayEnemy(eDmg, Math.round(eDmg*0.35), false);
   }
   if (SG.heroHp <= 0){
     sglog('💀 Герой пал под стрелами... Войско в панике отступает!');
@@ -1915,7 +2355,9 @@ function siegeEnemyTurn(){
   }
   if (SG.ap <= 0){
     sglog('🏳 Войско разбито у стен...');
-    log('⚔ Штурм ' + SG.city + ' провалился: войско разбито', 'lbad');
+    var lostN2 = Math.ceil(armyCount()*0.35);
+    applyLosses(lostN2);
+    log('⚔ Штурм ' + SG.city + ' провалился: войско разбито, потеряно ' + lostN2 + ' бойцов', 'lbad');
     S.hero.hp = Math.max(1, Math.round(SG.heroHp));
     addXp(10);
     if (SG.pvp) netPvpResult(false);
@@ -1965,7 +2407,7 @@ function endSiege(won){
   // здоровье героя переносим из поля боя
   var healAfter = won? heroMaxHp()*0.2 : 0;
   S.hero.hp = Math.max(1, Math.min(heroMaxHp(), Math.round(SG.heroHp + healAfter)));
-  SG = null;
+  SG = null; SGX = null;
   document.getElementById('siege').style.display = 'none';
   refreshUI(); save();
 }
@@ -1976,6 +2418,7 @@ function sglog(msg){
 }
 function renderSg(){
   if (!SG) return;
+  sgxEnsureLoop();
   document.getElementById('sgtitle').textContent = '🏰 Осада ' + SG.city + ' — ход ' + SG.turn;
   var wallPct = Math.max(0, SG.wall/SG.wallMax*100);
   var garPct = Math.max(0, SG.gar.hp/SG.gar.maxhp*100);
@@ -3423,6 +3866,16 @@ function dfxDrawShots(now){
       var fg = c.createRadialGradient(x3, y3, 1, x3, y3, s.type === 'fire' ? 16 : 10);
       fg.addColorStop(0, '#fff2c0'); fg.addColorStop(0.4, s.color); fg.addColorStop(1, 'rgba(255,120,30,0)');
       c.fillStyle = fg; c.beginPath(); c.arc(x3, y3, s.type === 'fire' ? 16 : 10, 0, Math.PI*2); c.fill();
+    } else if (s.type === 'stone'){
+      var x6 = s.x0 + (s.x1 - s.x0) * p, y6 = s.y0 + (s.y1 - s.y0) * p - Math.sin(Math.PI * p) * 48;
+      c.strokeStyle = 'rgba(120,100,80,0.30)'; c.lineWidth = 1.2;
+      for (var tr = 1; tr <= 3; tr++){
+        var tp2 = Math.max(0, p - tr * 0.06);
+        var xt = s.x0 + (s.x1 - s.x0) * tp2, yt = s.y0 + (s.y1 - s.y0) * tp2 - Math.sin(Math.PI * tp2) * 48;
+        c.beginPath(); c.arc(xt, yt, 1.8, 0, Math.PI * 2); c.stroke();
+      }
+      c.fillStyle = '#4a4038'; c.beginPath(); c.arc(x6, y6, 5.6, 0, Math.PI * 2); c.fill();
+      c.fillStyle = 'rgba(255,255,255,0.18)'; c.beginPath(); c.arc(x6 - 1.8, y6 - 2, 2, 0, Math.PI * 2); c.fill();
     } else if (s.type === 'ice'){
       var x4 = s.x0 + (s.x1 - s.x0) * p, y4 = s.y0 + (s.y1 - s.y0) * p;
       c.save(); c.translate(x4, y4); c.rotate(now / 60);
@@ -3492,6 +3945,22 @@ function dfxDrawBursts(now){
       c.beginPath(); c.ellipse(0, 0, 18 + 22 * p, 26 + 26 * p, 0, 0, Math.PI*2); c.stroke();
       c.globalAlpha = (1 - p) * 0.4;
       c.beginPath(); c.ellipse(0, 0, 10 + 14 * p, 16 + 16 * p, 0, 0, Math.PI*2); c.stroke();
+    } else if (b.kind === 'dust'){
+      for (var d2=0; d2<7; d2++){
+        var da = d2 * 0.9 + 0.3, dr2 = (8 + 30 * p) * (0.7 + (d2 % 3) * 0.2);
+        var dx3 = Math.cos(da) * dr2 * 1.5, dy3 = -Math.sin(p * Math.PI) * 18 + Math.sin(da) * dr2 * 0.45;
+        c.globalAlpha = (1 - p) * 0.65; c.fillStyle = d2 % 2 ? '#b3a58a' : '#8a7e68';
+        c.beginPath(); c.arc(dx3, dy3, 3 + 5 * p, 0, Math.PI * 2); c.fill();
+      }
+      c.globalAlpha = (1 - p) * 0.5; c.fillStyle = '#a89a80';
+      c.beginPath(); c.ellipse(0, 0, 18 + 24 * p, 10 + 14 * p, 0, 0, Math.PI * 2); c.fill();
+    } else if (b.kind === 'blocks'){
+      c.fillStyle = '#837c6d';
+      for (var blk=0; blk<7; blk++){
+        var kx = (blk - 3) * 14 * (0.5 + p), ky = -26 * p + 92 * p * p + (blk % 2) * 8;
+        c.save(); c.translate(kx, ky); c.rotate(p * (blk - 3) * 0.7);
+        c.fillRect(-5, -4, 10, 8); c.restore();
+      }
     } else if (b.kind === 'heal'){
       c.globalAlpha = 1 - p; c.fillStyle = b.color;
       for (var h=0; h<6; h++){
@@ -8161,7 +8630,7 @@ function drawServerCities(box){
     box.appendChild(row);
   });
   var note = document.createElement('div'); note.className='muted'; note.style.cssText='font-size:11.5px; margin-top:6px';
-  note.innerHTML = '🕵 Разведка: сила гарнизона и стены чужого города видны только после удачной разведки (лагерь разведчиков разведчика должен быть не ниже, чем у цели), сведения живут 30 минут. ⚔ Набег: войско идёт до цели ~1 минуту — цель получает оповещение и успевает подготовиться (щит уже не спасает от вышедшего войска). При прибытии откроется штурм: сила армии вашего города против обороны цели (+10% за уровень стен). Победа — 20% золота и провизии цели, исход боя и награбленное видны всем в чате. 🛡 Щит защищает город от набегов (дропается из подземелий и выживания, 24-часовой — за 💎). На союзников по альянсу нападать нельзя.';
+  note.innerHTML = '🕵 Разведка: сила гарнизона и стены чужого города видны только после удачной разведки (лагерь разведчиков разведчика должен быть не ниже, чем у цели), сведения живут 30 минут. ⚔ Набег: войско идёт до цели ~1 минуту — цель получает оповещение и успевает подготовиться (щит уже не спасает от вышедшего войска). При прибытии откроется штурм: сила армии вашего города против обороны цели (+5% за каждый уровень оборонительных башен). Победа — 20% золота и провизии цели, исход боя и награбленное видны всем в чате. 🛡 Щит защищает город от набегов (дропается из подземелий и выживания, 24-часовой — за 💎). На союзников по альянсу нападать нельзя.';
   box.appendChild(note);
 }
 function refreshMap(force){
