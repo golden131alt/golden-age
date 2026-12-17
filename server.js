@@ -519,6 +519,11 @@ function cityTick(pl, now) {
     const cap = cityCap(c, r);
     c.res[r] = Math.min(cap, (c.res[r] || 0) + cityRate(c, r) * dt);
   }
+  if (c.q){
+    // битый срок (строка/NaN) — приводим к числу, иначе стройка «висит» вечно на 0:00
+    const endNum = Number(c.q.end);
+    c.q.end = isFinite(endNum) ? endNum : now - 1;
+  }
   if (c.q && c.q.end <= now) {
     const key = c.q.c + '_' + c.q.r;
     const cell = c.cells[key];
@@ -551,6 +556,11 @@ function cityBuild(pl, cc, rr, type) {
   const secs = target <= 5 ? target * 60 : Math.min(604800, Math.round(300 * Math.pow(1.35, target - 5)));
   c.q = { c: cc, r: rr, type, target, end: Date.now() + secs * 1000 };
   return { ok: true, city: cityView(pl) };
+}
+
+// уровень лагеря разведчиков у игрока (0 — не построен)
+function scoutLvlOf(pl) {
+  return pl && pl.town ? cityLevel(pl.town, 'scouts') : 0;
 }
 
 function cityView(pl) {
@@ -797,7 +807,7 @@ const server = http.createServer(async (req, res) => {
         .sort((a, b) => (b.heroLvl - a.heroLvl) || (b.dungeon - a.dungeon) || (b.endlessBest - a.endlessBest))
         .slice(0, 50)
         .map(x => ({ city: x.city, heroLvl: x.heroLvl || 1, dungeon: x.dungeon || 1,
-          endlessBest: x.endlessBest || 0, wave: x.wave || 0, armyPower: x.armyPower || 0,
+          endlessBest: x.endlessBest || 0, wave: x.wave || 0,
           alliance: x.alliance || null, lastSeen: x.lastSeen || 0 }));
       return send(res, 200, { players: arr });
     }
@@ -1090,17 +1100,108 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true, city: cityView(pl), ducats: pl.ducats || 0, gems: pl.gems || 0, cost: price });
     }
 
+    // ---------- восстановление города на сервере из локального сейва ----------
+    // Нужно, когда сервер потерял данные (перезапуск/передеплой без постоянного диска):
+    // клиент-владелец присылает свои постройки, и сервер поднимает город заново
+    // вместо того, чтобы отдавать пустую ратушу.
+    if (p === '/api/city/restore' && req.method === 'POST'){
+      const b = await body(req);
+      const name = validName(b.city);
+      if (!name) return send(res, 400, { error: 'Не указан город' });
+      const k = keyOf(name);
+      const pl = players[k];
+      if (!pl) return send(res, 404, { error: 'Город не найден — сначала подключитесь' });
+      if (pl.banned) return send(res, 403, { error: 'Город забанен' });
+      if (!ownerGuard(res, req, pl)) return;
+      if (!rateLimit(req, 'restore:' + k, 6, 60000)) return send(res, 429, { error: 'Слишком часто' });
+      const t = cityInit(pl);
+      let curN = 0;
+      for (const ck in t.cells) if ((t.cells[ck].level || 1) > 0) curN++;
+      if (curN > 1) return send(res, 409, { error: 'На сервере уже есть город — восстановление не нужно' });
+      const src = (b.cells && typeof b.cells === 'object') ? b.cells : null;
+      if (!src) return send(res, 400, { error: 'Нет данных города' });
+      const keys = Object.keys(src);
+      if (!keys.length || keys.length > 80) return send(res, 400, { error: 'Некорректный размер города' });
+      const cells = {};
+      let hasTh = false;
+      for (const ck of keys){
+        const m = /^(\d{1,2})_(\d{1,2})$/.exec(ck);
+        if (!m) continue;
+        const cc = +m[1], rr = +m[2];
+        if (cc >= GRIDN || rr >= GRIDN) continue;
+        const c0 = src[ck] || {};
+        const type = String(c0.type || '');
+        if (!CITY_COST[type]) continue;
+        const lvl = clampInt(c0.level, 1, CITY_MAXLVL);
+        cells[cc + '_' + rr] = { type: type, level: lvl };
+        if (type === 'townhall') hasTh = true;
+      }
+      if (!hasTh) return send(res, 400, { error: 'В городе нет ратуши' });
+      if (!Object.keys(cells).length) return send(res, 400, { error: 'Нет построек для восстановления' });
+      t.cells = cells;
+      t.q = null;
+      cityTick(pl, Date.now());
+      pl.gold = Math.floor(t.res.gold || 0);
+      pl.food = Math.floor(t.res.food || 0);
+      savePlayers();
+      pushChat('', '♻ «' + pl.city + '» восстановил город на сервере после сброса данных', true);
+      return send(res, 200, { ok: true, city: cityView(pl) });
+    }
+
     if (req.method === 'GET' && p === '/api/map'){
-      const arr = Object.values(players).filter(x => !x.banned).map(x => ({
-        city: x.city, x: x.x, y: x.y, heroLvl: x.heroLvl, armyPower: x.armyPower || 0,
-        wall: x.wall || 1, dungeon: x.dungeon, endlessBest: x.endlessBest || 0,
-        shieldUntil: x.shieldUntil || 0, alliance: x.alliance || null,
-        lastSeen: x.lastSeen || 0
-      }));
+      // Силу чужого гарнизона и стен карта показывает только после удачной разведки
+      // (/api/scout). Себя игрок видит всегда; остальным эти поля не отдаём.
+      const qc = keyOf(url.searchParams.get('city') || '');
+      const rq = qc ? players[qc] : null;
+      const viewer = (rq && ownerOk(req, rq)) ? rq : null;
+      const now = Date.now();
+      const arr = Object.values(players).filter(x => !x.banned).map(x => {
+        const k = keyOf(x.city);
+        const own = !!viewer && k === keyOf(viewer.city);
+        const sc = (viewer && viewer.scouted) ? viewer.scouted[k] : null;
+        const fresh = !!(sc && (now - (sc.ts || 0) < 30 * 60000));
+        const known = own || fresh;
+        return {
+          city: x.city, x: x.x, y: x.y, heroLvl: x.heroLvl,
+          armyPower: known ? (own ? (x.armyPower || 0) : sc.armyPower) : null,
+          wall: known ? (own ? (x.wall || 1) : sc.wall) : null,
+          scouted: !!sc, scoutedTs: sc ? (sc.ts || 0) : 0,
+          dungeon: x.dungeon, endlessBest: x.endlessBest || 0,
+          shieldUntil: x.shieldUntil || 0, alliance: x.alliance || null,
+          lastSeen: x.lastSeen || 0
+        };
+      });
       const raidArr = Object.values(raids).map(r => ({ id: r.id, target: r.target,
         initiator: r.initiator, members: r.members.map(m => m.city),
         count: r.members.length, max: RAID_MAX, end: r.end }));
       return send(res, 200, { cities: arr, raids: raidArr });
+    }
+    // ---------- разведка чужого города ----------
+    // Успех, если лагерь разведчиков разведчика не ниже, чем у цели. После удачи
+    // сервер запоминает силу гарнизона и стен цели на 30 минут (см. /api/map).
+    if (p === '/api/scout' && req.method === 'POST'){
+      const b = await body(req);
+      const ak = keyOf(b.city || ''), dk = keyOf(b.target || '');
+      if (!ak || !dk) return send(res, 400, { error: 'Нужны имена городов' });
+      if (ak === dk) return send(res, 400, { error: 'Свой город разведать нельзя' });
+      const att = players[ak], def = players[dk];
+      if (!att || !def) return send(res, 404, { error: 'Город не найден' });
+      if (att.banned) return send(res, 403, { error: 'Ваш город забанен' });
+      if (!ownerGuard(res, req, att)) return;
+      if (!rateLimit(req, 'scout:' + ak, 30, 60000)) return send(res, 429, { error: 'Слишком часто — подождите минуту' });
+      const myLvl = scoutLvlOf(att);
+      if (myLvl <= 0) return send(res, 400, { error: 'Нужен лагерь разведчиков' });
+      const defLvl = scoutLvlOf(def);
+      if (myLvl < defLvl)
+        return send(res, 403, { error: 'Разведка провалилась: у «' + def.city + '» лагерь разведчиков ур.' + defLvl +
+          ', а у вас ур.' + myLvl + ' — нужен не ниже', failed: true });
+      const now = Date.now();
+      const intel = { armyPower: Math.max(0, Math.round(def.armyPower || 0)), wall: def.wall || 1,
+        heroLvl: def.heroLvl || 1, scoutLvl: defLvl, ts: now };
+      att.scouted = att.scouted || {};
+      att.scouted[dk] = intel;
+      savePlayers();
+      return send(res, 200, { ok: true, intel: intel });
     }
     if (req.method === 'POST' && p === '/api/attack'){
       const b = await body(req);
