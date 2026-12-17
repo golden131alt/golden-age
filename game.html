@@ -155,7 +155,8 @@
   }
   #netbbox { width: 440px; max-width: 92%; background: linear-gradient(180deg, #241a0d, #170f07); border: 2px solid #93712f; border-radius: 12px; padding: 18px; box-shadow: 0 10px 40px #000; }
   #netbbox h3 { color: #f0c96a; text-align: center; font-variant: small-caps; letter-spacing: 1px; margin-bottom: 8px; }
-  #dbox { width: 460px; max-width: 94%; background: linear-gradient(180deg, #241a0d, #170f07); border: 2px solid #93712f; border-radius: 12px; padding: 18px; box-shadow: 0 10px 40px #000; }
+  #dcv { width: 100%; height: auto; display: block; border-radius: 8px; border: 1px solid #57431f; background: #0d0906; margin: 0 0 8px; }
+  #dbox { width: 520px; max-width: 94%; background: linear-gradient(180deg, #241a0d, #170f07); border: 2px solid #93712f; border-radius: 12px; padding: 18px; box-shadow: 0 10px 40px #000; }
   #dbox h3 { color: #f0c96a; text-align: center; font-variant: small-caps; letter-spacing: 1px; margin-bottom: 8px; }
   .hpbar { background: #3a0d0d; border: 1px solid #7c2020; border-radius: 4px; height: 16px; overflow: hidden; position: relative; margin: 4px 0 10px; }
   .hpbar > div { background: linear-gradient(90deg, #7c2020, #c94a3a); height: 100%; transition: width .3s; }
@@ -316,6 +317,7 @@
 <div id="dungeon">
   <div id="dbox">
     <h3 id="dtitle">Подземелье</h3>
+    <canvas id="dcv" width="720" height="180"></canvas>
     <div class="drow"><span>Герой</span><span id="dheroname"></span></div>
     <div class="hpbar ally"><div id="dhpally"></div><span id="dhpallyt"></span></div>
     <div id="dfoes"></div>
@@ -652,7 +654,7 @@ function freshState(faction){
     shields: {h8: 0, h12: 0, h24: 0},
     shieldUntil: 0,
     alliance: null,
-    quests: [], questLog: [], questStep: 0, brewed: 0, drank: 0, trades: 0, caravansSent: 0, raidsWon: 0,
+    quests: [], questLog: [], questStep: 0, brewed: 0, drank: 0, trades: 0, caravansSent: 0, raidsWon: 0, wavesRepelled: 0,
     potionsInv: {},
     explored: {},
     marches: [],
@@ -703,6 +705,7 @@ function load(){
         if (typeof S.trades !== 'number') S.trades = 0;
         if (typeof S.caravansSent !== 'number') S.caravansSent = 0;
         if (typeof S.raidsWon !== 'number') S.raidsWon = 0;
+        if (typeof S.wavesRepelled !== 'number') S.wavesRepelled = Math.max(0, (S.wave || 1) - 1);
         if (!S.explored) S.explored = {};
         if (!S.marches) S.marches = [];
         if (!S.raidCd) S.raidCd = {};
@@ -1113,7 +1116,8 @@ function doRaid(){
     gain('gold', gold); gain('food', food);
     S.gems += gems;
     var bossMsg = isBoss? ' ⚠ БОСС РАЗБОЙНИКОВ! ' : '';
-    log('⚔ Волна ' + S.wave + ':' + bossMsg + ' разбойники (' + rp + ') разбиты! Оборона: ' + ap + (away? ' (войско в походе — только башни)' : '') + '. Трофеи: ' + gold + RIC.gold + ', ' + food + RIC.food + ', +' + gems + ' 💎 за оборону', 'lgood');
+    S.wavesRepelled = (S.wavesRepelled || 0) + 1;
+    log('⚔ Волна ' + S.wave + ':' + bossMsg + ' разбойники (' + rp + ') разбиты! Оборона: ' + ap + (away? ' (войско в походе — только башни)' : '') + '. Трофеи: ' + gold + RIC.gold + ', ' + food + RIC.food + ', +' + gems + ' 💎 за оборону. Шайка рассеяна — уровень угрозы не растёт (остаётся волна ' + S.wave + ')', 'lgood');
     if (isBoss && Math.random()<0.6 && S.hero.artifacts<10){ S.hero.artifacts++; log('⚠ У вожака найден ⚜ артефакт!', 'lgold'); }
     toast(isBoss? 'Босс повержен! +' + gems + ' 💎' : 'Атака отбита! +' + gems + ' 💎 кристаллов');
   } else {
@@ -1125,11 +1129,13 @@ function doRaid(){
     S.army.inf = Math.max(0,S.army.inf-lostInf);
     S.army.cav = Math.max(0,S.army.cav-lostCav);
     S.army.mage = Math.max(0,S.army.mage-lostMag);
-    log('⚔ Волна ' + S.wave + (isBoss? ' ⚠ БОСС РАЗБОЙНИКОВ':'') + ': стены пали (' + ap + ' против ' + rp + ')! Разграблено: ' + costStr(stolen), 'lbad');
-    toast('Разбойники прорвались!');
+    // набег удался — шайка поживилась и стала сильнее: уровень волны растёт
+    S.wave++;
+    log('⚔ Волна ' + (S.wave - 1) + (isBoss? ' ⚠ БОСС РАЗБОЙНИКОВ':'') + ': стены пали (' + ap + ' против ' + rp + ')! Разграблено: ' + costStr(stolen) + '. Шайка усилилась — следующая волна ' + S.wave + ' (сила ' + raidPower() + ')', 'lbad');
+    toast('Разбойники прорвались! Следующая волна сильнее');
   }
-  S.wave++;
   S.nextRaid = Date.now() + 300*1000 + Math.round(Math.random()*120*1000); // 5–7 минут между волнами
+  refreshUI();
   save();
 }
 function towersPower(){
@@ -2420,6 +2426,7 @@ function openEndless(){
     S.buff = {atk:0, def:0};
   }
   document.getElementById('dungeon').style.display = 'flex';
+  dfxReset(); dfxEnsureLoop();
   document.getElementById('dlog').innerHTML = '';
   dlog('🔥 Выживание началось! Враги не кончатся — уходите, когда станет слишком жарко.');
   endlessNextWave();
@@ -2485,6 +2492,1036 @@ function dSurvKill(){
   if (D.enemy.hp<=0){ enemyDown(); return; }
   enemyTurn();
 }
+
+// ==================== ЖИВОЙ БОЙ В ПОДЗЕМЕЛЬЕ ====================
+// На сцене над логом боя рисуется герой и враги. Облик героя собирается из
+// класса, надетой экипировки и текущего действия (удар, выстрел, заклинание,
+// защита, ярость, ульта, урон), поэтому смена класса/вещей сразу видна.
+var DFX = null, DCV = null, DCTX = null, DFS_RAF = 0;
+var DSTAGE_W = 720, DSTAGE_H = 180, DSTAGE_FLOOR = 148, DHERO_X = 150;
+function dfxNow(){ return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now(); }
+function dfxReset(){
+  DFX = { heroPose:'idle', heroT0:0, heroDur:0, poseOpt:{}, events:[], floats:[], shots:[], bursts:[],
+          enemyHitT0:0, enemyLungeT0:0, enemyLungeDur:0, enemyLungeIdx:0, shakeT0:0, hurtT0:0, ultGlow:0 };
+}
+function dfxAt(dt, fn){ if (!DFX) return; DFX.events.push({ at: dfxNow() + dt, fn: fn }); }
+function dfxPose(pose, dur, opt){ if (!DFX) return; DFX.heroPose = pose; DFX.heroT0 = dfxNow(); DFX.heroDur = dur; DFX.poseOpt = opt || {}; }
+function dfxFloat(x, y, text, color, size){
+  if (!DFX) return;
+  DFX.floats.push({ x:x, y:y, t0: dfxNow(), dur: 1050, text: String(text), color: color || '#fff', size: size || 15 });
+  if (DFX.floats.length > 14) DFX.floats.shift();
+}
+function dfxShot(type, x0, y0, x1, y1, dur, color, onHit){
+  if (!DFX) return;
+  DFX.shots.push({ type:type, x0:x0, y0:y0, x1:x1, y1:y1, t0: dfxNow(), dur: dur, color: color || '#ffb04a', onHit: onHit || null, done: false });
+}
+function dfxBurst(x, y, kind, color, scale){
+  if (!DFX) return;
+  DFX.bursts.push({ x:x, y:y, t0: dfxNow(), dur: kind === 'explosion' ? 520 : (kind === 'dome' ? 950 : 380), kind: kind, color: color || '#ffd27a', scale: scale || 1 });
+}
+function dfxAliveIdx(){ var out = []; if (!D) return out; var l = D.endless ? (D.enemies||[]) : [D.enemy]; for (var i=0;i<l.length;i++) if (l[i] && l[i].hp > 0) out.push(i); return out; }
+function fxEnemySpots(){
+  var alive = dfxAliveIdx(), n = alive.length, spots = {};
+  for (var j=0;j<n;j++){
+    var x = (n === 1) ? 520 : Math.round(452 + j * (150 / (n - 1)));
+    if (n > 3) x = Math.round(420 + j * (200 / (n - 1)));
+    spots[alive[j]] = x;
+  }
+  return spots;
+}
+function fxTargetPos(){
+  var spots = fxEnemySpots(), t = D && D.endless ? (D.target||0) : 0;
+  if (spots[t] != null) return { x: spots[t], idx: t };
+  for (var k in spots) return { x: spots[k], idx: +k };
+  return { x: 520, idx: 0 };
+}
+function fxEnemyPos(idx){
+  var spots = fxEnemySpots();
+  if (spots[idx] != null) return spots[idx];
+  for (var k in spots) return spots[k];
+  return 520;
+}
+// --- визуальные события боя (вызываются из боевой логики) ---
+function fxHitFloats(x, y, dmgs, critFlags, color){
+  for (var i=0;i<dmgs.length;i++){
+    (function(i){
+      var isCrit = critFlags && critFlags[i];
+      dfxAt(i * 95, function(){
+        dfxFloat(x + (Math.random()*26-13), y - 62 - i*4, '-' + dmgs[i] + (isCrit ? '!' : ''), isCrit ? '#ffd94a' : (color || '#fff2d0'), isCrit ? 20 : 16);
+      });
+    })(i);
+  }
+}
+function fxEnemyFlash(delay){ dfxAt(delay, function(){ if (DFX) DFX.enemyHitT0 = dfxNow(); }); }
+// Обычная атака / умение: подбираем позу и эффект под класс и умение
+function fxPlayHeroAttack(sk, skill, dmgs, critFlags){
+  if (!DFX) return;
+  var cls = S.hero.cls || 'none', tp = fxTargetPos(), tx = tp.x;
+  var impactDelay = 210, impactColor = '#ffe2b0';
+  if (!skill){ // обычный удар
+    if (cls === 'mage'){
+      dfxPose('cast', 560, { orb:'#ffb04a' });
+      dfxShot('bolts', DHERO_X + 46, DSTAGE_FLOOR - 78, tx, DSTAGE_FLOOR - 44, 340, '#ffb04a', function(){ dfxBurst(tx, DSTAGE_FLOOR - 44, 'hit', '#ffb04a'); });
+      fxEnemyFlash(360); fxHitFloats(tx, DSTAGE_FLOOR - 46, dmgs, critFlags); impactDelay = 360;
+    } else if (cls === 'archer'){
+      dfxPose('shoot', 420, {});
+      dfxAt(40, function(){ dfxShot('arrow', DHERO_X + 30, DSTAGE_FLOOR - 52, tx, DSTAGE_FLOOR - 46, 220, '#e8dcc0', function(){ dfxBurst(tx, DSTAGE_FLOOR - 46, 'hit', '#ffe2b0'); }); });
+      fxEnemyFlash(270); fxHitFloats(tx, DSTAGE_FLOOR - 46, dmgs, critFlags); impactDelay = 270;
+    } else {
+      dfxPose('attack', 430, { style: cls === 'tank' ? 'bash' : 'slash' });
+      fxEnemyFlash(210); fxHitFloats(tx, DSTAGE_FLOOR - 46, dmgs, critFlags);
+      dfxAt(205, function(){ dfxBurst(tx, DSTAGE_FLOOR - 46, 'slash', cls === 'tank' ? '#ffd27a' : '#fff2d0'); });
+    }
+    return;
+  }
+  var id = sk ? sk.id : 'legacy';
+  if (!sk || sk.type === 'def'){
+    dfxPose('block', 720, {});
+    dfxBurst(DHERO_X + 6, DSTAGE_FLOOR - 46, 'shield', '#8fd0ff', 1.1);
+    return;
+  }
+  if (sk.type === 'buff'){
+    dfxPose('buff', 760, {});
+    dfxBurst(DHERO_X, DSTAGE_FLOOR - 44, 'aura', '#ff4a3a', 1);
+    dfxFloat(DHERO_X, DSTAGE_FLOOR - 84, 'Ярость!', '#ff7a5a', 15);
+    return;
+  }
+  if (id === 'wall' || (cls === 'tank' && id === 'ram' && false)){ return; }
+  if (id === 'ram'){
+    dfxPose('attack', 520, { style:'ram' });
+    dfxAt(240, function(){
+      dfxBurst(tx, DSTAGE_FLOOR - 44, 'shock', '#ffd27a', 1.15);
+      dfxFloat(tx, DSTAGE_FLOOR - 92, '💫 Оглушён', '#ffe58a', 14);
+    });
+    fxEnemyFlash(240); fxHitFloats(tx, DSTAGE_FLOOR - 46, dmgs, critFlags);
+    return;
+  }
+  if (id === 'slash'){
+    dfxPose('attack', 460, { style:'bigslash' });
+    dfxAt(215, function(){ dfxBurst(tx, DSTAGE_FLOOR - 48, 'slash', '#ff8a5a', 1.5); });
+    fxEnemyFlash(215); fxHitFloats(tx, DSTAGE_FLOOR - 46, dmgs, critFlags);
+    return;
+  }
+  if (id === 'fireball'){
+    dfxPose('cast', 620, { orb:'#ff8a2a' });
+    dfxShot('fire', DHERO_X + 44, DSTAGE_FLOOR - 80, tx, DSTAGE_FLOOR - 44, 330, '#ff8a2a', function(){
+      dfxBurst(tx, DSTAGE_FLOOR - 44, 'explosion', '#ff9a3a', 1.2); dfxBurst(tx, DSTAGE_FLOOR - 44, 'hit', '#ffd27a');
+    });
+    fxEnemyFlash(390); fxHitFloats(tx, DSTAGE_FLOOR - 48, dmgs, critFlags, '#ffc48a');
+    return;
+  }
+  if (id === 'ice'){
+    dfxPose('cast', 600, { orb:'#7ad4ff' });
+    dfxShot('ice', DHERO_X + 44, DSTAGE_FLOOR - 78, tx, DSTAGE_FLOOR - 46, 300, '#7ad4ff', function(){
+      dfxBurst(tx, DSTAGE_FLOOR - 46, 'ice', '#7ad4ff', 1); dfxBurst(tx, DSTAGE_FLOOR - 46, 'hit', '#d8f4ff');
+      dfxFloat(tx, DSTAGE_FLOOR - 96, '❄ Заморожен', '#9fe0ff', 14);
+    });
+    fxEnemyFlash(360); fxHitFloats(tx, DSTAGE_FLOOR - 46, dmgs, critFlags, '#c8eeff');
+    return;
+  }
+  if (id === 'volley'){
+    dfxPose('shoot', 620, { mult: true });
+    for (var h=0; h<Math.max(2, dmgs.length); h++){
+      (function(h){
+        dfxAt(h * 110, function(){
+          dfxShot('arrow', DHERO_X + 30, DSTAGE_FLOOR - 54, tx + (h%2 ? 12 : -12), DSTAGE_FLOOR - 44, 210, '#e8dcc0', function(){ dfxBurst(tx, DSTAGE_FLOOR - 46, 'hit', '#ffe2b0'); });
+        });
+        fxEnemyFlash(h * 110 + 260);
+      })(h);
+    }
+    fxHitFloats(tx, DSTAGE_FLOOR - 46, dmgs, critFlags);
+    return;
+  }
+  if (id === 'aim'){
+    dfxPose('shoot', 520, { aim: true });
+    dfxAt(120, function(){
+      dfxShot('bigarrow', DHERO_X + 30, DSTAGE_FLOOR - 54, tx, DSTAGE_FLOOR - 48, 250, '#ffe58a', function(){
+        dfxBurst(tx, DSTAGE_FLOOR - 48, 'hit', '#ffe58a', 1.3);
+      });
+    });
+    fxEnemyFlash(370); fxHitFloats(tx, DSTAGE_FLOOR - 48, dmgs, critFlags, '#ffe9b0');
+    return;
+  }
+  // запасной вариант
+  dfxPose('attack', 430, { style:'slash' });
+  fxEnemyFlash(210); fxHitFloats(tx, DSTAGE_FLOOR - 46, dmgs, critFlags);
+}
+// Ультимейт: у каждого класса своя сцена
+function fxPlayUlt(cls, lv, dmgs){
+  if (!DFX) return;
+  var tp = fxTargetPos(), tx = tp.x;
+  if (cls === 'tank'){
+    dfxPose('ult', 1000, { ult:'tank' });
+    dfxBurst(DHERO_X, DSTAGE_FLOOR - 40, 'dome', '#ffd86a', 1.25);
+    dfxAt(160, function(){ dfxFloat(DHERO_X, DSTAGE_FLOOR - 92, 'БАСТИОН', '#ffe58a', 18); });
+    dfxAt(380, function(){ dfxFloat(DHERO_X, DSTAGE_FLOOR - 70, '+' + dmgs[0] + ' HP', '#7fe08a', 17); dfxBurst(DHERO_X, DSTAGE_FLOOR - 44, 'heal', '#7fe08a', 1); });
+  } else if (cls === 'warrior'){
+    dfxPose('ult', 760, { ult:'warrior' });
+    dfxAt(220, function(){
+      dfxBurst(tx, DSTAGE_FLOOR - 44, 'shockwave', '#ff6a4a', 1.6);
+      dfxBurst(tx, DSTAGE_FLOOR - 46, 'slash', '#ffd27a', 1.8);
+      dfxFloat(tx, DSTAGE_FLOOR - 100, 'РАСКОЛ ЩИТА', '#ffb07a', 17);
+    });
+    fxEnemyFlash(220); fxHitFloats(tx, DSTAGE_FLOOR - 48, dmgs, null, '#ffd0a0');
+  } else if (cls === 'mage'){
+    dfxPose('ult', 1000, { ult:'mage' });
+    dfxAt(120, function(){ dfxFloat(DHERO_X, DSTAGE_FLOOR - 92, 'МЕТЕОР', '#ffb04a', 18); });
+    dfxShot('meteor', tx + 190, -40, tx, DSTAGE_FLOOR - 34, 520, '#ff7a2a', function(){
+      dfxBurst(tx, DSTAGE_FLOOR - 36, 'explosion', '#ff8a3a', 1.9);
+      dfxBurst(tx, DSTAGE_FLOOR - 44, 'shockwave', '#ffb45a', 1.7);
+      if (DFX) DFX.shakeT0 = dfxNow() + 60;
+    });
+    fxEnemyFlash(640); fxHitFloats(tx, DSTAGE_FLOOR - 50, dmgs, null, '#ffc48a');
+  } else if (cls === 'archer'){
+    dfxPose('ult', 900, { ult:'archer' });
+    dfxAt(120, function(){ dfxFloat(DHERO_X, DSTAGE_FLOOR - 92, 'ГРАД СТРЕЛ', '#ffe58a', 18); });
+    for (var i=0;i<7;i++){
+      (function(i){
+        dfxAt(200 + i*70, function(){
+          dfxShot('rain', tx + (i-3)*22, -12, tx + (i-3)*26, DSTAGE_FLOOR - 30, 260, '#ffe58a', function(){ dfxBurst(tx + (i-3)*24, DSTAGE_FLOOR - 40, 'hit', '#ffe58a', 0.9); });
+        });
+      })(i);
+    }
+    fxEnemyFlash(430); fxHitFloats(tx, DSTAGE_FLOOR - 48, dmgs, null, '#ffe9b0');
+  }
+}
+// Ход врага: выпад + герой получает урон
+function fxPlayEnemyTurn(hits, frozenIdx){
+  if (!DFX) return;
+  var spots = fxEnemySpots();
+  var delay = 520;
+  for (var i=0;i<hits.length;i++){
+    (function(h){
+      var d = h.delay != null ? h.delay : delay;
+      dfxAt(d, function(){
+        if (!DFX) return;
+        if (h.frozen){ dfxBurst(h.x, DSTAGE_FLOOR - 40, 'ice', '#7ad4ff', 0.9); dfxFloat(h.x, DSTAGE_FLOOR - 84, '❄ пропуск хода', '#9fe0ff', 13); return; }
+        DFX.enemyLungeT0 = dfxNow(); DFX.enemyLungeDur = 420; DFX.enemyLungeIdx = h.idx;
+        dfxAt(210, function(){
+          if (!DFX) return;
+          DFX.heroPose = 'hurt'; DFX.heroT0 = dfxNow(); DFX.heroDur = 340; DFX.ultGlow = 0;
+          dfxFloat(DHERO_X + (Math.random()*18-9), DSTAGE_FLOOR - 82, '-' + h.dmg, '#ff6a5a', 17);
+          dfxBurst(DHERO_X + 4, DSTAGE_FLOOR - 46, 'hit', '#ff6a5a');
+          DFX.shakeT0 = dfxNow();
+        });
+      });
+    })(hits[i]);
+  }
+}
+// ==================== ОТРИСОВКА СЦЕНЫ ====================
+function dfxEnsureLoop(){
+  if (!DCTX){ DCV = document.getElementById('dcv'); if (DCV) DCTX = DCV.getContext('2d'); }
+  if (!DCTX || DFS_RAF) return;
+  var step = function(){
+    var el = document.getElementById('dungeon');
+    if (!D || !el || el.style.display === 'none'){ DFS_RAF = 0; return; }
+    try { dfxDraw(); } catch(e){}
+    DFS_RAF = requestAnimationFrame(step);
+  };
+  DFS_RAF = requestAnimationFrame(step);
+}
+function dfxUpdate(now){
+  if (!DFX) return;
+  var ev = DFX.events, guard = 0;
+  while (guard++ < 40){
+    var found = -1;
+    for (var i=0;i<ev.length;i++) if (ev[i] && now >= ev[i].at){ found = i; break; }
+    if (found < 0) break;
+    var f = ev[found].fn; ev.splice(found, 1);
+    try { f(); } catch(e){}
+  }
+  DFX.floats = DFX.floats.filter(function(f){ return now - f.t0 < f.dur; });
+  DFX.bursts = DFX.bursts.filter(function(b){ return now - b.t0 < b.dur; });
+  for (var s=0; s<DFX.shots.length; s++){
+    var sh = DFX.shots[s];
+    if (!sh.done && now - sh.t0 >= sh.dur){
+      sh.done = true;
+      if (sh.onHit) try { sh.onHit(); } catch(e){}
+    }
+  }
+  DFX.shots = DFX.shots.filter(function(s){ return !s.done; });
+}
+function dfxDraw(){
+  var c = DCTX, W = DSTAGE_W, H = DSTAGE_H;
+  if (!c || !D) return;
+  var now = dfxNow();
+  dfxUpdate(now);
+  c.setTransform(1,0,0,1,0,0);
+  c.clearRect(0, 0, W, H);
+  // тряска при попаданиях
+  if (DFX && DFX.shakeT0 && now - DFX.shakeT0 < 200){
+    var k = 1 - (now - DFX.shakeT0)/200;
+    c.translate((Math.random()*2-1) * 4 * k, (Math.random()*2-1) * 3 * k);
+  }
+  dfxDrawBg(now);
+  // враги
+  var list = D.endless ? (D.enemies||[]) : [D.enemy];
+  var spots = fxEnemySpots();
+  var order = [];
+  for (var kk in spots) order.push(+kk);
+  order.sort(function(a,b){ return spots[b] - spots[a]; });
+  for (var oi=0; oi<order.length; oi++){
+    var idx = order[oi], en = list[idx];
+    if (!en || en.hp <= 0) continue;
+    dfxDrawEnemy(en, spots[idx], DSTAGE_FLOOR, idx, now);
+  }
+  // герой
+  dfxDrawHero(DHERO_X, DSTAGE_FLOOR, now);
+  // снаряды и вспышки
+  dfxDrawShots(now);
+  dfxDrawBursts(now);
+  dfxDrawFloats(now);
+  // лёгкая виньетка
+  var vg = c.createLinearGradient(0, 0, 0, H);
+  vg.addColorStop(0, 'rgba(0,0,0,0.34)'); vg.addColorStop(0.25, 'rgba(0,0,0,0)'); vg.addColorStop(0.8, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.42)');
+  c.fillStyle = vg; c.fillRect(0, 0, W, H);
+}
+function dfxDrawBg(t){
+  var c = DCTX, W = DSTAGE_W, H = DSTAGE_H, F = DSTAGE_FLOOR;
+  var g = c.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#1d1309'); g.addColorStop(0.5, '#140d07'); g.addColorStop(0.82, '#0f0a05'); g.addColorStop(1, '#150e08');
+  c.fillStyle = g; c.fillRect(0, 0, W, H);
+  // дальние арки и колонны
+  c.fillStyle = 'rgba(70, 52, 28, 0.28)';
+  for (var i=0;i<6;i++){
+    var x = 40 + i*128;
+    c.fillRect(x, 26, 16, F - 26);
+    c.beginPath(); c.arc(x + 8, 26, 22, Math.PI, 0); c.fill();
+  }
+  c.fillStyle = 'rgba(0,0,0,0.28)';
+  for (var j=0;j<6;j++){ c.fillRect(40 + j*128 + 11, 26, 5, F - 26); }
+  // пол
+  var fg = c.createLinearGradient(0, F - 6, 0, H);
+  fg.addColorStop(0, '#2c1f11'); fg.addColorStop(0.35, '#23180d'); fg.addColorStop(1, '#120c07');
+  c.fillStyle = fg; c.fillRect(0, F - 6, W, H - F + 6);
+  c.strokeStyle = 'rgba(0,0,0,0.35)'; c.lineWidth = 1;
+  for (var p=0;p<=8;p++){
+    var fx = W/2 + (p - 4) * 95;
+    c.beginPath(); c.moveTo(W/2 + (p-4)*38, F - 4); c.lineTo(fx, H); c.stroke();
+  }
+  c.beginPath(); c.moveTo(0, F - 2); c.lineTo(W, F - 2); c.stroke();
+  // факелы на стенах
+  dfxTorch(56, 74, t);
+  dfxTorch(W - 56, 74, t);
+  // каменная крошка
+  c.fillStyle = 'rgba(120,95,55,0.12)';
+  for (var r=0;r<26;r++){
+    var rx = (r*97 + 31) % W, ry = 12 + (r*53) % 100;
+    c.fillRect(rx, ry, 2 + (r%3), 1.5);
+  }
+}
+function dfxTorch(x, y, t){
+  var c = DCTX;
+  c.fillStyle = '#3a2a16'; c.fillRect(x - 2, y - 2, 4, 14);
+  c.fillStyle = '#5a4526'; c.fillRect(x - 5, y + 10, 10, 3);
+  var fl = 1 + Math.sin(t/95 + x) * 0.12;
+  var rg = c.createRadialGradient(x, y - 6, 2, x, y - 6, 62 * fl);
+  rg.addColorStop(0, 'rgba(255,170,70,0.32)'); rg.addColorStop(0.5, 'rgba(255,140,40,0.10)'); rg.addColorStop(1, 'rgba(255,120,30,0)');
+  c.fillStyle = rg; c.beginPath(); c.arc(x, y - 6, 62 * fl, 0, Math.PI*2); c.fill();
+  c.fillStyle = '#ff9a3a';
+  c.beginPath();
+  c.moveTo(x - 4, y - 3);
+  c.quadraticCurveTo(x - 5, y - 12 * fl, x, y - 18 * fl);
+  c.quadraticCurveTo(x + 5, y - 11 * fl, x + 4, y - 3);
+  c.closePath(); c.fill();
+  c.fillStyle = '#ffe07a';
+  c.beginPath();
+  c.moveTo(x - 2, y - 4);
+  c.quadraticCurveTo(x - 2.4, y - 9 * fl, x, y - 12 * fl);
+  c.quadraticCurveTo(x + 2.4, y - 8 * fl, x + 2, y - 4);
+  c.closePath(); c.fill();
+}
+// ------- герой -------
+function dfxDrawHero(cx, gy, t){
+  DCTX.save();
+  DCTX.translate(cx, gy); DCTX.scale(1.28, 1.28); DCTX.translate(-cx, -gy);
+  try { dfxDrawHeroInner(cx, gy, t); } finally { DCTX.restore(); }
+}
+function dfxDrawHeroInner(cx, gy, t){
+  var c = DCTX, now = t;
+  var cls = S.hero.cls || 'none';
+  var fac = (typeof guardColor === 'function') ? guardColor() : '#7a2a22';
+  var wp = equipItem('weapon'), ar = equipItem('armor'), hm = equipItem('helm'), shd = equipItem('shield'),
+      clk = equipItem('cloak'), bt = equipItem('boots'), am = equipItem('amulet'), rg = equipItem('ring');
+  var wid = wp ? wp.id : null, aid = ar ? ar.id : null, hid = hm ? hm.id : null, sid = shd ? shd.id : null,
+      cid = clk ? clk.id : null, bid = bt ? bt.id : null, mid = am ? am.id : null, rid = rg ? rg.id : null;
+  var pose = 'idle', p = 0, opt = {};
+  if (DFX){
+    pose = DFX.heroPose; opt = DFX.poseOpt || {};
+    p = DFX.heroDur > 0 ? Math.min(1, (now - DFX.heroT0) / DFX.heroDur) : 1;
+    if (pose !== 'idle' && DFX.heroDur > 0 && p >= 1){ pose = 'idle'; DFX.heroPose = 'idle'; }
+  }
+  // --- параметры позы
+  var lunge = 0, lean = 0, crouch = 0, bowDraw = 0, castUp = 0, shieldUp = 0, knock = 0,
+      swing = null, drink = 0, slam = 0, ultKind = null, hop = 0;
+  if (pose === 'attack'){
+    var s = Math.sin(Math.PI * p);
+    lunge = (opt.style === 'ram' ? 34 : 24) * s; lean = 0.22 * s;
+    swing = p < 0.28 ? -1.15 * (p / 0.28) : (p < 0.58 ? -1.15 + 2.5 * ((p - 0.28) / 0.30) : 1.35 - 0.5 * ((p - 0.58) / 0.42));
+  } else if (pose === 'shoot'){
+    bowDraw = p < 0.5 ? Math.min(1, p / 0.42) : Math.max(0, 1 - (p - 0.5) / 0.22);
+  } else if (pose === 'cast'){
+    castUp = Math.sin(Math.PI * Math.min(1, p * 1.15)); lean = 0.08 * castUp;
+  } else if (pose === 'block'){
+    shieldUp = Math.min(1, p * 5) * Math.sin(Math.PI * Math.min(1, p * 0.9 + 0.1)); crouch = 4 * shieldUp;
+  } else if (pose === 'buff'){
+    lunge = 0; lean = -0.06; hop = Math.abs(Math.sin(p * Math.PI * 2)) * 3;
+  } else if (pose === 'hurt'){
+    knock = -Math.sin(Math.PI * p) * 11; lean = -0.2 * Math.sin(Math.PI * p);
+  } else if (pose === 'drink'){
+    drink = Math.sin(Math.PI * p);
+  } else if (pose === 'ult'){
+    ultKind = opt.ult || null;
+    if (ultKind === 'tank'){ shieldUp = Math.sin(Math.PI * p); hop = Math.sin(Math.PI * p) * 2; }
+    else if (ultKind === 'warrior'){ s = Math.sin(Math.PI * p); lunge = 20 * s; swing = p < 0.3 ? -1.5 * (p/0.3) : 0.4 + 1.9 * Math.min(1, (p - 0.3) / 0.25); slam = p; }
+    else if (ultKind === 'mage'){ castUp = Math.sin(Math.PI * Math.min(1, p * 1.1)); hop = Math.sin(Math.PI * Math.min(1, p * 1.3)) * 3; }
+    else if (ultKind === 'archer'){ bowDraw = Math.max(0, 1 - Math.abs(p - 0.25) * 2.2); }
+  }
+  var bob = pose === 'idle' ? Math.sin(now / 520) * 1.0 : 0;
+  // --- цвета по классу и доспеху
+  var skin = '#e0b48a', hair = '#5a3d22';
+  var base = {
+    tank:    { torso:'#9aa3aa', torso2:'#7c858c', leg:'#6d757c', arm:'#9aa3aa', trim: fac, pauld:'#b3bcc3' },
+    warrior: { torso:'#8f8a7c', torso2:'#767162', leg:'#5f5a4e', arm:'#a49d8a', trim: fac, pauld:'#a9a290' },
+    mage:    { torso:'#3d4274', torso2:'#2f345c', leg:'#3d4274', arm:'#454a7e', trim:'#c9a24b', pauld:'#454a7e' },
+    archer:  { torso:'#5f6b3c', torso2:'#4b5630', leg:'#4a4334', arm:'#5f6b3c', trim:'#8a7a45', pauld:'#556135' },
+    none:    { torso:'#7a5a34', torso2:'#634829', leg:'#5a4a36', arm:'#7a5a34', trim:'#a98b52', pauld:'#7a5a34' }
+  }[cls];
+  var torso = base.torso, torso2 = base.torso2, trim = base.trim, legC = base.leg, armC = base.arm, pauldC = base.pauld;
+  if (aid === 'a1'){ torso = '#7d5938'; torso2 = '#654628'; trim = '#3d2a16'; pauldC = '#6f4d30'; }
+  else if (aid === 'a2'){ torso = '#9ba1a7'; torso2 = '#7f858b'; trim = '#5a6066'; pauldC = '#aeb5bb'; }
+  else if (aid === 'a3'){ torso = '#5f7c4a'; torso2 = '#4c6539'; trim = '#c9b35a'; pauldC = '#6d8a54'; }
+  else if (aid === 'dx2'){ torso = '#bcc5cc'; torso2 = '#98a1a9'; trim = '#e0b24a'; pauldC = '#d2dae0'; }
+  var cloakC = null;
+  if (cid === 'c1') cloakC = '#5d6e3c'; else if (cid === 'c2') cloakC = '#2f3038'; else if (cid === 'c3') cloakC = '#7a2626'; else if (cid === 'dx4') cloakC = '#d9903c';
+  var bootC = bid === 'b1' ? '#6e4c2a' : bid === 'b2' ? '#454038' : bid === 'b3' ? '#8a9096' : '#3c2f20';
+  // --- опорные точки (ноги на gy)
+  var x = cx + lunge + knock, y = gy - hop;
+  var hip = y - 30 - crouch + bob, sh = y - 52 - crouch + bob;   // бедро и плечи
+  var headY = sh - 11;                                            // центр головы
+  var wpx, wpy;  // позиция кисти с оружием
+  c.save();
+  c.translate(x, 0);
+  // тень
+  c.fillStyle = 'rgba(0,0,0,0.38)';
+  c.beginPath(); c.ellipse(0, gy + 1, 20, 5.5, 0, 0, Math.PI*2); c.fill();
+
+  // --- плащ (позади)
+  if (cloakC){
+    var fl = Math.sin(now / 360) * 4;
+    c.fillStyle = cloakC;
+    c.beginPath();
+    c.moveTo(-7, sh - 2);
+    c.quadraticCurveTo(-22 - fl, sh + 14, -17 - fl, hip + 22);
+    c.lineTo(-3, hip + 14);
+    c.quadraticCurveTo(-2, sh + 12, 4, sh + 2);
+    c.closePath(); c.fill();
+    c.fillStyle = 'rgba(0,0,0,0.18)';
+    c.beginPath(); c.moveTo(-7, sh - 2); c.quadraticCurveTo(-16, sh + 16, -12 - fl*0.5, hip + 16); c.lineTo(-3, hip + 12); c.closePath(); c.fill();
+  }
+  // --- маг: длинная мантия вместо ног
+  if (cls === 'mage' && !aid){
+    c.fillStyle = torso2;
+    c.beginPath();
+    c.moveTo(-10, hip - 4); c.lineTo(-13, gy - 2); c.quadraticCurveTo(0, gy + 3, 13, gy - 2); c.lineTo(10, hip - 4);
+    c.closePath(); c.fill();
+    c.fillStyle = trim; c.fillRect(-13, gy - 5, 26, 2.4);
+    c.strokeStyle = 'rgba(0,0,0,0.25)'; c.lineWidth = 1;
+    c.beginPath(); c.moveTo(0, hip); c.lineTo(0, gy - 4); c.stroke();
+  }
+  // --- ноги / сапоги
+  var stride = pose === 'attack' ? lunge * 0.35 : 0;
+  for (var side = -1; side <= 1; side += 2){
+    var lx = side * 6 + stride * side;
+    c.fillStyle = legC;
+    c.fillRect(lx - 4, hip, 8, (gy - 8) - hip);
+    c.fillStyle = bootC;
+    c.fillRect(lx - 4.5, gy - 10, 9, 10);
+    c.fillStyle = 'rgba(0,0,0,0.25)'; c.fillRect(lx - 4.5, gy - 3, 9, 3);
+    if (bid === 'b3'){ c.fillStyle = '#c8ced4'; c.fillRect(lx - 4.5, gy - 10, 9, 2.6); }
+    if (bid === 'b2'){ c.fillStyle = '#6a5a3a'; c.fillRect(lx - 4.5, gy - 7.5, 9, 1.6); }
+  }
+  // --- торс
+  var tw = cls === 'tank' || aid === 'dx2' ? 12.5 : (cls === 'warrior' ? 11.5 : 10);
+  c.fillStyle = torso;
+  c.beginPath();
+  c.moveTo(-tw, sh); c.lineTo(tw, sh); c.lineTo(tw - 1.5, hip + 2); c.lineTo(-tw + 1.5, hip + 2);
+  c.closePath(); c.fill();
+  c.fillStyle = 'rgba(0,0,0,0.18)';
+  c.beginPath(); c.moveTo(tw*0.35, sh); c.lineTo(tw, sh); c.lineTo(tw - 1.5, hip + 2); c.lineTo(tw*0.35, hip + 2); c.closePath(); c.fill();
+  // пояс и отделка
+  c.fillStyle = '#3a2a18'; c.fillRect(-tw + 1.5, hip - 2, tw*2 - 3, 4);
+  c.fillStyle = trim; c.fillRect(-2.4, hip - 2, 4.8, 4);
+  // узоры доспеха
+  if (aid === 'a2'){ c.fillStyle = 'rgba(230,235,240,0.35)'; for (var q=0;q<7;q++){ c.fillRect(-tw + 3 + (q%3)*6, sh + 5 + Math.floor(q/3)*9, 1.6, 1.6); } }
+  if (aid === 'a3'){ c.strokeStyle = 'rgba(201,179,90,0.55)'; c.lineWidth = 1; for (var sc2=0; sc2<3; sc2++){ c.beginPath(); c.arc(-6 + sc2*6, sh + 10 + (sc2%2)*6, 4.4, 0.2, Math.PI - 0.2); c.stroke(); } }
+  if (aid === 'dx2'){ c.fillStyle = trim; c.fillRect(-3, sh + 6, 6, 16); c.strokeStyle = 'rgba(255,240,200,0.45)'; c.beginPath(); c.moveTo(-tw+3, sh+4); c.lineTo(tw-3, sh+4); c.stroke(); }
+  // табард воина цветом фракции
+  if (cls === 'warrior' && !aid){ c.fillStyle = fac; c.beginPath(); c.moveTo(-5, sh + 1); c.lineTo(5, sh + 1); c.lineTo(3.5, hip + 2); c.lineTo(-3.5, hip + 2); c.closePath(); c.fill(); }
+  if (cls === 'mage'){ c.fillStyle = trim; c.fillRect(-1.6, sh + 1, 3.2, 10); c.fillRect(-tw + 2, sh + 1, tw*2 - 4, 2); }
+
+  // --- амулет
+  if (mid){
+    var amC = mid === 'm1' ? '#5fd68a' : mid === 'm2' ? '#ff9a3c' : '#6ad4ff';
+    c.strokeStyle = '#8a7a55'; c.lineWidth = 1;
+    c.beginPath(); c.moveTo(-4, sh + 1); c.lineTo(0, sh + 8); c.lineTo(4, sh + 1); c.stroke();
+    c.fillStyle = amC; c.beginPath(); c.arc(0, sh + 10, 3.2, 0, Math.PI*2); c.fill();
+    c.fillStyle = 'rgba(255,255,255,0.5)'; c.beginPath(); c.arc(-1, sh + 9, 1.1, 0, Math.PI*2); c.fill();
+  }
+  // --- наплечники
+  c.fillStyle = pauldC;
+  c.beginPath(); c.ellipse(-tw - 1.5, sh + 2, 5.6, 4.4, -0.25, 0, Math.PI*2); c.fill();
+  c.beginPath(); c.ellipse(tw + 1.5, sh + 2, 5.6, 4.4, 0.25, 0, Math.PI*2); c.fill();
+  c.strokeStyle = 'rgba(0,0,0,0.25)'; c.lineWidth = 1;
+  c.beginPath(); c.ellipse(-tw - 1.5, sh + 2, 5.6, 4.4, -0.25, 0, Math.PI*2); c.stroke();
+  c.beginPath(); c.ellipse(tw + 1.5, sh + 2, 5.6, 4.4, 0.25, 0, Math.PI*2); c.stroke();
+  if (aid === 'dx2' || cls === 'tank'){ c.fillStyle = trim; c.fillRect(-tw - 5, sh, 3, 2); c.fillRect(tw + 2, sh, 3, 2); }
+
+  // --- голова, шлемы и головные уборы
+  dfxDrawHeroHead(0, headY, cls, hid, fac, aid, lean, t);
+
+  // --- задняя рука (щит/без щита)
+  var hasShield = sid || cls === 'tank';
+  var shX = tw + 6, shY = sh + 8;
+  if (shieldUp > 0){ shX += 6 * shieldUp; shY = sh + 4 - 6 * shieldUp; }
+  c.save();
+  c.translate(shX, shY);
+  // рука к щиту
+  c.strokeStyle = armC; c.lineWidth = 6; c.lineCap = 'round';
+  c.beginPath(); c.moveTo(-2, -2); c.lineTo(-4, 8); c.stroke();
+  if (hasShield){
+    var shc = sid === 's1' ? '#8a6a3c' : sid === 's2' ? '#a9b0b6' : sid === 's3' ? '#e8e2d0' : fac;
+    var shr = sid === 's1' ? 11 : 12.5;
+    if (sid === 's3' || cls === 'tank'){
+      // башенный/каплевидный щит
+      c.fillStyle = '#6a6f74'; c.strokeStyle = '#3a3f44'; c.lineWidth = 1.5;
+      c.beginPath();
+      c.moveTo(-shr, -shr + 4); c.lineTo(0, -shr); c.lineTo(shr, -shr + 4);
+      c.lineTo(shr - 1, shr - 2); c.quadraticCurveTo(0, shr + 8, -shr + 1, shr - 2);
+      c.closePath();
+      c.fillStyle = shc; c.fill();
+      if (sid === 's3'){ c.strokeStyle = '#c9a24b'; c.lineWidth = 2; c.stroke(); c.fillStyle = '#c9a24b'; c.beginPath(); c.moveTo(0, -shr + 3); c.lineTo(4, 1); c.lineTo(-4, 1); c.closePath(); c.fill(); c.fillRect(-1.5, 1, 3, 6); }
+      else { c.strokeStyle = '#c9a24b'; c.lineWidth = 1.6; c.stroke(); c.fillStyle = '#e8d8a8'; c.beginPath(); c.arc(0, -1, 4.2, 0, Math.PI*2); c.fill(); }
+    } else {
+      c.fillStyle = shc; c.strokeStyle = '#3a2f1c'; c.lineWidth = 1.4;
+      c.beginPath(); c.arc(0, 0, shr, 0, Math.PI*2); c.fill(); c.stroke();
+      c.fillStyle = sid === 's2' ? '#6d7479' : '#4a3418';
+      c.beginPath(); c.arc(0, 0, shr*0.35, 0, Math.PI*2); c.fill();
+      c.strokeStyle = 'rgba(0,0,0,0.3)'; c.lineWidth = 1;
+      c.beginPath(); c.arc(0, 0, shr*0.66, 0, Math.PI*2); c.stroke();
+    }
+  }
+  c.restore();
+
+  // --- передняя рука с оружием
+  // вид оружия по классу и предмету
+  var wKind = (cls === 'mage') ? 'staff' : (cls === 'archer' ? 'bow' : 'sword');
+  var hx = tw + 7, hy2 = sh + 6;
+  var ang = 0.35;  // угол оружия: 0 — вниз, положительный — вперёд
+  if (pose === 'idle'){ ang = 0.45 + Math.sin(now/700) * 0.03; }
+  if (swing !== null){ ang = swing; hx += 6 * Math.sin(Math.PI * p); hy2 = sh + 2; }
+  if (pose === 'cast'){ hy2 = sh - 6 - 12 * castUp; hx = tw + 5; ang = -1.2 - 0.35 * castUp; }
+  if (pose === 'shoot'){ hx = tw + 9; hy2 = sh + 5; ang = 0; }
+  if (pose === 'drink'){ hx = 3; hy2 = headY + 5 + (sh + 6 - headY - 5) * (1 - drink); ang = -0.9; }
+  if (ultKind === 'warrior'){ hy2 = sh - 8; }
+  if (ultKind === 'mage'){ hy2 = sh - 8 - 14 * castUp; hx = tw + 5; ang = -1.25 - 0.3 * castUp; }
+  if (ultKind === 'archer'){ hx = tw + 9; hy2 = sh + 2; ang = -0.5; }
+  if (pose === 'attack' && opt.style === 'bash'){ ang = swing; }
+
+  // рука
+  c.strokeStyle = armC; c.lineWidth = 6.4; c.lineCap = 'round';
+  c.beginPath(); c.moveTo(tw, sh + 3); c.quadraticCurveTo((tw + hx)/2 + 2, (sh + 3 + hy2)/2 + 2, hx, hy2); c.stroke();
+  c.fillStyle = skin; c.beginPath(); c.arc(hx + 1, hy2 + 1, 3.2, 0, Math.PI*2); c.fill();
+
+  // кольцо на руке
+  if (rid){
+    var rgC = rid === 'r1' ? '#ffd36a' : rid === 'r2' ? '#7ac8ff' : rid === 'r3' ? '#ffb04a' : rid === 'r4' ? '#ff4a4a' : '#fff0c0';
+    if (rid === 'r4' || rid === 'dx3'){ c.fillStyle = rgC; c.globalAlpha = 0.30 + 0.12*Math.sin(now/300); c.beginPath(); c.arc(hx, hy2, 11, 0, Math.PI*2); c.fill(); c.globalAlpha = 1; }
+    c.fillStyle = rgC; c.beginPath(); c.arc(hx + 2, hy2 + 5, 2.4, 0, Math.PI*2); c.fill();
+  }
+
+  // --- оружие
+  if (wKind === 'sword'){
+    var bLen = wid === 'dx1' ? 34 : wid === 'w3' ? 32 : wid === 'w2' ? 27 : 22;
+    var bW = wid === 'w3' ? 6.5 : wid === 'dx1' ? 5.6 : 4.6;
+    var bladeC = wid === 'dx1' ? '#f2d67a' : wid === 'w3' ? '#8d949c' : wid === 'w2' ? '#c9d2d8' : '#a98a6a';
+    c.save();
+    c.translate(hx + 1, hy2 + 2);
+    c.rotate(ang);
+    // рукоять
+    c.fillStyle = '#4a3418'; c.fillRect(-2, -2.2, 9, 4.4);
+    c.fillStyle = '#c9a24b'; c.fillRect(6.2, -5.5, 2.8, 11);
+    // клинок
+    c.fillStyle = bladeC;
+    c.beginPath();
+    c.moveTo(9, -bW/2); c.lineTo(9 + bLen - 5, -bW/2); c.lineTo(9 + bLen, 0); c.lineTo(9 + bLen - 5, bW/2); c.lineTo(9, bW/2);
+    c.closePath(); c.fill();
+    c.fillStyle = 'rgba(255,255,255,0.35)'; c.fillRect(9, -bW/2, bLen - 6, 1.4);
+    if (wid === 'dx1'){ c.fillStyle = 'rgba(255,225,130,0.35)'; c.beginPath(); c.moveTo(9, -bW/2 - 3); c.lineTo(9 + bLen + 3, 0); c.lineTo(9, bW/2 + 3); c.closePath(); c.fill(); }
+    if (wid === 'w1'){ c.fillStyle = 'rgba(120,70,40,0.55)'; c.fillRect(11, -1, 4, 2); c.fillRect(17, 0.4, 3, 1.8); }
+    c.restore();
+    // след удара
+    if (swing !== null && p > 0.25 && p < 0.62){
+      var a0 = -1.5, a1 = ang;
+      c.strokeStyle = opt.style === 'bigslash' ? 'rgba(255,170,110,0.75)' : 'rgba(255,240,210,0.65)';
+      c.lineWidth = opt.style === 'bigslash' ? 5 : 3;
+      c.beginPath(); c.arc(hx, hy2, bLen + 10, Math.min(a0, a1), Math.max(a0, a1)); c.stroke();
+    }
+  } else if (wKind === 'bow'){
+    c.save();
+    c.translate(hx + 6, hy2 + 4);
+    c.rotate(0);
+    var bowH = 25, bowC = wid === 'dx1' ? '#e8c46a' : wid === 'w3' ? '#3f3a36' : wid === 'w2' ? '#8a5a2c' : '#7a5a30';
+    c.strokeStyle = bowC; c.lineWidth = wid === 'dx1' ? 3.4 : 2.8; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(0, -bowH); c.quadraticCurveTo(13, 0, 0, bowH); c.stroke();
+    if (wid === 'w2' || wid === 'w3' || wid === 'dx1'){ c.fillStyle = wid === 'dx1' ? '#f2d67a' : '#b9c2c9'; c.fillRect(-1.4, -bowH - 2, 2.8, 4); c.fillRect(-1.4, bowH - 2, 2.8, 4); }
+    var pull = 4 + 11 * bowDraw;
+    c.strokeStyle = 'rgba(240,235,220,0.85)'; c.lineWidth = 1.1;
+    c.beginPath(); c.moveTo(0, -bowH); c.lineTo(2 - pull, 0); c.lineTo(0, bowH); c.stroke();
+    if (bowDraw > 0.05 && !(opt.ult === 'archer')){
+      c.strokeStyle = '#e8dcc0'; c.lineWidth = 2;
+      c.beginPath(); c.moveTo(2 - pull, 0); c.lineTo(2 - pull + 24, 0); c.stroke();
+      c.fillStyle = '#d8dde0'; c.beginPath(); c.moveTo(2 - pull + 24, -3.4); c.lineTo(2 - pull + 32, 0); c.lineTo(2 - pull + 24, 3.4); c.closePath(); c.fill();
+    }
+    if (wid === 'dx1'){ c.fillStyle = 'rgba(255,225,130,0.25)'; c.beginPath(); c.ellipse(4, 0, 10, bowH + 3, 0, 0, Math.PI*2); c.fill(); }
+    c.restore();
+  } else {
+    // посох мага
+    var orbC = null, orbR = 3.2;
+    if (wid === 'w1') { orbC = '#aeb8cc'; }
+    else if (wid === 'w2'){ orbC = '#7ac8ff'; orbR = 4; }
+    else if (wid === 'w3'){ orbC = '#ff8a3a'; orbR = 4.6; }
+    else if (wid === 'dx1'){ orbC = '#ffe58a'; orbR = 5; }
+    if (castUp > 0 && opt.orb) { orbC = opt.orb; orbR = 5.2; }
+    c.save();
+    c.translate(hx + 1, hy2 + 2);
+    c.rotate(ang);
+    c.strokeStyle = '#6b4a26'; c.lineWidth = 3.2; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(0, 8); c.lineTo(0, -46); c.stroke();
+    c.strokeStyle = '#9a7a4a'; c.lineWidth = 1.2;
+    c.beginPath(); c.moveTo(-0.8, 6); c.lineTo(-0.8, -44); c.stroke();
+    // навершие
+    c.strokeStyle = '#c9a24b'; c.lineWidth = 2.2;
+    c.beginPath(); c.arc(0, -50, 5.5, 0.25, Math.PI - 0.25); c.stroke();
+    if (orbC){
+      var gl = c.createRadialGradient(0, -45, 0.5, 0, -45, orbR * 4.2);
+      gl.addColorStop(0, orbC); gl.addColorStop(0.35, orbC); gl.addColorStop(1, 'rgba(0,0,0,0)');
+      c.globalAlpha = 0.55; c.fillStyle = gl; c.beginPath(); c.arc(0, -45, orbR * 4.2, 0, Math.PI*2); c.fill(); c.globalAlpha = 1;
+      c.fillStyle = orbC; c.beginPath(); c.arc(0, -45, orbR, 0, Math.PI*2); c.fill();
+      c.fillStyle = 'rgba(255,255,255,0.6)'; c.beginPath(); c.arc(-1.2, -46.4, orbR * 0.36, 0, Math.PI*2); c.fill();
+    }
+    c.restore();
+  }
+  // аура ярости
+  if (pose === 'buff' || (DFX && DFX.rageMul && DFX.heroPose === 'buff')){
+    var k2 = 0.5 + 0.5 * Math.sin(now / 90);
+    c.strokeStyle = 'rgba(255,70,50,' + (0.35 + 0.25 * k2) + ')'; c.lineWidth = 2;
+    c.beginPath(); c.ellipse(0, gy - 40, 30 + k2 * 3, 44 + k2 * 3, 0, 0, Math.PI * 2); c.stroke();
+  }
+  // щит над головой (защитная стойка / ульта танка)
+  if (shieldUp > 0.15 && (pose === 'block' || ultKind === 'tank')){
+    var gy2 = sh - 24 - 9 * shieldUp;
+    c.save(); c.translate(2, gy2); c.rotate(-0.12); c.scale(0.9, 0.9);
+    c.fillStyle = sid === 's2' ? '#a9b0b6' : sid === 's3' ? '#e8e2d0' : fac;
+    c.strokeStyle = '#c9a24b'; c.lineWidth = 2;
+    c.beginPath(); c.moveTo(-16, -12); c.lineTo(0, -16); c.lineTo(16, -12); c.lineTo(14, 8); c.quadraticCurveTo(0, 18, -14, 8); c.closePath(); c.fill(); c.stroke();
+    c.restore();
+    if (pose === 'block'){
+      var gl2 = c.createRadialGradient(0, gy - 46, 4, 0, gy - 46, 46);
+      gl2.addColorStop(0, 'rgba(140,210,255,0.30)'); gl2.addColorStop(1, 'rgba(140,210,255,0)');
+      c.fillStyle = gl2; c.beginPath(); c.arc(0, gy - 46, 46, 0, Math.PI*2); c.fill();
+    }
+  }
+  c.restore();
+  // свечение заклинания у мага
+  if ((pose === 'cast' || ultKind === 'mage') && castUp > 0.1 && opt.orb){
+    var ox = x + tw + 12, oy = sh - 20;
+    var gl3 = c.createRadialGradient(ox, oy, 1, ox, oy, 30);
+    gl3.addColorStop(0, 'rgba(255,220,150,' + (0.45 * castUp) + ')'); gl3.addColorStop(1, 'rgba(255,180,90,0)');
+    c.fillStyle = gl3; c.beginPath(); c.arc(ox, oy, 30, 0, Math.PI*2); c.fill();
+  }
+  // зелье
+  if (drink > 0.05){
+    c.fillStyle = '#d04a3a'; c.beginPath(); c.arc(x + 2, headY + 6, 4.2, 0, Math.PI*2); c.fill();
+  }
+}
+function dfxDrawHeroHead(lx, hy, cls, hid, fac, aid, lean, t){
+  var c = DCTX;
+  var skin = '#e0b48a';
+  c.save();
+  c.translate(lx, hy);
+  // голова
+  c.fillStyle = skin;
+  c.beginPath(); c.arc(0, 0, 7.4, 0, Math.PI*2); c.fill();
+  c.fillStyle = 'rgba(0,0,0,0.12)'; c.beginPath(); c.arc(2, 1.5, 6.4, -0.6, 1.6); c.fill();
+  // глаз
+  c.fillStyle = '#2a1c10'; c.fillRect(2.6, -1.6, 1.9, 2.2);
+  // рот/борода
+  if (cls === 'mage'){ c.fillStyle = '#d8d2c4'; c.beginPath(); c.moveTo(-3, 3); c.lineTo(4, 3); c.lineTo(1.6, 12); c.closePath(); c.fill(); }
+  else { c.fillStyle = 'rgba(90,50,30,0.5)'; c.fillRect(1.2, 4.2, 4, 1.2); }
+  var hasHelm = !!hid;
+  var helmC = hid === 'h1' ? '#a8a08e' : hid === 'h2' ? '#9aa3aa' : hid === 'h3' ? '#5f7c4a' : '#9aa3aa';
+  if (hasHelm){
+    // шлем
+    c.fillStyle = helmC;
+    c.beginPath(); c.arc(0, -1, 8.6, Math.PI, 0); c.lineTo(8.6, 2.4); c.lineTo(3.4, 2.4); c.lineTo(4.2, -1.6); c.lineTo(-1, -1.6); c.lineTo(-1, 3.2); c.lineTo(-8.6, 2.4); c.closePath(); c.fill();
+    c.fillStyle = 'rgba(255,255,255,0.22)'; c.beginPath(); c.arc(-2.4, -3.4, 3.6, Math.PI, Math.PI*1.5); c.fill();
+    if (hid === 'h1'){ c.strokeStyle = 'rgba(80,70,50,0.4)'; c.lineWidth = 1; for (var q=0;q<3;q++){ c.beginPath(); c.moveTo(-7 + q*2, -6 + q); c.lineTo(7 - q*2, -6 + q); c.stroke(); } }
+    if (hid === 'h2'){ c.fillStyle = '#c9a24b'; c.fillRect(-0.8, -9.6, 1.8, 10); }
+    if (hid === 'h3'){
+      c.fillStyle = '#d9b84a'; c.beginPath(); c.moveTo(-8, -6); c.lineTo(-13, -12); c.lineTo(-5, -8); c.closePath(); c.fill();
+      c.beginPath(); c.moveTo(8, -6); c.lineTo(13, -12); c.lineTo(5, -8); c.closePath(); c.fill();
+      c.strokeStyle = 'rgba(201,179,90,0.6)'; c.beginPath(); c.arc(0, 1, 5, 0.2, Math.PI - 0.2); c.stroke();
+    }
+    c.restore(); return;
+  }
+  if (cls === 'tank'){
+    // закрытый шлем
+    c.fillStyle = aid === 'dx2' ? '#c6cfd6' : '#a6afb6';
+    c.beginPath(); c.arc(0, -0.5, 8.8, Math.PI, 0); c.lineTo(8.8, 4); c.quadraticCurveTo(0, 8, -8.8, 4); c.closePath(); c.fill();
+    c.fillStyle = '#20262a'; c.fillRect(-1.4, -2.4, 8.6, 2.4);
+    c.strokeStyle = '#c9a24b'; c.lineWidth = 1.4; c.beginPath(); c.moveTo(-6.5, -1.2); c.lineTo(7, -1.2); c.stroke();
+    c.fillStyle = fac; c.beginPath(); c.moveTo(0, -9.4); c.quadraticCurveTo(6, -15, 11, -13); c.quadraticCurveTo(5, -11, 0, -8.6); c.closePath(); c.fill();
+  } else if (cls === 'warrior'){
+    // открытый шлем с наносником
+    c.fillStyle = aid === 'dx2' ? '#c6cfd6' : '#aab3ba';
+    c.beginPath(); c.arc(0, -1.4, 8.6, Math.PI, 0); c.lineTo(8.6, 0.6); c.lineTo(4.8, 0.6); c.lineTo(4.8, 4.6); c.lineTo(2.6, 0.6); c.lineTo(-8.6, 0.6); c.closePath(); c.fill();
+    c.fillStyle = 'rgba(255,255,255,0.25)'; c.beginPath(); c.arc(-2.2, -4, 3.4, Math.PI, Math.PI*1.5); c.fill();
+  } else if (cls === 'mage'){
+    // остроконечная шляпа
+    c.fillStyle = '#2f345c';
+    c.beginPath(); c.moveTo(-12, -4); c.quadraticCurveTo(0, -9, 12, -4); c.quadraticCurveTo(2, -6, 2.4, -20); c.quadraticCurveTo(-3, -9, -12, -4); c.closePath(); c.fill();
+    c.fillStyle = '#c9a24b'; c.fillRect(-8.4, -7.5, 16.8, 2);
+    c.beginPath(); c.arc(2.4, -21, 1.8, 0, Math.PI*2); c.fill();
+  } else if (cls === 'archer'){
+    // капюшон: закрывает верх и затылок, лицо остаётся открытым
+    c.fillStyle = '#4b5630';
+    c.beginPath();
+    c.moveTo(-9.6, 5); c.quadraticCurveTo(-11.5, -9, -1, -11); c.quadraticCurveTo(9, -10, 9.6, -1.4);
+    c.lineTo(8.2, 2.6); c.lineTo(4.6, -2.2); c.lineTo(-0.6, -3.4); c.lineTo(-3.2, 0.6); c.lineTo(-3.6, 7.6);
+    c.closePath(); c.fill();
+    c.fillStyle = 'rgba(0,0,0,0.22)'; c.beginPath(); c.moveTo(0.4, -10.4); c.quadraticCurveTo(9.2, -8, 9.6, -1.4); c.lineTo(8.2, 2.6); c.lineTo(4.6, -2.2); c.closePath(); c.fill();
+    c.fillStyle = '#3b4526'; c.beginPath(); c.moveTo(-10, 2.4); c.quadraticCurveTo(-3, 5.4, 3.6, 2.8); c.quadraticCurveTo(-3, 8, -8.4, 8.4); c.closePath(); c.fill();
+  } else {
+    // простоволосый
+    c.fillStyle = '#5a3d22';
+    c.beginPath(); c.arc(0, -2.4, 7.8, Math.PI * 1.02, Math.PI * 1.98); c.closePath(); c.fill();
+  }
+  c.restore();
+}
+// ------- враги -------
+function dfxDrawEnemy(en, ex, gy, idx, t){
+  var c = DCTX, now = t;
+  var kind = dungeonFloor();
+  var isBoss = /БОСС/.test(en.n), isLead = /Вожак/.test(en.n);
+  var eSize = [0, 1.3, 1.28, 1.16, 1.12, 1.04, 1.0][kind] || 1.1;
+  var sMul = eSize * (isBoss ? 1.16 : (isLead ? 1.07 : 1));
+  var lunge = 0, dying = 0;
+  if (DFX && DFX.enemyLungeDur && DFX.enemyLungeIdx === idx){
+    var p = (now - DFX.enemyLungeT0) / DFX.enemyLungeDur;
+    if (p >= 0 && p < 1) lunge = -Math.sin(Math.PI * p) * 36; else DFX.enemyLungeDur = 0;
+  }
+  var hitK = 0;
+  if (DFX && DFX.enemyHitT0){ var hp2 = (now - DFX.enemyHitT0) / 230; if (hp2 >= 0 && hp2 < 1) hitK = 1 - hp2; }
+  var x = ex + lunge;
+  c.save();
+  c.translate(x, gy);
+  c.scale(sMul, sMul);
+  // тень
+  c.fillStyle = 'rgba(0,0,0,0.36)';
+  c.beginPath(); c.ellipse(0, 1, 22, 5.5, 0, 0, Math.PI*2); c.fill();
+  // мигание при ударе
+  var breathe = Math.sin(now / 480 + idx * 1.7) * 1.2;
+  var walk = 0;
+  if (kind === 1){ // гоблин
+    var g = '#6f9a4a', gd = '#54782f';
+    // ноги
+    c.fillStyle = gd; c.fillRect(-7, -14, 5.4, 14); c.fillRect(2, -14, 5.4, 14);
+    // торс
+    c.fillStyle = g; c.beginPath(); c.ellipse(0, -22 + breathe*0.3, 10, 10.5, 0, 0, Math.PI*2); c.fill();
+    c.fillStyle = '#5a4630'; c.fillRect(-10, -16, 20, 5);  // повязка
+    // голова
+    c.fillStyle = g; c.beginPath(); c.arc(-1, -37 + breathe*0.4, 8, 0, Math.PI*2); c.fill();
+    c.beginPath(); c.moveTo(-7, -40); c.lineTo(-15, -47); c.lineTo(-6, -34); c.closePath(); c.fill();
+    c.beginPath(); c.moveTo(4, -41); c.lineTo(12, -48); c.lineTo(5, -34); c.closePath(); c.fill();
+    c.fillStyle = '#ffe45a'; c.fillRect(-5, -39, 3.2, 2.6); c.fillRect(0.6, -39, 3.2, 2.6);
+    c.fillStyle = '#2a1c10'; c.fillRect(-4.4, -38.4, 1.6, 1.8); c.fillRect(1.2, -38.4, 1.6, 1.8);
+    c.fillStyle = '#fff'; c.fillRect(-2.4, -33.6, 2, 2);
+    // кинжал
+    c.strokeStyle = '#c9d0d6'; c.lineWidth = 3; c.beginPath(); c.moveTo(-11, -24); c.lineTo(-19, -33); c.stroke();
+    c.strokeStyle = '#7a5a30'; c.lineWidth = 4; c.beginPath(); c.moveTo(-8, -21); c.lineTo(-11, -24); c.stroke();
+  } else if (kind === 2){ // паук
+    var pcol = '#3c2e4e', pcol2 = '#2a2038';
+    var legT = Math.sin(now / 160 + idx) * 4;
+    c.strokeStyle = pcol2; c.lineWidth = 3; c.lineCap = 'round';
+    for (var l=0; l<4; l++){
+      c.beginPath(); c.moveTo(-4 + l*3, -20); c.quadraticCurveTo(-14 + l*4, -30 - (l%2?legT:-legT), -24 + l*5, -4); c.stroke();
+      c.beginPath(); c.moveTo(6 - l*3, -20); c.quadraticCurveTo(16 - l*4, -30 - (l%2?-legT:legT), 26 - l*5, -4); c.stroke();
+    }
+    c.fillStyle = pcol; c.beginPath(); c.ellipse(2, -24 + breathe*0.3, 17, 13, 0.1, 0, Math.PI*2); c.fill();
+    c.fillStyle = pcol2; c.beginPath(); c.ellipse(2, -31, 11, 6, 0.1, 0, Math.PI*2); c.fill();
+    c.fillStyle = '#5c4a6e'; c.beginPath(); c.ellipse(5, -27, 8, 4, 0.15, 0, Math.PI*2); c.fill();
+    c.fillStyle = '#ff4a3a';
+    c.beginPath(); c.arc(-8, -26, 2.4, 0, Math.PI*2); c.fill();
+    c.beginPath(); c.arc(-3.4, -28.6, 2.0, 0, Math.PI*2); c.fill();
+    c.beginPath(); c.arc(-2, -23, 1.7, 0, Math.PI*2); c.fill();
+    c.fillStyle = '#e8e2d0'; c.beginPath(); c.moveTo(-14, -20); c.lineTo(-20, -15); c.lineTo(-11, -17); c.closePath(); c.fill();
+    c.beginPath(); c.moveTo(-13, -17); c.lineTo(-18, -11); c.lineTo(-10, -15); c.closePath(); c.fill();
+  } else if (kind === 3){ // орк
+    var o = '#6a7a4a', od = '#4e5c36';
+    c.fillStyle = od; c.fillRect(-9, -22, 7, 22); c.fillRect(2, -22, 7, 22);
+    c.fillStyle = '#3a3026'; c.fillRect(-9.5, -6, 8, 6); c.fillRect(1.5, -6, 8, 6);
+    c.fillStyle = o; c.beginPath(); c.ellipse(0, -36 + breathe*0.4, 14, 15, 0, 0, Math.PI*2); c.fill();
+    c.fillStyle = '#5a4a38'; c.fillRect(-13, -28, 26, 6);
+    c.fillStyle = '#8a8474'; c.beginPath(); c.ellipse(11, -40, 7, 6, 0.3, 0, Math.PI*2); c.fill();  // наплечник
+    // голова
+    c.fillStyle = o; c.beginPath(); c.arc(-1, -55 + breathe*0.4, 9.4, 0, Math.PI*2); c.fill();
+    c.fillStyle = od; c.fillRect(-9, -63, 17, 3.4);
+    c.fillStyle = '#fff'; c.beginPath(); c.moveTo(-5, -49); c.lineTo(-3.4, -44); c.lineTo(-2, -49); c.closePath(); c.fill();
+    c.beginPath(); c.moveTo(2, -49); c.lineTo(3.6, -44); c.lineTo(5, -49); c.closePath(); c.fill();
+    c.fillStyle = '#ffe45a'; c.fillRect(-5.6, -57, 3, 2.4); c.fillRect(0.6, -57, 3, 2.4);
+    // топор
+    c.strokeStyle = '#5a4020'; c.lineWidth = 3.4; c.beginPath(); c.moveTo(-13, -42); c.lineTo(-18, -68); c.stroke();
+    c.fillStyle = '#b0b8be'; c.beginPath(); c.moveTo(-18, -68); c.quadraticCurveTo(-30, -66, -27, -54); c.quadraticCurveTo(-22, -60, -14, -62); c.closePath(); c.fill();
+  } else if (kind === 4){ // нежить-рыцарь
+    var bone = '#d8d2c0', rust = '#6b6355';
+    c.fillStyle = rust; c.fillRect(-8, -24, 6, 24); c.fillRect(2, -24, 6, 24);
+    c.fillStyle = bone; c.fillRect(-6, -20, 3, 8); c.fillRect(4, -20, 3, 8);
+    c.fillStyle = rust; c.beginPath(); c.moveTo(-12, -36); c.lineTo(12, -36); c.lineTo(10, -56); c.lineTo(-10, -56); c.closePath(); c.fill();
+    c.fillStyle = 'rgba(0,0,0,0.28)'; c.fillRect(-11, -46, 22, 2); c.fillRect(-11, -52, 22, 2);
+    c.strokeStyle = bone; c.lineWidth = 1.4; c.beginPath(); c.moveTo(0, -36); c.lineTo(0, -56); c.stroke();
+    for (var rb=0; rb<3; rb++){ c.beginPath(); c.moveTo(-7, -40 - rb*5); c.lineTo(7, -40 - rb*5); c.stroke(); }
+    // череп
+    c.fillStyle = bone; c.beginPath(); c.arc(-1, -65 + breathe*0.3, 8.4, 0, Math.PI*2); c.fill();
+    c.fillRect(-5, -62, 9, 5);
+    c.fillStyle = '#101418'; c.fillRect(-5.4, -67, 3.6, 3.4); c.fillRect(0.6, -67, 3.6, 3.4);
+    c.fillStyle = '#7ad4ff'; c.fillRect(-4.6, -66.2, 2, 1.8); c.fillRect(1.4, -66.2, 2, 1.8);
+    c.fillStyle = '#3a3a3f'; c.beginPath(); c.arc(-1, -72, 8.6, Math.PI, 0); c.lineTo(7.6, -69); c.lineTo(-9.6, -69); c.closePath(); c.fill();
+    // ржавый меч
+    c.strokeStyle = '#9a958a'; c.lineWidth = 4; c.beginPath(); c.moveTo(-13, -44); c.lineTo(-22, -70); c.stroke();
+    c.strokeStyle = '#7a6a4a'; c.lineWidth = 3; c.beginPath(); c.moveTo(-10, -38); c.lineTo(-13, -44); c.stroke();
+    c.fillStyle = '#8a8f96'; c.beginPath(); c.moveTo(-9, -52); c.lineTo(-20, -54); c.lineTo(-19, -42); c.closePath(); c.fill();
+  } else if (kind === 5){ // тролль
+    var tr = '#8a9a7a', trd = '#6a7a5c';
+    c.fillStyle = trd; c.fillRect(-13, -30, 10, 30); c.fillRect(3, -30, 10, 30);
+    c.fillStyle = tr; c.beginPath(); c.ellipse(0, -48 + breathe*0.5, 19, 21, 0, 0, Math.PI*2); c.fill();
+    c.fillStyle = 'rgba(0,0,0,0.13)'; c.beginPath(); c.ellipse(4, -42, 10, 12, 0, 0, Math.PI*2); c.fill();
+    c.fillStyle = '#5a4a38'; c.fillRect(-19, -36, 38, 5);
+    c.fillStyle = tr; c.beginPath(); c.arc(-4, -76 + breathe*0.5, 11, 0, Math.PI*2); c.fill();
+    c.fillStyle = trd; c.beginPath(); c.arc(-4, -85, 11, Math.PI, 0); c.closePath(); c.fill();
+    c.fillStyle = '#fff'; c.beginPath(); c.moveTo(-9, -68); c.lineTo(-7, -61); c.lineTo(-5, -68); c.closePath(); c.fill();
+    c.beginPath(); c.moveTo(0, -68); c.lineTo(2, -61); c.lineTo(4, -68); c.closePath(); c.fill();
+    c.fillStyle = '#ffb43a'; c.fillRect(-10, -79, 3.4, 2.6); c.fillRect(-2, -79, 3.4, 2.6);
+    // дубина
+    c.strokeStyle = '#6b4a26'; c.lineWidth = 6; c.beginPath(); c.moveTo(-20, -40); c.lineTo(-27, -82); c.stroke();
+    c.fillStyle = '#7a5a30'; c.beginPath(); c.ellipse(-28, -88, 9, 12, 0.25, 0, Math.PI*2); c.fill();
+    c.fillStyle = '#9a7a4a'; c.beginPath(); c.ellipse(-30, -92, 3.4, 4.6, 0.25, 0, Math.PI*2); c.fill();
+  } else { // дракон
+    var dr = '#9a3a2a', drd = '#73271c', belly = '#d9a24a';
+    var flap = Math.sin(now / 300 + idx) * 0.28;
+    c.save();
+    // крыло
+    c.fillStyle = drd;
+    c.beginPath(); c.moveTo(4, -40);
+    c.quadraticCurveTo(28, -78 - flap*30, 44, -44); c.quadraticCurveTo(26, -40, 12, -28); c.closePath(); c.fill();
+    c.strokeStyle = 'rgba(0,0,0,0.25)'; c.lineWidth = 1.4;
+    c.beginPath(); c.moveTo(8, -38); c.lineTo(34, -60 - flap*22); c.moveTo(10, -36); c.lineTo(38, -46); c.stroke();
+    c.restore();
+    // хвост
+    c.strokeStyle = dr; c.lineWidth = 8; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(14, -24); c.quadraticCurveTo(38, -16, 40, -2); c.stroke();
+    c.fillStyle = drd; c.beginPath(); c.moveTo(40, -2); c.lineTo(50, 3); c.lineTo(38, 6); c.closePath(); c.fill();
+    // лапы
+    c.fillStyle = drd; c.fillRect(-12, -20, 10, 20); c.fillRect(4, -20, 10, 20);
+    c.fillStyle = '#e8e2d0'; c.fillRect(-13, -5, 3, 5); c.fillRect(-8, -5, 3, 5); c.fillRect(4, -5, 3, 5); c.fillRect(9, -5, 3, 5);
+    // тело
+    c.fillStyle = dr; c.beginPath(); c.ellipse(2, -36 + breathe*0.5, 22, 19, 0, 0, Math.PI*2); c.fill();
+    c.fillStyle = belly; c.beginPath(); c.ellipse(-5, -30, 12, 13, 0, 0, Math.PI*2); c.fill();
+    c.strokeStyle = 'rgba(0,0,0,0.18)'; c.lineWidth = 1.2;
+    for (var bl=0; bl<4; bl++){ c.beginPath(); c.moveTo(-14, -24 - bl*5); c.quadraticCurveTo(-4, -22 - bl*5, 6, -26 - bl*5); c.stroke(); }
+    // шея и голова
+    c.strokeStyle = dr; c.lineWidth = 14; c.beginPath(); c.moveTo(-12, -46); c.quadraticCurveTo(-22, -62, -30, -74 + breathe*0.4); c.stroke();
+    c.fillStyle = dr; c.beginPath(); c.ellipse(-36, -78 + breathe*0.4, 13, 8, -0.35, 0, Math.PI*2); c.fill();
+    c.fillStyle = drd; c.beginPath(); c.moveTo(-28, -86); c.lineTo(-22, -98); c.lineTo(-36, -88); c.closePath(); c.fill();
+    c.beginPath(); c.moveTo(-40, -88); c.lineTo(-40, -101); c.lineTo(-48, -90); c.closePath(); c.fill();
+    c.fillStyle = '#ffe45a'; c.beginPath(); c.arc(-40, -80, 2.6, 0, Math.PI*2); c.fill();
+    c.fillStyle = '#2a1a12'; c.beginPath(); c.arc(-40.6, -80, 1.1, 0, Math.PI*2); c.fill();
+    c.fillStyle = '#e8e2d0'; c.beginPath(); c.moveTo(-48, -76); c.lineTo(-51, -72); c.lineTo(-45, -73); c.closePath(); c.fill();
+    // если атакует — дыхание огнём
+    if (DFX && DFX.enemyLungeDur && DFX.enemyLungeIdx === idx){
+      var lp = (now - DFX.enemyLungeT0) / DFX.enemyLungeDur;
+      if (lp > 0.25 && lp < 0.75){
+        c.fillStyle = 'rgba(255,140,40,0.65)';
+        c.beginPath(); c.moveTo(-48, -76); c.lineTo(-100, -62); c.lineTo(-98, -48); c.lineTo(-47, -72); c.closePath(); c.fill();
+        c.fillStyle = 'rgba(255,230,120,0.75)';
+        c.beginPath(); c.moveTo(-50, -75); c.lineTo(-84, -63); c.lineTo(-82, -56); c.lineTo(-48, -73); c.closePath(); c.fill();
+      }
+    }
+  }
+  // босс: корона и аура
+  if (isBoss){
+    var gl = c.createRadialGradient(0, -40, 4, 0, -40, 52);
+    gl.addColorStop(0, 'rgba(255,90,50,0.22)'); gl.addColorStop(1, 'rgba(255,90,50,0)');
+    c.fillStyle = gl; c.beginPath(); c.arc(0, -40, 52, 0, Math.PI*2); c.fill();
+    c.fillStyle = '#ffd45a';
+    c.beginPath(); c.moveTo(-10, -84); c.lineTo(-10, -94); c.lineTo(-5, -88); c.lineTo(-1, -97); c.lineTo(3, -88); c.lineTo(8, -94); c.lineTo(8, -84); c.closePath(); c.fill();
+  }
+  // заморозка
+  if ((en.frozen||0) > 0){
+    c.fillStyle = 'rgba(120,200,255,0.28)';
+    c.beginPath(); c.ellipse(0, -36, 26, 44, 0, 0, Math.PI*2); c.fill();
+    c.fillStyle = '#bfe8ff';
+    for (var ic=0; ic<5; ic++){ var ia = ic * 1.3 + idx; c.beginPath(); c.moveTo(Math.cos(ia)*20, -36 + Math.sin(ia)*32); c.lineTo(Math.cos(ia)*20 - 3, -36 + Math.sin(ia)*32 + 7); c.lineTo(Math.cos(ia)*20 + 3, -36 + Math.sin(ia)*32 + 7); c.closePath(); c.fill(); }
+  }
+  // вспышка от удара
+  if (hitK > 0){
+    var hg = c.createRadialGradient(0, -42, 3, 0, -42, 50);
+    hg.addColorStop(0, 'rgba(255,246,224,' + (hitK * 0.85).toFixed(3) + ')');
+    hg.addColorStop(0.5, 'rgba(255,226,180,' + (hitK * 0.42).toFixed(3) + ')');
+    hg.addColorStop(1, 'rgba(255,220,170,0)');
+    c.fillStyle = hg; c.beginPath(); c.ellipse(0, -42, 30, 52, 0, 0, Math.PI*2); c.fill();
+  }
+  c.restore();
+  // полоска здоровья над врагом
+  var barOff = [0, 70, 72, 92, 102, 104, 102][kind] || 90;
+  var bw = isBoss ? 54 : 42, bx0 = x - bw/2, by0 = gy - (isBoss ? barOff + 22 : barOff);
+  c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(bx0 - 1, by0 - 1, bw + 2, 6);
+  c.fillStyle = '#8a2a22'; c.fillRect(bx0, by0, bw, 4);
+  c.fillStyle = en.hp / en.maxhp > 0.35 ? '#c94a3a' : '#e06a3a';
+  c.fillRect(bx0, by0, bw * Math.max(0, en.hp / en.maxhp), 4);
+  if (D && D.endless && D.target === idx && dfxAliveIdx().length > 1){
+    c.fillStyle = '#ffd86a'; c.beginPath(); c.moveTo(x - 5, by0 - 6); c.lineTo(x + 5, by0 - 6); c.lineTo(x, by0 - 1); c.closePath(); c.fill();
+  }
+}
+// ------- снаряды, вспышки, числа -------
+function dfxDrawShots(now){
+  var c = DCTX;
+  if (!DFX) return;
+  for (var i=0;i<DFX.shots.length;i++){
+    var s = DFX.shots[i];
+    var p = Math.min(1, (now - s.t0) / s.dur);
+    if (s.type === 'meteor'){
+      var x = s.x0 + (s.x1 - s.x0) * p, y = s.y0 + (s.y1 - s.y0) * (p * p);
+      // хвост
+      c.strokeStyle = 'rgba(255,140,50,0.55)'; c.lineWidth = 9; c.lineCap = 'round';
+      c.beginPath(); c.moveTo(x + 26, y - 26); c.lineTo(x, y); c.stroke();
+      var mg = c.createRadialGradient(x, y, 2, x, y, 26);
+      mg.addColorStop(0, '#fff2c0'); mg.addColorStop(0.35, '#ffb04a'); mg.addColorStop(1, 'rgba(255,90,30,0)');
+      c.fillStyle = mg; c.beginPath(); c.arc(x, y, 26, 0, Math.PI*2); c.fill();
+      c.fillStyle = '#7a4a2a'; c.beginPath(); c.arc(x + 2, y + 2, 8, 0, Math.PI*2); c.fill();
+    } else if (s.type === 'rain' || s.type === 'bigarrow'){
+      var x2 = s.x0 + (s.x1 - s.x0) * p, y2 = s.y0 + (s.y1 - s.y0) * (s.type === 'rain' ? Math.min(1, p * 1.25) : p);
+      var ang2 = Math.atan2(s.y1 - s.y0, s.x1 - s.x0);
+      c.save(); c.translate(x2, y2); c.rotate(ang2);
+      c.strokeStyle = s.color; c.lineWidth = s.type === 'bigarrow' ? 3 : 2;
+      c.beginPath(); c.moveTo(-18, 0); c.lineTo(6, 0); c.stroke();
+      c.fillStyle = s.color; c.beginPath(); c.moveTo(10, 0); c.lineTo(2, -3.4); c.lineTo(2, 3.4); c.closePath(); c.fill();
+      if (s.type === 'bigarrow'){ c.strokeStyle = 'rgba(255,230,150,0.6)'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(-26, -1); c.lineTo(-10, -1); c.stroke(); }
+      c.restore();
+    } else if (s.type === 'fire' || s.type === 'bolts'){
+      var x3 = s.x0 + (s.x1 - s.x0) * p, y3 = s.y0 + (s.y1 - s.y0) * p - Math.sin(Math.PI * p) * 14;
+      var fg = c.createRadialGradient(x3, y3, 1, x3, y3, s.type === 'fire' ? 16 : 10);
+      fg.addColorStop(0, '#fff2c0'); fg.addColorStop(0.4, s.color); fg.addColorStop(1, 'rgba(255,120,30,0)');
+      c.fillStyle = fg; c.beginPath(); c.arc(x3, y3, s.type === 'fire' ? 16 : 10, 0, Math.PI*2); c.fill();
+    } else if (s.type === 'ice'){
+      var x4 = s.x0 + (s.x1 - s.x0) * p, y4 = s.y0 + (s.y1 - s.y0) * p;
+      c.save(); c.translate(x4, y4); c.rotate(now / 60);
+      c.strokeStyle = s.color; c.lineWidth = 2.2;
+      c.beginPath(); c.moveTo(-11, 0); c.lineTo(11, 0); c.moveTo(0, -11); c.lineTo(0, 11);
+      c.moveTo(-7, -7); c.lineTo(7, 7); c.moveTo(7, -7); c.lineTo(-7, 7); c.stroke();
+      c.fillStyle = '#e8f8ff'; c.beginPath(); c.arc(0, 0, 3, 0, Math.PI*2); c.fill();
+      c.restore();
+    } else { // arrow
+      var x5 = s.x0 + (s.x1 - s.x0) * p, y5 = s.y0 + (s.y1 - s.y0) * p - Math.sin(Math.PI * p) * 6;
+      var ang5 = Math.atan2(s.y1 - s.y0, s.x1 - s.x0);
+      c.save(); c.translate(x5, y5); c.rotate(ang5);
+      c.strokeStyle = s.color; c.lineWidth = 2;
+      c.beginPath(); c.moveTo(-16, 0); c.lineTo(5, 0); c.stroke();
+      c.fillStyle = '#d0d6da'; c.beginPath(); c.moveTo(9, 0); c.lineTo(1.4, -3); c.lineTo(1.4, 3); c.closePath(); c.fill();
+      c.strokeStyle = 'rgba(230,220,200,0.7)'; c.lineWidth = 1.2;
+      c.beginPath(); c.moveTo(-16, 0); c.lineTo(-20, -3); c.moveTo(-16, 0); c.lineTo(-20, 3); c.stroke();
+      c.restore();
+    }
+  }
+}
+function dfxDrawBursts(now){
+  var c = DCTX;
+  if (!DFX) return;
+  for (var i=0;i<DFX.bursts.length;i++){
+    var b = DFX.bursts[i];
+    var p = Math.min(1, (now - b.t0) / b.dur);
+    c.save();
+    c.translate(b.x, b.y);
+    c.scale(b.scale, b.scale);
+    if (b.kind === 'hit'){
+      var r = 10 + 26 * p;
+      c.strokeStyle = b.color; c.globalAlpha = 1 - p; c.lineWidth = 3 * (1 - p) + 0.6;
+      c.beginPath(); c.arc(0, 0, r, 0, Math.PI*2); c.stroke();
+      c.lineWidth = 2;
+      for (var a=0; a<6; a++){ var an = a * Math.PI / 3 + 0.4; c.beginPath(); c.moveTo(Math.cos(an) * r * 0.6, Math.sin(an) * r * 0.6); c.lineTo(Math.cos(an) * (r + 7), Math.sin(an) * (r + 7)); c.stroke(); }
+    } else if (b.kind === 'slash'){
+      c.strokeStyle = b.color; c.globalAlpha = 1 - p; c.lineWidth = 4 * (1 - p) + 1; c.lineCap = 'round';
+      c.beginPath(); c.arc(-8, 0, 30 + 12 * p, -1.15 + p * 0.4, 0.75 + p * 0.4); c.stroke();
+      c.strokeStyle = '#fff'; c.lineWidth = 1.4; c.globalAlpha = (1 - p) * 0.7;
+      c.beginPath(); c.arc(-8, 0, 30 + 12 * p, -1.0 + p * 0.4, 0.6 + p * 0.4); c.stroke();
+    } else if (b.kind === 'explosion'){
+      var rr = 16 + 42 * p;
+      var eg = c.createRadialGradient(0, 0, 2, 0, 0, rr);
+      eg.addColorStop(0, 'rgba(255,245,200,' + (1 - p) * 0.95 + ')'); eg.addColorStop(0.45, 'rgba(255,150,60,' + (1 - p) * 0.7 + ')'); eg.addColorStop(1, 'rgba(255,90,30,0)');
+      c.fillStyle = eg; c.beginPath(); c.arc(0, 0, rr, 0, Math.PI*2); c.fill();
+      c.strokeStyle = 'rgba(255,220,150,' + (1 - p) + ')'; c.lineWidth = 2.4; c.beginPath(); c.arc(0, 0, rr * 0.9, 0, Math.PI*2); c.stroke();
+    } else if (b.kind === 'shock' || b.kind === 'shockwave'){
+      var sr = 12 + (b.kind === 'shockwave' ? 70 : 46) * p;
+      c.strokeStyle = b.color; c.globalAlpha = (1 - p) * 0.9; c.lineWidth = (b.kind === 'shockwave' ? 5 : 3.4) * (1 - p) + 0.8;
+      c.beginPath(); c.ellipse(0, 6, sr, sr * 0.36, 0, 0, Math.PI*2); c.stroke();
+      if (b.kind === 'shockwave'){ c.beginPath(); c.ellipse(0, 6, sr * 0.62, sr * 0.22, 0, 0, Math.PI*2); c.stroke(); }
+    } else if (b.kind === 'ice'){
+      c.strokeStyle = b.color; c.globalAlpha = 1 - p; c.lineWidth = 2.4;
+      for (var k=0;k<6;k++){ var an2 = k * Math.PI / 3; c.beginPath(); c.moveTo(0, 0); c.lineTo(Math.cos(an2) * (8 + 26 * p), Math.sin(an2) * (8 + 26 * p)); c.stroke(); }
+      c.strokeStyle = '#e8f8ff'; c.lineWidth = 1.6;
+      c.beginPath(); c.arc(0, 0, 10 + 16 * p, 0, Math.PI*2); c.stroke();
+    } else if (b.kind === 'shield' || b.kind === 'dome'){
+      var dr = b.kind === 'dome' ? 30 + 44 * Math.min(1, p * 1.4) : 16 + 22 * p;
+      var alpha = b.kind === 'dome' ? (p < 0.75 ? 0.8 : (1 - p) * 3.2) : (1 - p);
+      c.globalAlpha = Math.max(0, alpha) * 0.55; c.fillStyle = b.color;
+      c.beginPath(); c.ellipse(0, 0, dr, dr * (b.kind === 'dome' ? 1.15 : 0.85), 0, 0, Math.PI*2); c.fill();
+      c.globalAlpha = Math.max(0, alpha); c.strokeStyle = b.color; c.lineWidth = 2.4;
+      c.beginPath(); c.ellipse(0, 0, dr, dr * (b.kind === 'dome' ? 1.15 : 0.85), 0, 0, Math.PI*2); c.stroke();
+    } else if (b.kind === 'aura'){
+      c.strokeStyle = b.color; c.globalAlpha = (1 - p) * 0.8; c.lineWidth = 3;
+      c.beginPath(); c.ellipse(0, 0, 18 + 22 * p, 26 + 26 * p, 0, 0, Math.PI*2); c.stroke();
+      c.globalAlpha = (1 - p) * 0.4;
+      c.beginPath(); c.ellipse(0, 0, 10 + 14 * p, 16 + 16 * p, 0, 0, Math.PI*2); c.stroke();
+    } else if (b.kind === 'heal'){
+      c.globalAlpha = 1 - p; c.fillStyle = b.color;
+      for (var h=0; h<6; h++){
+        var hx2 = Math.cos(h * 1.05 + 0.4) * (12 + 16 * p), hy2 = -Math.sin(p * Math.PI) * 26 - h * 3 + 10;
+        c.beginPath(); c.arc(hx2, hy2, 2.4, 0, Math.PI*2); c.fill();
+        c.fillRect(hx2 - 0.8, hy2 - 5.6, 1.6, 4.2); c.fillRect(hx2 - 2.1, hy2 - 4.3, 4.2, 1.6);
+      }
+    }
+    c.restore();
+  }
+}
+function dfxDrawFloats(now){
+  var c = DCTX;
+  if (!DFX) return;
+  for (var i=0;i<DFX.floats.length;i++){
+    var f = DFX.floats[i];
+    var p = Math.min(1, (now - f.t0) / f.dur);
+    var y = f.y - (p < 0.5 ? p * 2 : 1) * 26 - p * 6;
+    var alpha = p < 0.7 ? 1 : (1 - (p - 0.7) / 0.3);
+    c.save();
+    c.globalAlpha = Math.max(0, alpha);
+    c.font = 'bold ' + f.size + 'px Georgia, serif';
+    c.textAlign = 'center'; c.lineJoin = 'round';
+    c.lineWidth = 4; c.strokeStyle = 'rgba(20,10,5,0.9)';
+    c.strokeText(f.text, f.x, y);
+    c.fillStyle = f.color; c.fillText(f.text, f.x, y);
+    c.restore();
+  }
+}
+
 function openDungeon(){
   if (S.hero.hp < heroMaxHp()*0.5){ toast('Герой не готов — нужно хотя бы 50% здоровья'); return; }
   D = { stage:1, stages:3, hero:{hp:S.hero.hp, skillCd:0, cds:{}, shieldTurns:0},
@@ -2495,6 +3532,7 @@ function openDungeon(){
     S.buff = {atk:0, def:0};
   }
   document.getElementById('dungeon').style.display = 'flex';
+  dfxReset(); dfxEnsureLoop();
   document.getElementById('dlog').innerHTML = '';
   dlog('Герой входит в подземелье уровня ' + S.dungeon + '...');
   dlog('Враг: ' + D.enemy.n + ' (' + D.enemy.hp + ' HP)');
@@ -2545,7 +3583,7 @@ function dAttack(cid){
       lvl = 1;
     }
     var hits = sk && sk.hits ? sk.hits : 1;
-    var total = 0;
+    var total = 0, dmgs = [], crits = [];
     var noDmg = sk && sk.type === 'def';
     if (!noDmg) for (var h=0; h<hits; h++){
       var base = sk? skillMul(sk, lvl) : 2.2;
@@ -2554,7 +3592,7 @@ function dAttack(cid){
       var critTxt = '';
       if (sk && sk.crit && Math.random() < sk.crit){ dmg1 = Math.round(dmg1*2); critTxt = ' 💥КРИТ!'; }
        else if (Math.random() < heroCritChance()){ dmg1 = Math.round(dmg1*heroCritMul()); critTxt = ' 💥КРИТ ×' + heroCritMul().toFixed(2) + '!'; }
-      tgt.hp -= dmg1; total += dmg1;
+      tgt.hp -= dmg1; total += dmg1; dmgs.push(dmg1); crits.push(!!critTxt);
       if (hits>1) dlog('⚔ ' + sk.name.replace(/^[^ ]+ /,'') + ': удар ' + (h+1) + ' — ' + dmg1 + ' урона' + critTxt);
     }
     if (noDmg){
@@ -2570,6 +3608,7 @@ function dAttack(cid){
     } else {
       D.hero.skillCd = 2;
     }
+    fxPlayHeroAttack(sk, true, dmgs, crits);
     if (tgt.hp<=0){ dSurvKill(); return; }
   } else {
     dmg = Math.round(heroAtk()*(0.75+Math.random()*0.5) * (D.rageMul || 1));
@@ -2577,6 +3616,7 @@ function dAttack(cid){
     if (Math.random() < heroCritChance()){ dmg = Math.round(dmg*heroCritMul()); critTxt2 = ' 💥КРИТ ×' + heroCritMul().toFixed(2) + '!'; }
     tgt.hp -= dmg;
     dlog('⚔ Герой бьёт: ' + dmg + ' урона' + critTxt2 + '.');
+    fxPlayHeroAttack(null, false, [dmg], [!!critTxt2]);
     if (tgt.hp<=0){ dSurvKill(); return; }
   }
   // заряд ульты: обычная атака сильнее заряжает, умение слабее
@@ -2587,6 +3627,7 @@ function dAttack(cid){
 }
 function enemyDown(){
   dlog('☠ ' + D.enemy.n + ' побеждён!');
+  if (DFX){ var _ex = fxEnemyPos(0); dfxAt(420, function(){ dfxBurst(_ex, DSTAGE_FLOOR - 44, 'explosion', '#ffd27a', 1.25); dfxFloat(_ex, DSTAGE_FLOOR - 90, 'Победа!', '#ffe58a', 16); }); }
   if (D.stage < D.stages){
     D.stage++;
     var comp = activeComp();
@@ -2623,6 +3664,7 @@ function enemyDown(){
   return;
 }
 function enemyTurn(){
+  var fxHits = [], fxDelay = 560;
   if (D.hero.skillCd>0) D.hero.skillCd--;
   for (var k in D.hero.cds) if (D.hero.cds[k]>0) D.hero.cds[k]--;
   if (D.rageTurns){ D.rageTurns--; if (!D.rageTurns) D.rageMul = 0; }
@@ -2630,6 +3672,7 @@ function enemyTurn(){
     if ((D.enemy.frozen||0) > 0){
       D.enemy.frozen--;
       dlog('❄ ' + D.enemy.n + ' скован льдом — пропускает ход.');
+      fxHits.push({ idx:0, x: fxEnemyPos(0), dmg:0, frozen:true, delay: fxDelay });
     } else {
       var eDmg = Math.round(D.enemy.atk*(0.8+Math.random()*0.4) * (D.dmgMul||1) * (S.army.inf>0? 0.85:1));
       eDmg = Math.round(eDmg * heroDefMul());
@@ -2637,6 +3680,7 @@ function enemyTurn(){
       D.hero.hp -= eDmg;
       D.ult = Math.min(100, (D.ult||0) + 9);
       dlog('💢 ' + D.enemy.n + ' отвечает: ' + eDmg + ' урона.');
+      fxHits.push({ idx:0, x: fxEnemyPos(0), dmg: eDmg, delay: fxDelay }); fxDelay += 400;
     }
   } else {
     // выживание: каждый живой враг отвечает по очереди; щит гасит по удару на врага; заряд +9 за ход
@@ -2644,16 +3688,18 @@ function enemyTurn(){
     for (var ei=0; ei<list.length; ei++){
       var en = list[ei];
       if (!en || en.hp <= 0) continue;
-      if ((en.frozen||0) > 0){ en.frozen--; dlog('❄ ' + en.n + ' скован льдом — пропускает ход.'); continue; }
+      if ((en.frozen||0) > 0){ en.frozen--; dlog('❄ ' + en.n + ' скован льдом — пропускает ход.'); fxHits.push({ idx:ei, x: fxEnemyPos(ei), dmg:0, frozen:true, delay: fxDelay }); fxDelay += 280; continue; }
       var eDmg2 = Math.round(en.atk*(0.8+Math.random()*0.4) * (D.dmgMul||1) * (S.army.inf>0? 0.85:1));
       eDmg2 = Math.round(eDmg2 * heroDefMul());
       if (D.hero.shieldTurns){ eDmg2 = Math.round(eDmg2 * D.hero.shield); D.hero.shieldTurns--; dlog('🛡 Щит гасит удар ' + en.n + '!'); }
       D.hero.hp -= eDmg2;
       dlog('💢 ' + en.n + ' отвечает: ' + eDmg2 + ' урона.');
+      fxHits.push({ idx:ei, x: fxEnemyPos(ei), dmg: eDmg2, delay: fxDelay }); fxDelay += 420;
       if (D.hero.hp <= 0) break;
     }
     D.ult = Math.min(100, (D.ult||0) + 9);
   }
+  fxPlayEnemyTurn(fxHits);
   if (D.hero.hp<=0){
     dlog('💀 Герой пал... Его отнесли в город целители.');
     log('Герой потерпел поражение в подземелье ур.' + S.dungeon, 'lbad');
@@ -2684,14 +3730,14 @@ function dUlt(){
   if (!lv){ dlog('Ульта ещё не изучена — смотрите вкладку «Герой»'); return; }
   if ((D.ult||0) < 100){ dlog('⚡ Ульта заряжена на ' + Math.round(D.ult||0) + '% — продолжайте бой'); return; }
   D.ult = 0;
-  var dmg, total = 0;
+  var dmg, total = 0, fxDmgs = [];
   // в выживании урон по всем живым врагам, в классике — по единственному
   function hitAll(mult, oneLine){
     var targets = D.endless? (D.enemies||[]).filter(function(e){ return e.hp > 0; }) : [D.enemy];
     total = 0;
     targets.forEach(function(t){
       var d1 = Math.round(heroAtk()*mult*(0.85+Math.random()*0.3));
-      t.hp -= d1; total += d1;
+      t.hp -= d1; total += d1; fxDmgs.push(d1);
     });
     if (oneLine) dlog(oneLine + total + ' урона' + (D.endless && targets.length>1? ' (по ' + targets.length + ' врагам)' : '') + '!');
     return total;
@@ -2703,6 +3749,7 @@ function dUlt(){
     var heal = Math.round(heroMaxHp()*(0.15 + b*0.05));
     D.hero.hp = Math.min(heroMaxHp(), D.hero.hp + heal);
     dlog('🛡 БАСТИОН! Щит на 3 хода (урон −' + (35+b*10) + '%), герой восстановил ' + heal + ' HP');
+    fxDmgs.push(heal);
   } else if (cid === 'warrior'){
     hitAll(2.4 + (lv-1)*0.6, '⚡ РАСКОЛ ЩИТА! ');
     var firstAlive = D.endless? (D.enemies||[]).filter(function(e){ return e.hp > 0; })[0] : D.enemy;
@@ -2718,12 +3765,13 @@ function dUlt(){
       var tsum = 0;
       for (var h=0; h<per; h++){
         var d1 = Math.round(heroAtk()*0.75*(0.85+Math.random()*0.3));
-        t.hp -= d1; total += d1; tsum += d1;
+        t.hp -= d1; total += d1; tsum += d1; fxDmgs.push(d1);
       }
       dlog('🏹 Стрелы в «' + t.n + '»: ' + tsum + ' урона');
     });
     dlog('🏹 ГРАД СТРЕЛ! Всего ' + total + ' урона.');
   }
+  fxPlayUlt(cid, lv, fxDmgs);
   dSurvKill();
 }
 function dPotion(){
@@ -2733,6 +3781,7 @@ function dPotion(){
   var heal = Math.round(heroMaxHp()*0.4);
   D.hero.hp = Math.min(heroMaxHp(), D.hero.hp+heal);
   dlog('🧪 Зелье выпито: +' + heal + ' HP');
+  dfxPose('drink', 600, {}); dfxFloat(DHERO_X, DSTAGE_FLOOR - 84, '+' + heal + ' HP', '#7fe08a', 17); dfxBurst(DHERO_X, DSTAGE_FLOOR - 44, 'heal', '#7fe08a', 1);
   renderD(); save();
 }
 function potionName(id){
@@ -2750,6 +3799,7 @@ function dPotionInv(id){
     var before = D.hero.hp;
     D.hero.hp = Math.min(heroMaxHp(), D.hero.hp + Math.round(heroMaxHp()*val));
     dlog('❤ ' + potionName(id) + ': +' + (D.hero.hp - before) + ' HP');
+    dfxPose('drink', 600, {}); dfxFloat(DHERO_X, DSTAGE_FLOOR - 84, '+' + (D.hero.hp - before) + ' HP', '#7fe08a', 17); dfxBurst(DHERO_X, DSTAGE_FLOOR - 44, 'heal', '#7fe08a', 1);
   } else if (id.indexOf('war')===0){
     D.atkMul = Math.max(D.atkMul || 1, 1 + val);
     dlog('⚔ ' + potionName(id) + ': +' + Math.round(val*100) + '% атаки до конца подземелья');
@@ -2763,6 +3813,7 @@ function dPotionInv(id){
 }
 function renderD(){
   if (!D) return;
+  dfxEnsureLoop();
   document.getElementById('dtitle').textContent = D.endless? ('🔥 Выживание — волна ' + D.wave) : ('Подземелье ур.' + S.dungeon + ' — бой ' + D.stage + '/' + D.stages);
   document.getElementById('dheroname').textContent = 'Герой, ур.' + S.hero.lvl;
   document.getElementById('dhpally').style.width = Math.max(0,D.hero.hp/heroMaxHp()*100)+'%';
@@ -2883,7 +3934,7 @@ var QUESTS = [
   { id:'build_healer',    text:'Постройте палатку целителя',           check: function(){ return hasBuilding('healer'); },         reward:{gold:100, wood:60, stone:60} },
   { id:'brew_potion',     text:'Сварите зелье в палатке целителя',     check: function(){ return (S.brewed||0)>=1; },              reward:{gold:100, food:60} },
   { id:'dungeon1',        text:'Пройдите первое подземелье',           check: function(){ return (S.dungeon||1)>1; },              reward:{gold:120, potions:1} },
-  { id:'wave2',           text:'Отбейте 2 волны разбойников',         check: function(){ return (S.wave||0)>=3; },                reward:{gold:150, food:100} },
+  { id:'wave2',           text:'Отбейте 2 волны разбойников',         check: function(){ return (S.wavesRepelled||0)>=2; },       reward:{gold:150, food:100} },
   { id:'build_scouts',    text:'Постройте лагерь разведчиков',        check: function(){ return hasBuilding('scouts'); },         reward:{gold:120, wood:100} },
   { id:'build_wall',      text:'Постройте оборонительную башню',      check: function(){ return hasBuilding('wall'); },           reward:{gold:120, stone:100} },
   { id:'up_wall2',        text:'Улучшите башню до 2 уровня',           check: function(){ return wallLevel()>=2; },                reward:{gold:150, stone:120} },
@@ -2898,7 +3949,7 @@ var QUESTS = [
   { id:'up_market2',      text:'Улучшите рынок до 2 уровня',           check: function(){ return buildingLvl('market')>=2; },      reward:{gold:200, wood:120} },
   { id:'up_quarry2',      text:'Улучшите каменоломню до 2 уровня',     check: function(){ return buildingLvl('quarry')>=2; },      reward:{gold:150, stone:100} },
   { id:'up_th4',          text:'Улучшите ратушу до 4 уровня',          check: function(){ return thLevel()>=4; },                  reward:{gold:300, stone:250} },
-  { id:'wave5',           text:'Отбейте 5 волн разбойников',          check: function(){ return (S.wave||0)>=6; },                reward:{gold:300, food:200} },
+  { id:'wave5',           text:'Отбейте 5 волн разбойников',         check: function(){ return (S.wavesRepelled||0)>=5; },       reward:{gold:300, food:200} },
   { id:'dungeon5',        text:'Пройдите 5 подземелий',                check: function(){ return (S.dungeon||1)>5; },              reward:{gold:400, artifacts:2} },
   { id:'army50',          text:'Соберите войско из 50 бойцов',        check: function(){ return armyCount()>=50; },               reward:{gold:400, food:250} },
   { id:'up_th5',          text:'Улучшите ратушу до 5 уровня',          check: function(){ return thLevel()>=5; },                  reward:{gold:500, wood:300, stone:300} },
@@ -2920,7 +3971,7 @@ var QUESTS = [
   { id:'army75',          text:'Соберите войско из 75 бойцов',        check: function(){ return armyCount()>=75; },               reward:{gold:350, food:200} },
   { id:'army100',         text:'Соберите войско из 100 бойцов',       check: function(){ return armyCount()>=100; },              reward:{gold:450, food:250} },
   { id:'dungeon8',        text:'Пройдите 8 подземелий',                check: function(){ return (S.dungeon||1)>8; },              reward:{gold:450, potions:2} },
-  { id:'wave8',           text:'Отбейте 8 волн разбойников',          check: function(){ return (S.wave||0)>=9; },                reward:{gold:400, food:250} },
+  { id:'wave8',           text:'Отбейте 8 волн разбойников',         check: function(){ return (S.wavesRepelled||0)>=8; },       reward:{gold:400, food:250} },
   { id:'hero5',           text:'Прокачайте героя до 5 уровня',         check: function(){ return (S.hero.lvl||1)>=5; },             reward:{gold:300, artifacts:1} },
   { id:'hero8',           text:'Прокачайте героя до 8 уровня',         check: function(){ return (S.hero.lvl||1)>=8; },             reward:{gold:450, artifacts:2} },
   { id:'endless10',       text:'Дойдите до 10 волны выживания',       check: function(){ return (S.endlessBest||0)>=10; },         reward:{gold:400, food:200} },
@@ -2933,7 +3984,7 @@ var QUESTS = [
   { id:'raidwin1',        text:'Разбейте гарнизон поселения',         check: function(){ return (S.raidsWon||0)>=1; },              reward:{gold:300, stone:150} },
   { id:'up_th7',          text:'Улучшите ратушу до 7 уровня',          check: function(){ return thLevel()>=7; },                  reward:{gold:500, wood:300, stone:300} },
   { id:'dungeon10',       text:'Пройдите 10 подземелий',               check: function(){ return (S.dungeon||1)>10; },             reward:{gold:600, artifacts:2} },
-  { id:'wave10',          text:'Отбейте 10 волн разбойников',         check: function(){ return (S.wave||0)>=11; },               reward:{gold:500, food:300} },
+  { id:'wave10',          text:'Отбейте 10 волн разбойников',        check: function(){ return (S.wavesRepelled||0)>=10; },      reward:{gold:500, food:300} },
   { id:'army150',         text:'Соберите войско из 150 бойцов',       check: function(){ return armyCount()>=150; },              reward:{gold:600, food:300} },
   { id:'up_th8',          text:'Улучшите ратушу до 8 уровня',          check: function(){ return thLevel()>=8; },                  reward:{gold:700, wood:350, stone:350} },
   { id:'raidwin5',        text:'Разбейте гарнизоны 5 поселений',      check: function(){ return (S.raidsWon||0)>=5; },              reward:{gold:700, stone:300} },
@@ -3578,6 +4629,315 @@ function drawSite(c, r, type, level, prog){
   ctx.restore();
 }
 
+// ==================== ОБЛИК ЗДАНИЙ ПО УРОВНЮ ====================
+// Тир (ступень облика) по уровню: 1 → ур.1–2 (дом), 2 → 3–4, 3 → 5–9 (крепостица),
+// 4 → 10–19, 5 → 20–30 (полноценный замок). Спрайт растёт умеренно, а основную
+// разницу в облике дают пристройки у основания в пределах участка — так здания
+// не налезают друг на друга и планировка города сохраняется.
+function tierOf(level){ if (level >= 20) return 5; if (level >= 10) return 4; if (level >= 5) return 3; if (level >= 3) return 2; return 1; }
+function tierScale(type, tier){
+  // спрайты и так крупные (в 1.5–2.5 раза шире клетки), поэтому рост с уровнем
+  // небольшой: +2–2.5% за ступень — здания не налезают на соседей
+  var per = (type === 'house') ? 0.02 : 0.025;
+  return 1 + per * (tier - 1);
+}
+// каменная стена с зубцами между двумя точками основания (изометрия)
+function drawCastleWall(x1, y1, x2, y2, h, cWall){
+  var dx = x2 - x1, dy = y2 - y1, len = Math.sqrt(dx*dx + dy*dy) || 1;
+  var ux = dx/len, uy = dy/len;
+  ctx.fillStyle = cWall;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x2, y2 - h); ctx.lineTo(x1, y1 - h);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,0.16)';
+  ctx.beginPath();
+  ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x2, y2 - h*0.34); ctx.lineTo(x1, y1 - h*0.34);
+  ctx.closePath(); ctx.fill();
+  // зубцы
+  var n = Math.max(2, Math.round(len / 7));
+  var step = len / n;
+  ctx.fillStyle = shade(cWall, 16);
+  for (var i = 0; i < n; i++){
+    var a = i*step + step*0.16, b = i*step + step*0.62;
+    var ax = x1 + ux*a, ay = y1 + uy*a, bx2 = x1 + ux*b, by2 = y1 + uy*b;
+    ctx.beginPath();
+    ctx.moveTo(ax, ay - h); ctx.lineTo(bx2, by2 - h); ctx.lineTo(bx2, by2 - h - 4); ctx.lineTo(ax, ay - h - 4);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.strokeStyle = 'rgba(255,250,230,0.22)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(x1, y1 - h); ctx.lineTo(x2, y2 - h); ctx.stroke();
+}
+// воротный проём с решёткой на передней стене башни
+function drawGate(x, y, topY){
+  var hh = Math.max(6, topY);
+  ctx.fillStyle = '#2e2114';
+  ctx.beginPath();
+  ctx.moveTo(x - 4.5, y); ctx.lineTo(x - 4.5, y - hh + 4.5);
+  ctx.arc(x, y - hh + 4.5, 4.5, Math.PI, 0);
+  ctx.lineTo(x + 4.5, y); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#6b6350'; ctx.lineWidth = 1.1;
+  for (var i = -1; i <= 1; i++){
+    ctx.beginPath(); ctx.moveTo(x + i*3, y - hh + 5); ctx.lineTo(x + i*3, y - 1); ctx.stroke();
+  }
+  ctx.beginPath(); ctx.moveTo(x - 4.5, y - hh + 9); ctx.lineTo(x + 4.5, y - hh + 9); ctx.stroke();
+}
+// флажок/знамя на древке (фракционный цвет)
+function drawBanner(x, y, color, hh){
+  hh = hh || 22;
+  ctx.strokeStyle = '#5a3f16'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y - hh); ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x, y - hh + 1); ctx.lineTo(x + 9, y - hh + 4); ctx.lineTo(x, y - hh + 9);
+  ctx.closePath(); ctx.fill();
+}
+// дощатый частокол
+function drawFence(x1, y1, x2, y2, h){
+  var dx = x2 - x1, dy = y2 - y1, len = Math.sqrt(dx*dx + dy*dy) || 1;
+  var n = Math.max(2, Math.round(len / 6));
+  ctx.strokeStyle = '#5a4020'; ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1 - h*0.45); ctx.lineTo(x2, y2 - h*0.45);
+  ctx.moveTo(x1, y1 - h*0.85); ctx.lineTo(x2, y2 - h*0.85);
+  ctx.stroke();
+  for (var i = 0; i <= n; i++){
+    var t = i / n, px = x1 + dx*t, py = y1 + dy*t;
+    var hh = h * (0.82 + 0.18*Math.abs(Math.sin(i*2.3)));
+    ctx.fillStyle = '#8a6a3c'; ctx.fillRect(px - 1.4, py - hh, 2.8, hh);
+    ctx.fillStyle = '#a8874f'; ctx.fillRect(px - 1.4, py - hh, 1.2, hh);
+  }
+}
+function drawBarrel(x, y){
+  ctx.fillStyle = '#6b4a26'; ctx.beginPath(); ctx.ellipse(x, y, 4.4, 2.2, 0, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#8a6a3c'; ctx.fillRect(x - 4.2, y - 8, 8.4, 7.4);
+  ctx.fillStyle = '#7a5a30'; ctx.fillRect(x - 4.2, y - 8, 2.6, 7.4);
+  ctx.fillStyle = '#4a3418'; ctx.fillRect(x - 4.2, y - 6.4, 8.4, 1.2); ctx.fillRect(x - 4.2, y - 2.2, 8.4, 1.2);
+  ctx.fillStyle = '#9a7640'; ctx.beginPath(); ctx.ellipse(x, y - 8, 4.2, 2.1, 0, 0, Math.PI*2); ctx.fill();
+}
+function drawCrate(x, y, s){
+  s = s || 1;
+  ctx.fillStyle = '#7a5a2e'; ctx.fillRect(x - 5*s, y - 8*s, 10*s, 8*s);
+  ctx.fillStyle = '#9a7640'; ctx.fillRect(x - 5*s, y - 9.4*s, 10*s, 2.6*s);
+  ctx.strokeStyle = 'rgba(40,25,10,0.4)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(x - 5*s, y - 3.2*s); ctx.lineTo(x + 5*s, y - 3.2*s); ctx.stroke();
+}
+function drawSack(x, y){
+  ctx.fillStyle = '#c9b280'; ctx.beginPath(); ctx.ellipse(x, y - 4, 4.6, 5, 0, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#b09a68'; ctx.beginPath(); ctx.ellipse(x + 1.4, y - 2.6, 3.4, 3.6, 0, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#6b5a38'; ctx.fillRect(x - 1.6, y - 10.6, 3.2, 2.4);
+}
+function drawHaystack(x, y, s){
+  s = s || 1;
+  ctx.fillStyle = '#d9b84a';
+  ctx.beginPath(); ctx.ellipse(x, y - 7*s, 8*s, 8.4*s, 0, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#c2a03a';
+  ctx.beginPath(); ctx.ellipse(x + 2*s, y - 5*s, 5*s, 6*s, 0, 0, Math.PI*2); ctx.fill();
+  ctx.strokeStyle = '#a8872a'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(x - 6*s, y - 3*s); ctx.lineTo(x + 6*s, y - 8*s); ctx.stroke();
+}
+function drawWindmill(x, y, h){
+  roundTower(x, y, 7, h, '#c9bb95', '#9c8e6a');
+  ctx.fillStyle = '#5a4020';
+  ctx.beginPath(); ctx.arc(x, y - h, 4, Math.PI, 0); ctx.fill();
+  var a0 = Date.now()/1400;
+  ctx.save(); ctx.translate(x, y - h); ctx.rotate(a0);
+  for (var i = 0; i < 4; i++){
+    ctx.rotate(Math.PI/2);
+    ctx.fillStyle = '#7a5a2e'; ctx.fillRect(-1.2, 0, 2.4, 19);
+    ctx.fillStyle = '#c9b280'; ctx.fillRect(1.2, 5, 5.5, 13);
+    ctx.strokeStyle = 'rgba(60,40,20,0.45)'; ctx.lineWidth = 0.8;
+    ctx.strokeRect(1.2, 5, 5.5, 13);
+  }
+  ctx.restore();
+}
+function drawStall(x, y, c1, c2){
+  var w = 11;
+  ctx.fillStyle = '#6b4a26'; ctx.fillRect(x - w, y - 7, w*2, 5);
+  ctx.fillStyle = '#8a6a3c'; ctx.fillRect(x - w, y - 8, w*2, 2);
+  ctx.strokeStyle = '#5a4020'; ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(x - w + 1, y); ctx.lineTo(x - w + 1, y - 16);
+  ctx.moveTo(x + w - 1, y); ctx.lineTo(x + w - 1, y - 16);
+  ctx.stroke();
+  for (var i = 0; i < 5; i++){
+    ctx.fillStyle = (i % 2 === 0) ? c1 : c2;
+    ctx.beginPath();
+    ctx.moveTo(x - w - 2 + i*(w*2 + 4)/5, y - 16);
+    ctx.lineTo(x - w - 2 + (i + 1)*(w*2 + 4)/5, y - 16);
+    ctx.lineTo(x - w - 2 + (i + 1)*(w*2 + 4)/5 - 1.5, y - 11);
+    ctx.lineTo(x - w - 2 + i*(w*2 + 4)/5 - 1.5, y - 11);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.fillRect(x - w, y - 2.2, w*2, 2);
+}
+
+// Задняя часть облика (до спрайта): стены и башни за зданием, мельницы, навесы
+function drawTierBack(type, tier, bx, gy){
+  if (tier < 2) return;
+  var fcol = (typeof guardColor === 'function') ? guardColor() : '#c94a3a';
+  if (type === 'townhall'){
+    var wc = '#b3a67f';
+    if (tier === 3){
+      drawCastleWall(bx, gy - 16, bx - 30, gy - 3, 11, wc);
+      drawCastleWall(bx, gy - 16, bx + 30, gy - 3, 11, shade(wc, -10));
+    } else if (tier >= 4){
+      var wh = tier >= 5 ? 17 : 14;
+      drawCastleWall(bx, gy - 19, bx - 32, gy - 3, wh, wc);
+      drawCastleWall(bx, gy - 19, bx + 32, gy - 3, wh, shade(wc, -10));
+      var bh = tier >= 5 ? 26 : 21;
+      roundTower(bx, gy - 18, tier >= 5 ? 8.5 : 7.5, bh, '#b8ab86', '#93865f');
+      conicRoof(bx, gy - 18 - bh, tier >= 5 ? 10 : 9, 14, '#8c4a34', '#6d3626');
+      drawBanner(bx, gy - 18 - bh - 14 - 1, fcol, 14);
+    }
+  } else if (type === 'farm'){
+    if (tier >= 4) drawWindmill(bx - 30, gy - 4, 30);
+    else if (tier === 3) drawHaystack(bx - 28, gy - 2, 0.9);
+  } else if (type === 'market'){
+    if (tier >= 3) drawStall(bx - 28, gy - 2, '#b84a3a', '#e8dcc0');
+  } else if (type === 'sawmill'){
+    if (tier >= 3){
+      var x0 = bx + 26, y0 = gy - 4;
+      ctx.strokeStyle = '#5a4020'; ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(x0 - 9, y0); ctx.lineTo(x0 - 9, y0 - 12);
+      ctx.moveTo(x0 + 9, y0); ctx.lineTo(x0 + 9, y0 - 12);
+      ctx.stroke();
+      ctx.fillStyle = '#7a5a2e';
+      ctx.beginPath();
+      ctx.moveTo(x0 - 12, y0 - 12); ctx.lineTo(x0 + 12, y0 - 12);
+      ctx.lineTo(x0 + 8, y0 - 18); ctx.lineTo(x0 - 8, y0 - 18);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#a8824e'; ctx.fillRect(x0 - 10, y0 - 17, 20, 2);
+    }
+  } else if (type === 'barracks'){
+    if (tier >= 4){
+      roundTower(bx - 27, gy - 3, 7.5, 25, '#a9a390', '#857f6c');
+      conicRoof(bx - 27, gy - 3 - 25, 9.5, 13, '#5a5a66', '#41414c');
+      drawBanner(bx - 27, gy - 3 - 25 - 13 - 1, fcol, 14);
+    } else if (tier === 3){
+      roundTower(bx - 27, gy - 3, 6.5, 19, '#a9a390', '#857f6c');
+    }
+  } else if (type === 'house'){
+    if (tier >= 4){
+      // пристройка-флигель
+      isoBox(bx + 20, gy - 6, 8, 8, 11, '#b8a07a', '#7f6a4a', '#8f7a58');
+      gableRoof(bx + 20, gy - 6 - 11, 8, 8, '#8c4a34', '#6d3626', '#8f7a58');
+    }
+  } else if (type === 'storehouse'){
+    if (tier >= 4) drawBanner(bx - 24, gy - 2, fcol, 24);
+  } else if (type === 'granary'){
+    if (tier >= 3) drawHaystack(bx + 27, gy - 2, 0.9);
+  }
+}
+
+// Передняя часть облика (после спрайта): стены с воротами, башни, товары у входа
+function drawTierFront(type, tier, bx, gy){
+  if (tier < 2){
+    if (type === 'townhall') drawBanner(bx + 22, gy + 3, '#c94a3a', 20);
+    return;
+  }
+  var fcol = (typeof guardColor === 'function') ? guardColor() : '#c94a3a';
+  if (type === 'townhall'){
+    var wc = '#b9ac85', wd = '#a89b75';
+    if (tier === 2){
+      roundTower(bx - 27, gy + 1, 5.5, 15, '#b8ab86', '#93865f');
+      roundTower(bx + 27, gy + 1, 5.5, 15, '#b8ab86', '#93865f');
+      drawCastleWall(bx - 23, gy + 2, bx, gy + 10, 9, wc);
+      drawCastleWall(bx, gy + 10, bx + 23, gy + 2, 9, wd);
+    } else if (tier === 3){
+      roundTower(bx - 31, gy + 1, 7, 20, '#b8ab86', '#93865f');
+      roundTower(bx + 31, gy + 1, 7, 20, '#b8ab86', '#93865f');
+      drawCastleWall(bx - 30, gy + 2, bx, gy + 13, 12, wc);
+      drawCastleWall(bx, gy + 13, bx + 30, gy + 2, 12, wd);
+      drawGate(bx, gy + 14, 10);
+      drawBanner(bx - 31, gy - 18, fcol, 12);
+      drawBanner(bx + 31, gy - 18, fcol, 12);
+    } else {
+      var wh = tier >= 5 ? 18 : 15;
+      var th = tier >= 5 ? 30 : 25;
+      roundTower(bx - 33, gy + 1, 9, th, '#b8ab86', '#93865f');
+      conicRoof(bx - 33, gy + 1 - th, 11, 16, '#8c4a34', '#6d3626');
+      drawBanner(bx - 33, gy + 1 - th - 16 - 1, fcol, 15);
+      roundTower(bx + 33, gy + 1, 9, th, '#b8ab86', '#93865f');
+      conicRoof(bx + 33, gy + 1 - th, 11, 16, '#8c4a34', '#6d3626');
+      drawBanner(bx + 33, gy + 1 - th - 16 - 1, fcol, 15);
+      drawCastleWall(bx - 32, gy + 3, bx, gy + 13, wh, wc);
+      drawCastleWall(bx, gy + 13, bx + 32, gy + 3, wh, wd);
+      // надвратная башня
+      roundTower(bx, gy + 15, 11, wh + 5, '#c1b48c', '#988b63');
+      conicRoof(bx, gy + 15 - (wh + 5), 13, 17, '#8c4a34', '#6d3626');
+      drawBanner(bx, gy + 15 - (wh + 5) - 17 - 1, fcol, 15);
+      drawGate(bx, gy + 19, wh - 2);
+    }
+  } else if (type === 'barracks'){
+    if (tier >= 2){
+      drawFence(bx - 29, gy + 2, bx - 10, gy + 9, 9);
+      drawFence(bx + 10, gy + 9, bx + 29, gy + 2, 9);
+      drawBanner(bx + 21, gy + 5, '#c94a3a', 20);
+    }
+    if (tier >= 4){
+      roundTower(bx + 27, gy - 1, 7.5, 25, '#a9a390', '#857f6c');
+      conicRoof(bx + 27, gy - 1 - 25, 9.5, 13, '#5a5a66', '#41414c');
+      drawBanner(bx + 27, gy - 1 - 25 - 13 - 1, fcol, 14);
+    }
+  } else if (type === 'farm'){
+    if (tier >= 2){
+      drawFence(bx - 29, gy + 2, bx - 5, gy + 12, 8);
+      drawFence(bx + 5, gy + 12, bx + 29, gy + 2, 8);
+    }
+    if (tier >= 3) drawHaystack(bx + 26, gy + 1, 0.95);
+    if (tier >= 5) drawFence(bx - 20, gy - 12, bx - 34, gy - 4, 8);
+  } else if (type === 'market'){
+    drawBarrel(bx - 24, gy + 5);
+    drawCrate(bx + 26, gy + 4, 0.9);
+    if (tier >= 3) drawStall(bx + 28, gy + 1, '#3f6a8a', '#e8dcc0');
+    if (tier >= 4) drawBanner(bx - 16, gy + 8, '#c9a24b', 22);
+  } else if (type === 'sawmill'){
+    if (tier >= 2){
+      drawCrate(bx - 26, gy + 4, 0.9);
+      drawBarrel(bx - 18, gy + 7);
+    }
+    if (tier >= 4){
+      // водяное колесо у плотины — видно издалека
+      var wheel = Date.now()/600, wx = bx - 30, wy = gy - 1, rw = 10;
+      ctx.strokeStyle = '#4a3418'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(wx, wy, rw, 0, Math.PI*2); ctx.stroke();
+      ctx.strokeStyle = '#6f5227'; ctx.lineWidth = 2;
+      for (var wl = 0; wl < 8; wl++){
+        var ang = wheel + wl*Math.PI/4;
+        ctx.beginPath(); ctx.moveTo(wx, wy); ctx.lineTo(wx + Math.cos(ang)*rw, wy + Math.sin(ang)*rw); ctx.stroke();
+      }
+    }
+    if (tier >= 5) drawBanner(bx + 24, gy - 12, fcol, 22);
+  } else if (type === 'storehouse'){
+    if (tier >= 2){
+      drawBarrel(bx - 25, gy + 5);
+      drawCrate(bx - 16, gy + 8, 0.95);
+      drawCrate(bx + 25, gy + 5, 0.9);
+    }
+    if (tier >= 3) drawCrate(bx + 17, gy + 8, 0.8);
+  } else if (type === 'granary'){
+    if (tier >= 2){
+      drawSack(bx - 25, gy + 5);
+      drawSack(bx - 17, gy + 7);
+      drawSack(bx + 25, gy + 5);
+    }
+    if (tier >= 4) drawSack(bx + 17, gy + 8);
+  } else if (type === 'house'){
+    if (tier >= 2){
+      drawFence(bx - 22, gy + 1, bx - 4, gy + 8, 7);
+      drawFence(bx + 4, gy + 8, bx + 22, gy + 1, 7);
+    }
+    if (tier >= 3){
+      // фонарь у калитки
+      ctx.strokeStyle = '#4a3418'; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.moveTo(bx - 12, gy + 10); ctx.lineTo(bx - 12, gy - 2); ctx.stroke();
+      ctx.fillStyle = '#f2c66a'; ctx.beginPath(); ctx.arc(bx - 12, gy - 4, 2.6, 0, Math.PI*2); ctx.fill();
+    }
+    if (tier >= 5) drawBanner(bx + 20, gy + 3, fcol, 18);
+  }
+}
+
 function drawBuilding(c, r, type, level, underConstruction, prog, targetLevel){
   var x = isoX(c,r), y = isoY(c,r);
   var bx = x, by = y + TH/2; // центр основания
@@ -3607,16 +4967,34 @@ function drawBuilding(c, r, type, level, underConstruction, prog, targetLevel){
     // основание спрайта — на южном углу клетки (иначе здание «парит» на полклетки выше)
     // лесопилка была крупнее казармы — приводим к общему масштабу
     var sc = (type === 'sawmill') ? 0.84 : 1;
-    var sw = dw*sc, sh = dh*sc;
-    var sx = bx - sw/2, sy = by + TH/2 - sh;
+    var gy = by + TH/2;                   // точка опоры на земле
+    var tier = tierOf(underConstruction ? (targetLevel || level + 1) : level);
+    var drawImg = kimg;
+    // Ратуша взрослеет от уровня: ур.1–2 — небольшой дом, 3–4 — каменный дом-крепостица,
+    // 5–9 — крепостица с башнями, 10–19 — с башнями и воротами, 20–30 — полноценный замок.
+    if (type === 'townhall'){
+      if (tier === 1 && KSPR_IMG['house2'] && KSPR_IMG['house2'].complete){
+        drawImg = KSPR_IMG['house2']; sc = 1.05;
+      } else if (tier === 2){ sc = 0.6; }
+      else if (tier === 3){ sc = 0.74; }
+      else if (tier === 4){ sc = 0.86; }
+      else { sc = 1.0; }
+    } else {
+      sc *= tierScale(type, tier);        // с уровнем здание растёт, но умеренно
+    }
+    var sw = drawImg.width*sc, sh = drawImg.height*sc;
+    var sx = bx - sw/2, sy = gy - sh;
     if (underConstruction){
       // улучшение идёт: показываем само здание, но в «пыльном» тоне, в лесах и с прогрессом
-      ctx.drawImage(kimg, sx, sy, sw, sh);
+      ctx.drawImage(drawImg, sx, sy, sw, sh);
       ctx.fillStyle = 'rgba(196,176,132,0.15)';
       ctx.fillRect(sx + sw*0.16, sy + sh*0.12, sw*0.68, sh*0.86);
-      drawScaffold(bx, by + TH/2 - 1, sw, sh, prog, type, targetLevel || (level + 1));
+      drawScaffold(bx, gy - 1, sw, sh, prog, type, targetLevel || (level + 1));
     } else {
-      ctx.drawImage(kimg, sx, sy, sw, sh);
+      // облик по уровню: пристройки позади здания, сам спрайт, пристройки спереди
+      drawTierBack(type, tier, bx, gy);
+      ctx.drawImage(drawImg, sx, sy, sw, sh);
+      drawTierFront(type, tier, bx, gy);
     }
     ctx.restore(); return;
   }
