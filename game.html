@@ -652,7 +652,7 @@ function freshState(faction){
     shields: {h8: 0, h12: 0, h24: 0},
     shieldUntil: 0,
     alliance: null,
-    quests: [], questLog: [], questStep: 0, brewed: 0,
+    quests: [], questLog: [], questStep: 0, brewed: 0, drank: 0, trades: 0, caravansSent: 0, raidsWon: 0,
     potionsInv: {},
     explored: {},
     marches: [],
@@ -699,6 +699,10 @@ function load(){
         if (!S.potionsInv) S.potionsInv = {};
         if (typeof S.questStep !== 'number') S.questStep = 0;   // цепочка заданий
         if (typeof S.brewed !== 'number') S.brewed = 0;
+        if (typeof S.drank !== 'number') S.drank = 0;
+        if (typeof S.trades !== 'number') S.trades = 0;
+        if (typeof S.caravansSent !== 'number') S.caravansSent = 0;
+        if (typeof S.raidsWon !== 'number') S.raidsWon = 0;
         if (!S.explored) S.explored = {};
         if (!S.marches) S.marches = [];
         if (!S.raidCd) S.raidCd = {};
@@ -1299,6 +1303,26 @@ function fetchTO(u, opt, ms){
   }
   return fetch(u, opt);
 }
+// Разведка чужого города (серверная): удаётся, если лагерь разведчиков не ниже, чем у цели
+function netScout(city){
+  if (!(S.net && S.net.url)) return;
+  fetchTO(S.net.url + '/api/scout', { method:'POST', headers:{ 'Content-Type':'application/json' },
+    body: JSON.stringify({ city: S.cityName || 'Город безымянный', target: city }) }, 30000)
+  .then(function(r){ return r.json(); }).then(function(j){
+    if (j && j.ok && j.intel){
+      log('🕵 Разведка «' + city + '»: гарнизон ~' + j.intel.armyPower + ', стены ур.' + j.intel.wall + ', герой ур.' + j.intel.heroLvl, 'lgood');
+      toast('🕵 Разведка удалась');
+      (mapCache.cities || []).forEach(function(c){
+        if (c.city === city){ c.armyPower = j.intel.armyPower; c.wall = j.intel.wall; c.heroLvl = j.intel.heroLvl; c.scouted = true; c.scoutedTs = j.intel.ts; }
+      });
+      mapCache.ts = 0; refreshMap(true);
+    } else {
+      var msg = (j && j.error) ? j.error : 'Разведка не удалась';
+      log('🕵 ' + msg, 'lwarn');
+      toast(msg);
+    }
+  }).catch(function(){ toast('Сервер недоступен'); });
+}
 function netAttack(city, coop){
   if (!S.net || !S.net.url) return;
   if (armyCount() === 0){ toast('Нет войска для набега'); return; }
@@ -1723,8 +1747,8 @@ function scoutCity(cityName){
   if (S.explored[cityName]){ toast('Разведано: оборона ' + S.explored[cityName].def); refreshMap(); return; }
   var city = mapCities().filter(function(c){ return c.name===cityName; })[0];
   var lvl = scoutsLevel();
-  var chance = Math.min(0.92, 0.6 + lvl*0.08);
-  if (Math.random() < chance){
+  var chance = Math.min(0.92, 0.6 + lvl*0.08);       // шанс успеха растёт с уровнем лагеря
+  if (Math.random() > chance){
     log('🕵 Разведчики ' + cityName + ' не вернулись — сведений нет, попробуйте снова', 'lwarn');
     refreshUI(); save(); return;
   }
@@ -1958,6 +1982,7 @@ function tickMarches(){
         for (var k in m.loot) gain(k, Math.round(m.loot[k]*lm));
         var gems = 1 + Math.floor(Math.random()*3);
         S.gems += gems;
+        S.raidsWon = (S.raidsWon || 0) + 1;
         addXp(40);
         log('⚔ Набег на ' + m.city + ' удался! Трофеи: ' + costStr(m.loot) + ', +' + gems + ' 💎', 'lgood');
         toast('Набег удался! Трофеи доставлены');
@@ -1974,9 +1999,15 @@ function tickMarches(){
     }
   }
 }
+// сколько караванов может быть в пути одновременно: 1 на каждый уровень рынка (до 6)
+function caravanLimit(){ return Math.min(6, buildingLvl('market')); }
 function sendCaravan(cityName){
+  var lim = caravanLimit();
+  if (lim <= 0){ toast('Нужен рынок — караваны отправляются от него'); return; }
+  if (S.caravans.length >= lim){ toast('Все караваны в пути (' + S.caravans.length + '/' + lim + ') — улучшите рынок, чтобы отправлять больше'); return; }
   if (S.res.food < 30){ toast('Нужно 30 провизии на снаряжение каравана'); return; }
   spendRes('food', 30, 'caravan');
+  S.caravansSent = (S.caravansSent || 0) + 1;
   var profit = 45 + Math.floor(Math.random()*40);
   var travel = (45 + Math.floor(Math.random()*45))*1000;
   S.caravans.push({ city: cityName, end: Date.now()+travel, profit: profit });
@@ -2695,6 +2726,7 @@ function dPotionInv(id){
     dlog('🛡 ' + potionName(id) + ': −' + Math.round(val*100) + '% урона до конца подземелья');
   }
   S.potionsInv[id]--; if (S.potionsInv[id]<=0) delete S.potionsInv[id];
+  S.drank = (S.drank || 0) + 1;
   renderD(); save();
 }
 function renderD(){
@@ -2837,7 +2869,46 @@ var QUESTS = [
   { id:'wave5',           text:'Отбейте 5 волн разбойников',          check: function(){ return (S.wave||0)>=6; },                reward:{gold:300, food:200} },
   { id:'dungeon5',        text:'Пройдите 5 подземелий',                check: function(){ return (S.dungeon||1)>5; },              reward:{gold:400, artifacts:2} },
   { id:'army50',          text:'Соберите войско из 50 бойцов',        check: function(){ return armyCount()>=50; },               reward:{gold:400, food:250} },
-  { id:'up_th5',          text:'Улучшите ратушу до 5 уровня',          check: function(){ return thLevel()>=5; },                  reward:{gold:500, wood:300, stone:300} }
+  { id:'up_th5',          text:'Улучшите ратушу до 5 уровня',          check: function(){ return thLevel()>=5; },                  reward:{gold:500, wood:300, stone:300} },
+  { id:'up_sawmill3',     text:'Улучшите лесопилку до 3 уровня',       check: function(){ return buildingLvl('sawmill')>=3; },      reward:{gold:160, stone:100} },
+  { id:'up_farm3',        text:'Улучшите ферму до 3 уровня',           check: function(){ return buildingLvl('farm')>=3; },        reward:{gold:160, wood:100} },
+  { id:'up_quarry3',      text:'Улучшите каменоломню до 3 уровня',     check: function(){ return buildingLvl('quarry')>=3; },      reward:{gold:160, wood:100} },
+  { id:'up_storehouse2',  text:'Улучшите склад до 2 уровня',           check: function(){ return buildingLvl('storehouse')>=2; },  reward:{gold:180, wood:120} },
+  { id:'up_granary2',     text:'Улучшите амбар до 2 уровня',           check: function(){ return buildingLvl('granary')>=2; },     reward:{gold:180, wood:120} },
+  { id:'up_healer2',      text:'Улучшите палатку целителя до 2 уровня',check: function(){ return buildingLvl('healer')>=2; },      reward:{gold:180, stone:120} },
+  { id:'up_scouts2',      text:'Улучшите лагерь разведчиков до 2 уровня', check: function(){ return buildingLvl('scouts')>=2; },   reward:{gold:180, wood:120} },
+  { id:'up_market3',      text:'Улучшите рынок до 3 уровня',           check: function(){ return buildingLvl('market')>=3; },      reward:{gold:200, stone:120} },
+  { id:'up_barracks4',    text:'Улучшите казармы до 4 уровня',         check: function(){ return buildingLvl('barracks')>=4; },    reward:{gold:220, stone:150} },
+  { id:'up_wall3',        text:'Улучшите башню до 3 уровня',           check: function(){ return wallLevel()>=3; },                reward:{gold:200, stone:150} },
+  { id:'up_th6',          text:'Улучшите ратушу до 6 уровня',          check: function(){ return thLevel()>=6; },                  reward:{gold:350, stone:250} },
+  { id:'hire_inf10',      text:'Наймите 10 мечников',                  check: function(){ return (S.army.inf||0)>=10; },            reward:{gold:220, food:120} },
+  { id:'hire_mage10',     text:'Наймите 10 лучников',                  check: function(){ return (S.army.mage||0)>=10; },           reward:{gold:220, food:120} },
+  { id:'hire_cav10',      text:'Наймите 10 всадников',                 check: function(){ return (S.army.cav||0)>=10; },            reward:{gold:260, food:150} },
+  { id:'hire_treb2',      text:'Постройте 2 требушета',               check: function(){ return (S.army.treb||0)>=2; },            reward:{gold:260, wood:150} },
+  { id:'army75',          text:'Соберите войско из 75 бойцов',        check: function(){ return armyCount()>=75; },               reward:{gold:350, food:200} },
+  { id:'army100',         text:'Соберите войско из 100 бойцов',       check: function(){ return armyCount()>=100; },              reward:{gold:450, food:250} },
+  { id:'dungeon8',        text:'Пройдите 8 подземелий',                check: function(){ return (S.dungeon||1)>8; },              reward:{gold:450, potions:2} },
+  { id:'wave8',           text:'Отбейте 8 волн разбойников',          check: function(){ return (S.wave||0)>=9; },                reward:{gold:400, food:250} },
+  { id:'hero5',           text:'Прокачайте героя до 5 уровня',         check: function(){ return (S.hero.lvl||1)>=5; },             reward:{gold:300, artifacts:1} },
+  { id:'hero8',           text:'Прокачайте героя до 8 уровня',         check: function(){ return (S.hero.lvl||1)>=8; },             reward:{gold:450, artifacts:2} },
+  { id:'endless10',       text:'Дойдите до 10 волны выживания',       check: function(){ return (S.endlessBest||0)>=10; },         reward:{gold:400, food:200} },
+  { id:'endless20',       text:'Дойдите до 20 волны выживания',       check: function(){ return (S.endlessBest||0)>=20; },         reward:{gold:600, artifacts:1} },
+  { id:'sawmill3cnt',     text:'Постройте третью лесопилку',          check: function(){ return buildingCount('sawmill')>=3; },   reward:{gold:300, wood:150} },
+  { id:'brew5',           text:'Сварите 5 зелий',                      check: function(){ return (S.brewed||0)>=5; },               reward:{gold:350, food:150} },
+  { id:'drink1',          text:'Испытайте зелье в подземелье',         check: function(){ return (S.drank||0)>=1; },                reward:{gold:250, food:150} },
+  { id:'trades10',        text:'Совершите 10 сделок на рынке',        check: function(){ return (S.trades||0)>=10; },              reward:{gold:350, wood:150} },
+  { id:'caravans5',       text:'Отправьте 5 караванов',               check: function(){ return (S.caravansSent||0)>=5; },         reward:{gold:400, food:200} },
+  { id:'raidwin1',        text:'Разбейте гарнизон поселения',         check: function(){ return (S.raidsWon||0)>=1; },              reward:{gold:300, stone:150} },
+  { id:'up_th7',          text:'Улучшите ратушу до 7 уровня',          check: function(){ return thLevel()>=7; },                  reward:{gold:500, wood:300, stone:300} },
+  { id:'dungeon10',       text:'Пройдите 10 подземелий',               check: function(){ return (S.dungeon||1)>10; },             reward:{gold:600, artifacts:2} },
+  { id:'wave10',          text:'Отбейте 10 волн разбойников',         check: function(){ return (S.wave||0)>=11; },               reward:{gold:500, food:300} },
+  { id:'army150',         text:'Соберите войско из 150 бойцов',       check: function(){ return armyCount()>=150; },              reward:{gold:600, food:300} },
+  { id:'up_th8',          text:'Улучшите ратушу до 8 уровня',          check: function(){ return thLevel()>=8; },                  reward:{gold:700, wood:350, stone:350} },
+  { id:'raidwin5',        text:'Разбейте гарнизоны 5 поселений',      check: function(){ return (S.raidsWon||0)>=5; },              reward:{gold:700, stone:300} },
+  { id:'prod4',           text:'Улучшите лесопилки, каменоломни, фермы и рынок до 4 уровня',
+      check: function(){ return ['sawmill','quarry','farm','market'].every(function(t){ return buildingLvl(t)>=4; }); },
+      reward:{gold:800, wood:400, stone:400} },
+  { id:'up_th10',         text:'Возведите ратушу до 10 уровня',       check: function(){ return thLevel()>=10; },                 reward:{gold:1000, wood:500, stone:500} }
 ];
 function questStep(){ return Math.min(QUESTS.length, Math.max(0, S.questStep|0)); }
 function ensureQuests(){
@@ -5605,6 +5676,7 @@ function refreshCity(){
         bw.onclick = function(){
           if (!canAfford({gold:tr.buy})){ toast('Не хватает золота'); return; }
           pay({gold:tr.buy}); gain(tr.res, 50);
+          S.trades = (S.trades || 0) + 1;
           log('🛒 Куплено 50 ' + tr.label + ' за ' + tr.buy + ' золота', 'lgood');
           refreshUI(); showCell(selKey); save();
         };
@@ -5616,6 +5688,7 @@ function refreshCity(){
         bs.onclick = function(){
           if ((S.res[tr.res]||0) < 50){ toast('Не хватает ' + tr.label); return; }
           spendRes(tr.res, 50, 'market'); gain('gold', tr.sell);
+          S.trades = (S.trades || 0) + 1;
           log('🛒 Продано 50 ' + tr.label + ' за ' + tr.sell + ' золота', 'lgood');
           refreshUI(); showCell(selKey); save();
         };
@@ -6474,18 +6547,41 @@ function drawServerCities(box){
     var shielded = (c.shieldUntil || 0) > Date.now();
     var online = (Date.now() - (c.lastSeen || 0)) < 5*60000;
     var ally = !!(S.alliance && c.alliance && S.alliance === c.alliance);
+    // силу чужого гарнизона и стены сервер отдаёт только после удачной разведки
+    var known = (c.armyPower !== null && c.armyPower !== undefined);
+    var intelTxt = known
+      ? ('армия ~' + c.armyPower + ' • стены ур.' + c.wall +
+         (c.scouted && c.scoutedTs ? ' • 🕵 сведения ' + new Date(c.scoutedTs).toLocaleTimeString('ru-RU', {hour:'2-digit', minute:'2-digit'}) : ''))
+      : '<span style="color:#9c8657">гарнизон и стены неизвестны — нужна разведка</span>';
     row.innerHTML = '<span class="name">🏰 ' + c.city + (c.alliance ? ' <span style="color:#c8a44d">⚜' + c.alliance + '</span>' : '') + (online ? ' <span style="color:#8fd67a">🟢</span>' : '') + '</span>' +
-      '<span class="dist">герой ур.' + c.heroLvl + ' • армия ~' + c.armyPower + ' • стены ' + c.wall + (shielded ? ' • 🛡 щит до ' + new Date(c.shieldUntil).toLocaleTimeString('ru-RU', {hour:'2-digit', minute:'2-digit'}) : '') + '</span>';
+      '<span class="dist">герой ур.' + c.heroLvl + ' • ' + intelTxt + (shielded ? ' • 🛡 щит до ' + new Date(c.shieldUntil).toLocaleTimeString('ru-RU', {hour:'2-digit', minute:'2-digit'}) : '') + '</span>';
     var wrap = document.createElement('div'); wrap.style.cssText = 'display:flex; gap:4px; flex-wrap:wrap';
+    if (!known){
+      var bsc = document.createElement('button'); bsc.className='small';
+      bsc.textContent = '🕵 Разведать';
+      bsc.title = 'Разведка удаётся, если ваш лагерь разведчиков не ниже, чем у цели';
+      bsc.onclick = function(){ netScout(c.city); };
+      wrap.appendChild(bsc);
+    }
     if (ally){
       var br = document.createElement('button'); br.className='small';
       br.textContent = '⚜ Подкрепить';
       br.onclick = function(){ openArmyShare(c.city, 'reinf'); };
       wrap.appendChild(br);
+      if (known){
+        var bsc2 = document.createElement('button'); bsc2.className='small'; bsc2.textContent = '🕵 Разведать снова';
+        bsc2.onclick = function(){ netScout(c.city); };
+        wrap.appendChild(bsc2);
+      }
     } else if (!shielded){
       var b1 = document.createElement('button'); b1.className='small'; b1.textContent = '⚔ Набег';
       b1.onclick = function(){ netAttack(c.city, false); };
       wrap.appendChild(b1);
+      if (known){
+        var bsc3 = document.createElement('button'); bsc3.className='small'; bsc3.textContent = '🕵 Разведать снова';
+        bsc3.onclick = function(){ netScout(c.city); };
+        wrap.appendChild(bsc3);
+      }
       var b2 = document.createElement('button'); b2.className='small'; b2.textContent = '⚔ Штурм ×5';
       b2.title = 'Групповой штурм: до 5 городов. Союзники присоединяются на Карте до прибытия войска.';
       b2.onclick = function(){ netAttack(c.city, true); };
@@ -6511,7 +6607,7 @@ function drawServerCities(box){
     box.appendChild(row);
   });
   var note = document.createElement('div'); note.className='muted'; note.style.cssText='font-size:11.5px; margin-top:6px';
-  note.innerHTML = '⚔ Набег: войско идёт до цели ~1 минуту — цель получает оповещение и успевает подготовиться (щит уже не спасает от вышедшего войска). При прибытии откроется штурм: сила армии вашего города против обороны цели (+10% за уровень стен). Победа — 20% золота и провизии цели, исход боя и награбленное видны всем в чате. 🛡 Щит защищает город от набегов (дропается из подземелий и выживания, 24-часовой — за 💎). На союзников по альянсу нападать нельзя.';
+  note.innerHTML = '🕵 Разведка: сила гарнизона и стены чужого города видны только после удачной разведки (лагерь разведчиков разведчика должен быть не ниже, чем у цели), сведения живут 30 минут. ⚔ Набег: войско идёт до цели ~1 минуту — цель получает оповещение и успевает подготовиться (щит уже не спасает от вышедшего войска). При прибытии откроется штурм: сила армии вашего города против обороны цели (+10% за уровень стен). Победа — 20% золота и провизии цели, исход боя и награбленное видны всем в чате. 🛡 Щит защищает город от набегов (дропается из подземелий и выживания, 24-часовой — за 💎). На союзников по альянсу нападать нельзя.';
   box.appendChild(note);
 }
 function refreshMap(force){
@@ -6529,7 +6625,7 @@ function refreshMap(force){
   var alPos = alFocused ? (alnameOld.selectionStart || alVal.length) : -1;
   lastMapRender = now;
   var info = document.getElementById('mapinfo');
-  info.innerHTML = 'Караваны: 30 провизии — прибыль золотом. Разведка и набеги требуют лагеря разведчиков. Пока войско в походе, город охраняют только башни!';
+  info.innerHTML = 'Караваны (' + S.caravans.length + '/' + caravanLimit() + '): 30 провизии — прибыль золотом; предел растёт с уровнем рынка. Разведка и набеги требуют лагеря разведчиков. Пока войско в походе, город охраняют только башни!';
   var body = document.getElementById('mapbody');
   body.innerHTML = '';
   // ===== ГЛОБАЛЬНАЯ КАРТА: города других игроков (требуется сервер) =====
@@ -6546,7 +6642,8 @@ function refreshMap(force){
     }
     if (now - mapCache.ts > 5000){
       mapCache.ts = now;
-      fetch(S.net.url + '/api/map').then(function(r){ return r.json(); }).then(function(j){
+      // передаём свой город и токен: сервер отдаёт силу чужих гарнизонов только разведанным
+      fetchTO(S.net.url + '/api/map?city=' + encodeURIComponent(S.cityName || ''), {}, 20000).then(function(r){ return r.json(); }).then(function(j){
         mapCache.cities = j.cities || [];
         mapCache.raids = j.raids || [];
         mapCache.ts = Date.now();
@@ -6577,7 +6674,7 @@ function refreshMap(force){
     });
   }
   if (S.caravans.length){
-    var hd = document.createElement('div'); hd.className='adm-lbl'; hd.textContent = '🚚 В пути';
+    var hd = document.createElement('div'); hd.className='adm-lbl'; hd.textContent = '🚚 В пути ' + S.caravans.length + '/' + caravanLimit();
     body.appendChild(hd);
     S.caravans.forEach(function(c){
       var left = Math.max(0, c.end-Date.now());
@@ -6610,8 +6707,12 @@ function refreshMap(force){
     if (cd) ba.textContent = '⚔ Разграблено (' + fmtTime(S.raidCd[city.name]-Date.now()) + ')';
     ba.onclick = function(){ attackCity(city.name); };
     wrap.appendChild(ba);
+    var clim = caravanLimit();
     var bc = document.createElement('button'); bc.className='small';
-    bc.textContent = '🚚 Караван';
+    bc.textContent = '🚚 Караван (' + S.caravans.length + '/' + clim + ')';
+    bc.disabled = clim <= 0 || S.caravans.length >= clim;
+    if (clim <= 0) bc.title = 'Постройте рынок — караваны ходят от рынка';
+    else if (S.caravans.length >= clim) bc.title = 'Все караваны в пути — улучшите рынок, чтобы отправлять больше';
     bc.onclick = function(){ sendCaravan(city.name); refreshMap(); };
     wrap.appendChild(bc);
     row.appendChild(wrap);
@@ -6758,22 +6859,7 @@ document.getElementById('admin').addEventListener('click', function(e){
     try { log('⚙ Снимок сохранения: ' + JSON.stringify(S).slice(0, 180) + '…', 'linfo'); } catch(err){}
   }
   else if (act==='close'){ document.getElementById('admin').style.display = 'none'; }
-  else if (act==='svList'){
-    if (!(S.net && S.net.url)){ toast('Сервер не подключен'); return; }
-    netAdmin(function(tok){
-      fetchTO(S.net.url + '/api/admin/list', { method:'GET', headers:{ 'X-Admin-Token': tok } }, 60000)
-        .then(function(r){ return r.json(); }).then(function(j){
-          if (j.error){ toast(j.error); return; }
-          var sel = document.getElementById('admcities');
-          sel.innerHTML = '<option value="">— выберите город —</option>' + (j.cities || []).map(function(c){
-            return '<option value="' + c.city + '">' + c.city + ' (герой ур.' + c.heroLvl + (c.banned ? ' • 🚫 бан' : '') + ')</option>';
-          }).join('');
-          sel.onchange = showAdmCity;
-          log('⚙ Города сервера: ' + (j.cities || []).length, 'lgood');
-          showAdmCity();
-        }).catch(function(){ toast('Сервер недоступен'); });
-    });
-  }
+  else if (act==='svList'){ admLoadCities(); }
   else if (act==='c_gold+' || act==='c_gold-' || act==='c_food+' || act==='c_food-' || act==='c_duc100' || act==='c_duc1000'){
     var cn = admSelCity(); if (!cn) return;
     var patch = {};
@@ -6817,7 +6903,11 @@ function svLogin(cb){
   // программный фокус может не открыть клавиатуру на телефоне — двойной заход + click()
   setTimeout(function(){ try { inp.focus(); } catch(e){} }, 60);
   setTimeout(function(){ try { inp.focus(); inp.click(); } catch(e){} }, 260);
-  function close(){ m.style.display = 'none'; }
+  function settleInfo(msg){
+    var inf = document.getElementById('admcityinfo');
+    if (inf && inf.textContent.indexOf('Загружаю') === 0) inf.textContent = msg;
+  }
+  function close(){ m.style.display = 'none'; settleInfo('Выберите город в списке выше — кнопки ниже применяются к нему.'); }
   function go(){
     var pw = (inp.value || '').trim();
     if (!pw) return;
@@ -6826,7 +6916,12 @@ function svLogin(cb){
       method:'POST', headers:{ 'Content-Type':'application/json' },
       body: JSON.stringify({ password: pw })
     }, 60000).then(function(r){ return r.json(); }).then(function(j){
-      if (j.error){ toast(j.error); return; }
+      if (j.error){
+        toast(j.error);
+        var infE = document.getElementById('admcityinfo');
+        if (infE) infE.textContent = 'Список городов не получен: ' + j.error;
+        return;
+      }
       S.adminToken = j.adminToken; S.adminTokenAt = Date.now(); save();
       log('⚙ Админ-API сервера: подключено', 'lgood');
       cb(j.adminToken);
@@ -6837,16 +6932,65 @@ function svLogin(cb){
   inp.onkeydown = function(e){ if (e.key === 'Enter') go(); else if (e.key === 'Escape') close(); };
   m.onmousedown = function(e){ if (e.target === m) close(); };
 }
-function admFetch(path, payload, okMsg){
+// Запрос к админ-API с автоматическим переспросом пароля: токен на сервере живёт
+// до перезапуска (а Render перезапускается часто), а клиент кэшировал его на час —
+// из-за этого «Список городов» молча оставался пустым. Теперь на 401 просим пароль заново.
+function admApi(path, opt, cb, retried){
+  if (!(S.net && S.net.url)){ toast('Сервер не подключен'); return; }
   netAdmin(function(tok){
-    fetchTO(S.net.url + path, {
-      method:'POST', headers:{ 'Content-Type':'application/json', 'X-Admin-Token': tok },
-      body: JSON.stringify(payload)
-    }, 60000).then(function(r){ return r.json(); }).then(function(j){
-      if (j.error){ toast(j.error); return; }
-      if (okMsg) log('⚙ ' + okMsg, 'lgold');
-      refreshUI(); save();
-    }).catch(function(){ toast('Сервер недоступен'); });
+    var headers = { 'X-Admin-Token': tok };
+    if (opt.body !== undefined) headers['Content-Type'] = 'application/json';
+    fetchTO(S.net.url + path, { method: opt.method || 'GET', headers: headers,
+      body: opt.body !== undefined ? JSON.stringify(opt.body) : undefined }, 60000)
+      .then(function(r){ return r.json().then(function(j){ return { status: r.status, j: j }; }); })
+      .then(function(res){
+        var j = res.j || {};
+        var authFail = (res.status === 401) || (j.error && /администратор/i.test(j.error));
+        if (authFail){
+          if (!retried){
+            S.adminToken = null; S.adminTokenAt = 0; save();
+            svLogin(function(){ admApi(path, opt, cb, true); });
+            return;
+          }
+          toast(j.error || 'Нет прав администратора');
+          if (cb) cb(j);
+          return;
+        }
+        if (cb) cb(j);
+      }).catch(function(){ toast('Сервер недоступен'); if (cb) cb({ error: 'Сервер недоступен' }); });
+  });
+}
+function admLoadCities(){
+  var info = document.getElementById('admcityinfo');
+  var sel = document.getElementById('admcities');
+  if (!(S.net && S.net.url)){ toast('Сервер не подключен'); return; }
+  if (info) info.textContent = 'Загружаю список городов…';
+  admApi('/api/admin/list', { method:'GET' }, function(j){
+    if (!j || j.error){
+      if (info) info.textContent = 'Список городов не получен: ' + ((j && j.error) || 'нет ответа сервера');
+      toast((j && j.error) || 'Список городов не получен');
+      return;
+    }
+    var cities = j.cities || [];
+    sel.innerHTML = '<option value="">— выберите город —</option>' + cities.map(function(c){
+      return '<option value="' + c.city + '">' + c.city + ' (герой ур.' + c.heroLvl + (c.banned ? ' • 🚫 бан' : '') + ')</option>';
+    }).join('');
+    sel.onchange = showAdmCity;
+    log('⚙ Города сервера: ' + cities.length, 'lgood');
+    if (cities.length){
+      showAdmCity();
+      if (info && !sel.value) info.textContent = 'Городов на сервере: ' + cities.length + '. Выберите город в списке выше — кнопки ниже применяются к нему.';
+    } else {
+      sel.innerHTML = '<option value="">— на сервере пока нет городов —</option>';
+      if (info) info.textContent = 'На сервере пока нет ни одного города.';
+    }
+  });
+}
+function admFetch(path, payload, okMsg){
+  admApi(path, { method:'POST', body: payload }, function(j){
+    if (!j || j.error){ if (j && j.error) toast(j.error); return; }
+    if (okMsg) log('⚙ ' + okMsg, 'lgold');
+    refreshUI(); save();
   });
 }
 function admSelCity(){
