@@ -482,6 +482,20 @@ function econView(pl) {
 const GRIDN = 15;
 const CITY_MAXLVL = 30;
 const CITY_PROD = { sawmill:{wood:14}, quarry:{stone:11}, farm:{food:16}, market:{gold:9} };
+// Планировка города: какие клетки под какое здание (совпадает с SLOTS в game.html).
+// Сервер сам проверяет участок — иначе через API можно застроить всю сетку.
+const CITY_SLOTS = {
+  '7_7':'townhall', '7_9':'market', '5_7':'healer', '9_7':'scouts',
+  '5_9':'granary', '9_9':'granary', '5_5':'storehouse', '9_5':'storehouse',
+  '7_5':'house', '7_3':'house', '7_11':'house', '5_11':'house',
+  '1_3':'sawmill', '1_5':'sawmill', '3_1':'sawmill', '5_1':'sawmill', '3_3':'sawmill',
+  '13_9':'quarry', '13_11':'quarry', '11_11':'quarry', '11_9':'quarry', '9_11':'quarry',
+  '1_9':'farm', '3_9':'farm', '1_11':'farm', '3_11':'farm', '3_13':'farm',
+  '11_1':'barracks', '11_3':'barracks', '13_3':'barracks', '9_1':'barracks',
+  '0_0':'wall', '0_14':'wall', '14_0':'wall', '14_14':'wall'
+};
+// сколько очередей стройки открыто (1..4; вторая-четвёртая покупаются за дукаты)
+function citySlotsOf(c){ return Math.max(1, Math.min(4, clampInt(c && c.buildSlots, 1, 4) || 1)); }
 const CITY_COST = {
   townhall:   l => ({ stone: 120*l*l, wood: 90*l*l, gold: 60*l }),
   sawmill:    l => ({ wood: 60*l, stone: 40*l, gold: 20*l }),
@@ -502,11 +516,19 @@ function cityInit(pl) {
     pl.town = {
       cells: { '7_7': { type: 'townhall', level: 1 } },
       res: { wood: 350, stone: 250, food: 300, gold: 150 },
+      queues: [],
       q: null,
+      buildSlots: 1,
       lastTick: Date.now()
     };
   }
-  return pl.town;
+  const t = pl.town;
+  if (!Array.isArray(t.queues)) t.queues = [];
+  // совместимость со старым форматом: одиночная очередь лежала в t.q
+  if (t.q && typeof t.q === 'object' && !t.queues.length) t.queues.push(t.q);
+  t.q = t.queues[0] || null;
+  if (!(t.buildSlots >= 1)) t.buildSlots = 1;
+  return t;
 }
 
 function cityLevel(c, type) {
@@ -514,8 +536,15 @@ function cityLevel(c, type) {
   for (const k in c.cells) if (c.cells[k].type === type) m = Math.max(m, c.cells[k].level);
   return m;
 }
+// Сумма уровней всех построек этого типа (склады и амбары складываются: каждый даёт
+// +800 / +600 за свой уровень, а не только самый высокий)
+function cityLevelSum(c, type) {
+  let sum = 0;
+  for (const k in c.cells) if (c.cells[k].type === type) sum += clampInt(c.cells[k].level, 0, CITY_MAXLVL);
+  return sum;
+}
 function cityCap(c, res) {
-  return res === 'food' ? 800 + cityLevel(c, 'granary') * 600 : 1200 + cityLevel(c, 'storehouse') * 800;
+  return res === 'food' ? 800 + cityLevelSum(c, 'granary') * 600 : 1200 + cityLevelSum(c, 'storehouse') * 800;
 }
 function cityRate(c, res) {
   let r = 0;
@@ -542,18 +571,24 @@ function cityTick(pl, now) {
     const cap = cityCap(c, r);
     c.res[r] = Math.min(cap, (c.res[r] || 0) + cityRate(c, r) * dt);
   }
-  if (c.q){
-    // битый срок (строка/NaN) — приводим к числу, иначе стройка «висит» вечно на 0:00
-    const endNum = Number(c.q.end);
-    c.q.end = isFinite(endNum) ? endNum : now - 1;
+  if (c.queues.length){
+    for (const q of c.queues){
+      // битый срок (строка/NaN) — приводим к числу, иначе стройка «висит» вечно на 0:00
+      const endNum = Number(q.end);
+      q.end = isFinite(endNum) ? endNum : now - 1;
+    }
+    const left = [];
+    for (const q of c.queues){
+      if (q.end <= now){
+        const key = q.c + '_' + q.r;
+        const cell = c.cells[key];
+        if (cell) cell.level = q.target;
+        else c.cells[key] = { type: q.type, level: q.target };
+      } else left.push(q);
+    }
+    c.queues = left;
   }
-  if (c.q && c.q.end <= now) {
-    const key = c.q.c + '_' + c.q.r;
-    const cell = c.cells[key];
-    if (cell) cell.level = c.q.target;
-    else c.cells[key] = { type: c.q.type, level: c.q.target };
-    c.q = null;
-  }
+  c.q = c.queues[0] || null;
   return c;
 }
 
@@ -561,23 +596,30 @@ function cityBuild(pl, cc, rr, type) {
   const c = cityInit(pl);
   cityTick(pl, Date.now());
   cc = Math.round(Number(cc)); rr = Math.round(Number(rr));
-  const isWall = (type === 'wall');
-  const lo = isWall ? 0 : 1, hi = isWall ? GRIDN - 1 : GRIDN - 2;
-  if (!(cc >= lo && cc <= hi && rr >= lo && rr <= hi)) return { error: 'Клетка вне города' };
   if (!CITY_COST[type]) return { error: 'Неизвестное здание' };
-  if (c.q) return { error: 'Стройка уже идёт: ' + c.q.type + ' → ур.' + c.q.target };
   const key = cc + '_' + rr;
+  const slot = CITY_SLOTS[key];
+  if (!slot) return { error: 'Здесь нельзя строить — участок не отведён под постройки' };
+  if (slot !== type) return { error: 'Этот участок отведён под другое здание' };
+  const slots = citySlotsOf(c);
+  if (c.queues.length >= slots)
+    return { error: 'Все очереди стройки заняты (' + c.queues.length + '/' + slots + ')' +
+      (slots < 4 ? ' — следующую очередь откройте за дукаты в лавке' : '') };
+  if (c.queues.some(q => q.c === cc && q.r === rr)) return { error: 'Здесь уже идёт стройка — дождитесь завершения' };
   const cell = c.cells[key];
   if (cell && cell.type !== type) return { error: 'Клетка занята другим зданием' };
   const target = (cell ? cell.level : 0) + 1;
   if (target > CITY_MAXLVL) return { error: 'Максимальный уровень' };
   const thLvl = cityLevel(c, 'townhall');
-  if (type !== 'townhall' && thLvl > 0 && target > thLvl + 3) return { error: 'Нужна ратуша выше уровнем' };
+  // Постройки не могут быть выше ратуши: ратуша задаёт потолок уровней
+  if (type !== 'townhall' && target > thLvl)
+    return { error: 'Нужна ратуша выше уровнем: постройки не выше ратуши (сейчас ур.' + thLvl + ')' };
   const cost = cityCost(type, target);
   for (const r in cost) if ((c.res[r] || 0) < cost[r]) return { error: 'Не хватает ресурсов' };
   for (const r in cost) c.res[r] -= cost[r];
   const secs = target <= 5 ? target * 60 : Math.min(604800, Math.round(300 * Math.pow(1.35, target - 5)));
-  c.q = { c: cc, r: rr, type, target, end: Date.now() + secs * 1000 };
+  c.queues.push({ c: cc, r: rr, type, target, end: Date.now() + secs * 1000 });
+  c.q = c.queues[0] || null;
   return { ok: true, city: cityView(pl) };
 }
 
@@ -595,7 +637,7 @@ function cityView(pl) {
     rate[r] = cityRate(c, r);
     cap[r] = cityCap(c, r);
   }
-  return { cells: c.cells, res, rate, cap, q: c.q, maxLvl: CITY_MAXLVL };
+  return { cells: c.cells, res, rate, cap, q: c.queues[0] || null, queues: c.queues, buildSlots: citySlotsOf(c), maxLvl: CITY_MAXLVL };
 }
 
 function floorRes(res){
@@ -760,6 +802,9 @@ const server = http.createServer(async (req, res) => {
       // Стены города: если сервер знает постройки (pl.town.cells) — уровень башен
       // берём оттуда и не доверяем присланному числу; иначе — из sync (старый город).
       pl.wall = hasTownCells(pl) ? wallLevelOf(pl) : clampInt(b.wall, 0, 100);
+      // Очереди стройки: сколько открыто (1..4). Покупка за дукаты живёт на клиенте,
+      // как и сам баланс дукатов, поэтому число приходит в sync.
+      if (b.buildSlots != null){ const tc = cityInit(pl); tc.buildSlots = clampInt(b.buildSlots, 1, 4) || 1; }
       // КАПИТАЛ: золото и провизия больше не приходят от клиента —
       // их ведёт серверная экономика (этап 2).
       const city = cityTick(pl, Date.now());
@@ -1065,7 +1110,12 @@ const server = http.createServer(async (req, res) => {
       if (!ownerGuard(res, req, pl)) return;
 
       const isBuild = /build$/.test(p);
-      if (!isBuild) return send(res, 200, { ok: true, city: cityView(pl) });
+      if (!isBuild){
+        // cityView двигает тик: могла завершиться стройка — сохраняем результат
+        const cv = cityView(pl);
+        savePlayers();
+        return send(res, 200, { ok: true, city: cv });
+      }
 
       if (!rateLimit(req, 'citybuild', 30, 60000)) return send(res, 429, { error: 'Слишком часто' });
       const r = cityBuild(pl, b.c, b.r, String(b.type || ''));
@@ -1100,11 +1150,18 @@ const server = http.createServer(async (req, res) => {
       }
       if (b.gems != null) pl.gems = clampInt(b.gems, 0, 1e8);
       const t = cityTick(pl, now);
-      if (!t.q){
+      if (!t.queues.length){
         savePlayers();
         return send(res, 200, { ok: true, city: cityView(pl), ducats: pl.ducats || 0, gems: pl.gems || 0, cost: 0 });
       }
-      const left = Math.max(0, t.q.end - now);
+      // какую именно стройку ускоряем: клиент присылает клетку (idx), иначе первую
+      let tq = t.queues[0];
+      if (b.idx != null){
+        const found = t.queues.find(q => (q.c + '_' + q.r) === String(b.idx));
+        if (!found) return send(res, 404, { error: 'Эта стройка уже завершена', ducats: pl.ducats || 0, gems: pl.gems || 0 });
+        tq = found;
+      }
+      const left = Math.max(0, tq.end - now);
       const units = Math.max(1, Math.ceil(left / 86400000 * 100));   // 1 день = 100 дукатов
       const kind = (b.kind === 'gems') ? 'gems' : 'ducats';
       const price = kind === 'gems' ? units * 2 : units;            // 10 дукатов = 20 кристаллов
@@ -1117,12 +1174,44 @@ const server = http.createServer(async (req, res) => {
           return send(res, 400, { error: 'Нужно ' + price + ' кристаллов 💎', ducats: pl.ducats || 0, gems: pl.gems || 0 });
         pl.gems = (pl.gems || 0) - price;
       }
-      t.q.end = now;            // cityTick ниже закроет стройку и выдаст уровень
+      tq.end = now;             // cityTick ниже закроет стройку и выдаст уровень
       cityTick(pl, now);
       pl.gold = Math.floor(t.res.gold || 0);
       pl.food = Math.floor(t.res.food || 0);
       savePlayers();
       return send(res, 200, { ok: true, city: cityView(pl), ducats: pl.ducats || 0, gems: pl.gems || 0, cost: price });
+    }
+
+    // ---------- снос постройки: сервер удаляет клетку и возвращает 40% стоимости уровня ----------
+    if (p === '/api/city/demolish' && req.method === 'POST'){
+      const b = await body(req);
+      const name = validName(b.city);
+      if (!name) return send(res, 400, { error: 'Не указан город' });
+      const k = keyOf(name);
+      const pl = players[k];
+      if (!pl) return send(res, 404, { error: 'Город не найден — сначала подключитесь' });
+      if (pl.banned) return send(res, 403, { error: 'Город забанен' });
+      if (!ownerGuard(res, req, pl)) return;
+      if (!rateLimit(req, 'demolish:' + k, 30, 60000)) return send(res, 429, { error: 'Слишком часто' });
+      const t = cityTick(pl, Date.now());
+      const cc = Math.round(Number(b.c)), rr = Math.round(Number(b.r));
+      const key = cc + '_' + rr;
+      const cell = t.cells[key];
+      if (!cell) return send(res, 404, { error: 'Здесь нет постройки' });
+      if (cell.type === 'townhall') return send(res, 400, { error: 'Ратушу снести нельзя' });
+      if (t.queues.some(q => q.c === cc && q.r === rr))
+        return send(res, 400, { error: 'Здание сейчас строится или улучшается — дождитесь окончания работ' });
+      const cost = cityCost(cell.type, cell.level) || {};
+      const back = {};
+      for (const r in cost){
+        const v = Math.floor((cost[r] || 0) * 0.4);
+        if (v > 0){ t.res[r] = Math.min(cityCap(t, r), (t.res[r] || 0) + v); back[r] = v; }
+      }
+      delete t.cells[key];
+      pl.gold = Math.floor(t.res.gold || 0);
+      pl.food = Math.floor(t.res.food || 0);
+      savePlayers();
+      return send(res, 200, { ok: true, back: back, city: cityView(pl) });
     }
 
     // ---------- восстановление города на сервере из локального сейва ----------
@@ -1148,29 +1237,67 @@ const server = http.createServer(async (req, res) => {
       const keys = Object.keys(src);
       if (!keys.length || keys.length > 80) return send(res, 400, { error: 'Некорректный размер города' });
       const cells = {};
-      let hasTh = false;
+      let hasTh = false, thMax = 0, skipped = 0;
+      // берём только клетки из планировки города (CITY_SLOTS) и с тем же типом здания
       for (const ck of keys){
         const m = /^(\d{1,2})_(\d{1,2})$/.exec(ck);
         if (!m) continue;
         const cc = +m[1], rr = +m[2];
         if (cc >= GRIDN || rr >= GRIDN) continue;
+        const key = cc + '_' + rr;
         const c0 = src[ck] || {};
         const type = String(c0.type || '');
-        if (!CITY_COST[type]) continue;
+        if (!CITY_COST[type] || CITY_SLOTS[key] !== type){ skipped++; continue; }
         const lvl = clampInt(c0.level, 1, CITY_MAXLVL);
-        cells[cc + '_' + rr] = { type: type, level: lvl };
-        if (type === 'townhall') hasTh = true;
+        cells[key] = { type: type, level: lvl };
+        if (type === 'townhall'){ hasTh = true; thMax = Math.max(thMax, lvl); }
       }
       if (!hasTh) return send(res, 400, { error: 'В городе нет ратуши' });
       if (!Object.keys(cells).length) return send(res, 400, { error: 'Нет построек для восстановления' });
+      // постройки не выше ратуши — даже в восстановленном из сейва городе
+      for (const key in cells){
+        const cl = cells[key];
+        if (cl.type !== 'townhall' && cl.level > thMax) cl.level = thMax;
+      }
       t.cells = cells;
+      t.queues = [];
       t.q = null;
+      // активные стройки из локального сейва (если успели начать до потери данных)
+      const nowR = Date.now();
+      const maxQ = Math.max(1, Math.min(4, clampInt(b.buildSlots, 1, 4) || 1));
+      if (Array.isArray(b.queues)){
+        for (const q0 of b.queues.slice(0, maxQ)){
+          if (!q0) continue;
+          const mi = /^(\d{1,2})_(\d{1,2})$/.exec(String(q0.idx || ''));
+          if (!mi) continue;
+          const cc = +mi[1], rr = +mi[2], key = cc + '_' + rr, type = String(q0.type || '');
+          if (CITY_SLOTS[key] !== type || !CITY_COST[type]) continue;
+          let tgt = clampInt(q0.level, 1, CITY_MAXLVL);
+          if (type !== 'townhall' && tgt > thMax) tgt = thMax;
+          if (tgt < 1) continue;
+          const secs = tgt <= 5 ? tgt * 60 : Math.min(604800, Math.round(300 * Math.pow(1.35, tgt - 5)));
+          let e = Number(q0.end);
+          if (!isFinite(e) || e < nowR) e = nowR + secs * 1000;      // срок не больше штатного
+          e = Math.min(e, nowR + secs * 1000);
+          if (t.queues.some(q => q.c === cc && q.r === rr)) continue;
+          t.queues.push({ c: cc, r: rr, type: type, target: tgt, end: e });
+        }
+        t.q = t.queues[0] || null;
+      }
+      // казна и очереди стройки из локального сейва (обрезаем по вместимости складов)
+      if (b.res && typeof b.res === 'object'){
+        for (const r of ['wood', 'stone', 'food', 'gold']){
+          const v = clampInt(Math.round(Number(b.res[r]) || 0), 0, 1e9);
+          t.res[r] = Math.min(cityCap(t, r), v);
+        }
+      }
+      if (b.buildSlots != null) t.buildSlots = clampInt(b.buildSlots, 1, 4) || 1;
       cityTick(pl, Date.now());
       pl.gold = Math.floor(t.res.gold || 0);
       pl.food = Math.floor(t.res.food || 0);
       savePlayers();
       pushChat('', '♻ «' + pl.city + '» восстановил город на сервере после сброса данных', true);
-      return send(res, 200, { ok: true, city: cityView(pl) });
+      return send(res, 200, { ok: true, skipped: skipped, city: cityView(pl) });
     }
 
     if (req.method === 'GET' && p === '/api/map'){

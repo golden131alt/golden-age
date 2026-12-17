@@ -553,9 +553,9 @@ var B = {
     cost: l=>({wood:70*l, stone:30*l}), max:30, time: s=>15+s*8 },
   market: { name:'Рынок', desc:'Приносит золото, меняет ресурсы.', prod:{gold:9}, cap:220,
     cost: l=>({wood:90*l, stone:60*l}), max:30, time: s=>20+s*10 },
-  storehouse: { name:'Склад', desc:'Поднимает потолок дерева, камня и золота: +800 за уровень.', prod:null,
+  storehouse: { name:'Склад', desc:'Поднимает потолок дерева, камня и золота: +800 за уровень. Несколько складов складываются.', prod:null,
     cost: l=>({wood:120*l, stone:160*l, gold:30*l}), max:30, time: s=>20+s*10 },
-  granary: { name:'Амбар', desc:'Поднимает потолок провизии: +600 за уровень.', prod:null,
+  granary: { name:'Амбар', desc:'Поднимает потолок провизии: +600 за уровень. Несколько амбаров складываются.', prod:null,
     cost: l=>({wood:100*l, stone:60*l, gold:20*l}), max:30, time: s=>18+s*9 },
   healer: { name:'Палатка целителя', desc:'Варит зелья: целебные, боевые и оборонительные. Уровень открывает грейды.', prod:null,
     cost: l=>({wood:90*l, stone:40*l, gold:50*l}), max:30, time: s=>18+s*9 },
@@ -869,8 +869,14 @@ function granaryLevel(){
   for (var k in S.cells) if (S.cells[k].type==='granary') m = Math.max(m, S.cells[k].level);
   return m;
 }
+// Сумма уровней всех построек типа: несколько складов/амбаров складываются
+function typeLevelSum(t){
+  var s = 0;
+  for (var k in S.cells) if (S.cells[k].type===t) s += (S.cells[k].level||0);
+  return s;
+}
 function resCap(k){
-  return k==='food'? 800 + granaryLevel()*600 : 1200 + storehouseLevel()*800;
+  return k==='food'? 800 + typeLevelSum('granary')*600 : 1200 + typeLevelSum('storehouse')*800;
 }
 // начисление с потолком: уже накопленное сверх лимита не отбирается, но сверх лимита не растёт
 function gain(k, n){
@@ -974,7 +980,7 @@ function speedUpNet(qi, kind){
   if (S.net && S.net.cityOn && S.net.url){
     fetchTO(S.net.url + '/api/city/speedup', {
       method:'POST', headers:{ 'Content-Type':'application/json' },
-      body: JSON.stringify({ city: S.cityName || 'Город безымянный', kind: kind, dukats: S.dukats||0, gems: S.gems||0, donateSeen: S.donateSeen||0 })
+      body: JSON.stringify({ city: S.cityName || 'Город безымянный', kind: kind, idx: q.idx, dukats: S.dukats||0, gems: S.gems||0, donateSeen: S.donateSeen||0 })
     }, 30000).then(function(r){ return r.json(); }).then(function(j){
       if (typeof j.ducats === 'number') S.dukats = j.ducats;
       if (typeof j.gems === 'number') S.gems = j.gems;
@@ -1396,7 +1402,7 @@ function netAttackGo(city, coop, ap){
 function netSyncBody(){
   return { city: S.cityName || 'Город безымянный', claim: true, heroLvl: S.hero.lvl, dungeon: S.dungeon,
     wave: S.wave||0, rep: S.rep||0, endlessBest: S.endlessBest||0, dukats: S.dukats||0, gems: S.gems||0,
-    armyPower: armyPower(), wall: wallLevel(), gold: S.res.gold||0, food: S.res.food||0,
+    armyPower: armyPower(), wall: wallLevel(), buildSlots: buildSlots(), gold: S.res.gold||0, food: S.res.food||0,
     shieldUntil: S.shieldUntil||0, alliance: S.alliance||null,
     renameFrom: S.netRenameFrom || null, donateSeen: S.donateSeen || 0 };
 }
@@ -1470,7 +1476,8 @@ function restoreCityToServer(){
   S.net.restoreBusy = true;
   fetchTO(S.net.url + '/api/city/restore', {
     method:'POST', headers:{ 'Content-Type':'application/json' },
-    body: JSON.stringify({ city: S.cityName || 'Город безымянный', cells: cells })
+    body: JSON.stringify({ city: S.cityName || 'Город безымянный', cells: cells, res: S.res || {}, buildSlots: buildSlots(),
+      queues: (S.queues || []).map(function(q){ return { idx: q.idx, type: q.type, level: q.level, end: q.end }; }) })
   }, 30000).then(function(r){ return r.json(); }).then(function(j){
     S.net.restoreBusy = false;
     if (j && j.ok){
@@ -1523,18 +1530,22 @@ function adoptServerCity(city){
   }
   S.srvRate = city.rate || null;      // добыча в минуту с сервера
   S.srvCap = city.cap || null;        // потолок хранения с сервера
+  if (city.buildSlots) S.buildSlots = Math.max(1, Math.min(4, city.buildSlots|0));
   var oldQueues = S.queues || [];
   S.queues = [];
-  if (city.q){
-    var qidx = city.q.c + '_' + city.q.r;
-    var qrem = Math.max(1, Math.round((city.q.end - Date.now()) / 1000));
+  // очередей может быть до 4 (покупаются за дукаты); старый сервер присылает только city.q
+  var srvQs = Array.isArray(city.queues) ? city.queues.slice() : (city.q ? [city.q] : []);
+  srvQs.forEach(function(q0){
+    if (!q0) return;
+    var qidx = q0.c + '_' + q0.r;
+    var qrem = Math.max(1, Math.round((q0.end - Date.now()) / 1000));
     // исходную длительность стройки держим, иначе прогресс-бар сбрасывается на каждом sync
     var prevQ = null;
     for (var oq = 0; oq < oldQueues.length; oq++)
-      if (oldQueues[oq].idx === qidx && oldQueues[oq].end === city.q.end) prevQ = oldQueues[oq];
-    S.queues.push({ idx: qidx, type: city.q.type, level: city.q.target,
-      end: city.q.end, total: prevQ ? prevQ.total : qrem });
-  }
+      if (oldQueues[oq].idx === qidx && oldQueues[oq].end === q0.end) prevQ = oldQueues[oq];
+    S.queues.push({ idx: qidx, type: q0.type, level: q0.target,
+      end: q0.end, total: prevQ ? prevQ.total : qrem });
+  });
 }
 function netSyncNow(cb){
   if (!S.net || !S.net.url || !S.cityName){ if (cb) cb(null); return; }
@@ -1726,7 +1737,7 @@ function netConnect(skipName){
       method:'POST', headers:{ 'Content-Type':'application/json' },
       body: JSON.stringify({ city: city, heroLvl: S.hero.lvl, dungeon: S.dungeon,
         wave: S.wave||0, rep: S.rep||0, endlessBest: S.endlessBest||0, dukats: S.dukats||0, gems: S.gems||0,
-        armyPower: armyPower(), wall: wallLevel(), gold: S.res.gold||0, food: S.res.food||0,
+        armyPower: armyPower(), wall: wallLevel(), buildSlots: buildSlots(), gold: S.res.gold||0, food: S.res.food||0,
         shieldUntil: S.shieldUntil||0, alliance: S.alliance||null,
         renameFrom: S.netRenameFrom || null })
     }, 90000).then(function(r2){ return r2.json(); }).then(function(j2){
@@ -2688,6 +2699,7 @@ function buyDShop(id){
     S.dukats -= it.cost;
     S.buildSlots = it.slots;
     log('🏗 Открыта ' + it.name.toLowerCase() + ' — одновременных строек: ' + S.buildSlots + '/4', 'lgold');
+    if (S.net && S.net.cityOn) netSyncNow();   // сервер узнает о новой очереди сразу, а не через 10 с
   }
   refreshUI(); save();
 }
@@ -7492,7 +7504,7 @@ function refreshTop(){
     cap = Math.round(cap);
     var have = Math.floor(S.res[k] || 0);
     var full = have >= cap*0.98;
-    d.title = (k==='food'? 'Амбар' : 'Склад') + ': ' + have + ' из ' + cap + ' — лимит растёт от уровня постройки';
+    d.title = (k==='food'? 'Амбар' : 'Склад') + ': ' + have + ' из ' + cap + ' — лимит = база + сумма уровней ' + (k==='food'? 'амбаров (×600)' : 'складов (×800)');
     d.innerHTML = RIC[k] + ' <b' + (full? ' style="color:#e0917f"' : '') + '>' + have + '/' + cap + '</b> <span class="rate"'+(full? ' style="color:#c97a6a"':'') + '>' + (full? 'склад полон' : '+' + pm.toFixed(0) + '/мин') + '</span>';
     tb.appendChild(d);
   });
@@ -7649,8 +7661,8 @@ function refreshCity(){
     if (cell.type==='house') lines += '<br>Лимит войска: +' + (cell.level*5);
     if (cell.type==='wall') lines += '<br>Сила обороны: +' + (40*cell.level);
     if (cell.type==='barracks') lines += '<br>Вмещает до ' + (cell.level*6) + ' бойцов, сила отряда = база × ' + cell.level;
-    if (cell.type==='storehouse') lines += '<br>Потолок дерева/камня/золота: ' + (1200 + cell.level*800) + '<br>Уровень склада: ' + storehouseLevel();
-    if (cell.type==='granary') lines += '<br>Потолок провизии: ' + (800 + cell.level*600) + '<br>Уровень амбара: ' + granaryLevel();
+    if (cell.type==='storehouse') lines += '<br>Потолок дерева/камня/золота: ' + resCap('wood') + ' (все склады: ' + typeLevelSum('storehouse') + ' ур. × 800 + 1200)';
+    if (cell.type==='granary') lines += '<br>Потолок провизии: ' + resCap('food') + ' (все амбары: ' + typeLevelSum('granary') + ' ур. × 600 + 800)';
     if (cell.type==='healer'){
       lines += '<br><span class="caravan">Зельеварение: грейд 1 — с ур.1, грейд 2 — с ур.2, грейд 3 — с ур.3</span>';
     }
@@ -7786,6 +7798,22 @@ function refreshCity(){
       var b3 = document.createElement('button'); b3.className='danger small';
       b3.textContent = '✖ Снести';
       b3.onclick = function(){
+        var keyD = selKey, cellD = cell;
+        if (S.net && S.net.cityOn && S.net.url){
+          // онлайн: сносит сервер (проверит, что здание не в стройке, и вернёт 40% на казну)
+          var pd = keyD.split('_');
+          fetchTO(S.net.url + '/api/city/demolish', {
+            method:'POST', headers:{ 'Content-Type':'application/json' },
+            body: JSON.stringify({ city: S.cityName || 'Город безымянный', c: +pd[0], r: +pd[1] })
+          }, 30000).then(function(r){ return r.json(); }).then(function(j){
+            if (j.error){ toast(j.error); return; }
+            if (j.city) adoptServerCity(j.city);
+            initTrees();
+            log('«' + B[cellD.type].name + '» снесена — часть материалов возвращена', 'lwarn');
+            clearCell(); refreshUI(); save();
+          }).catch(function(){ toast('Сервер недоступен — снос не выполнен'); });
+          return;
+        }
         var back = costFor(cell.type, cell.level);
         for (var k3 in back) S.res[k3] += Math.floor(back[k3]*0.4);
         delete S.cells[selKey];
