@@ -159,7 +159,7 @@ function settleWorld(now){
       const def = players[keyOf(pl.reinfOut.to)];
       if (def){
         def.reinf = (def.reinf || []).filter(r => (r.expire || 0) > now && r.key !== k);
-        def.reinf.push({ from: pl.city, key: k, power: pl.reinfOut.power, hero: !!pl.reinfOut.hero, expire: now + REINF_HOLD });
+        def.reinf.push({ from: pl.city, key: k, power: pl.reinfOut.power, hero: !!pl.reinfOut.hero, armyP: pl.reinfOut.armyP || null, expire: now + REINF_HOLD });
       }
       delete pl.reinfOut;
       savePlayers();
@@ -188,6 +188,60 @@ function defPowerOf(def, now){
   const reinf = (def.reinf || []).filter(r => (r.expire || 0) > now).reduce((s, r) => s + (r.power || 0), 0);
   return Math.round(base + reinf);
 }
+// ============================================================
+// БАЛАНС ВОЙСК: «камень-ножницы-бумага» (зеркало клиентского UNIT_VS).
+// Сила стороны умножается на средний контр-множитель против СОСТАВА врага:
+//   пехота бьёт конницу, но слаба против лучников;
+//   лучники бьют пехоту, но слабы против конницы;
+//   конница бьёт лучников и требушеты, но слаба против пехоты;
+//   требушеты сильны против пехоты и стен, но слабы против конницы и лучников.
+// Состав передаёт клиент в sync полем armyP: {inf,mage,cav,treb} — сила отрядов по типам.
+// ============================================================
+const UNIT_KEYS = ['inf', 'mage', 'cav', 'treb'];
+const UNIT_VS = {
+  inf:  { inf: 1.00, mage: 0.75, cav: 1.35, treb: 1.00 },
+  mage: { inf: 1.35, mage: 1.00, cav: 0.70, treb: 1.10 },
+  cav:  { inf: 0.70, mage: 1.35, cav: 1.00, treb: 1.40 },
+  treb: { inf: 1.00, mage: 0.90, cav: 0.60, treb: 1.00 }
+};
+function normArmyP(a){
+  const out = {};
+  for (const k of UNIT_KEYS) out[k] = clampInt(a && a[k], 0, 1e9);
+  return out;
+}
+function armyPSum(a){ let s = 0; for (const k of UNIT_KEYS) s += (a && a[k]) || 0; return s; }
+// средний контр-множитель стороны A (состав aP) против состава врага bP
+function counterMul(aP, bP){
+  const at = armyPSum(aP);
+  if (!(at > 0)) return 1;
+  const bt = armyPSum(bP);
+  if (!(bt > 0)) return 1;                       // состав врага неизвестен — без бонусов
+  let eff = 0;
+  for (const i of UNIT_KEYS){
+    const ai = (aP && aP[i]) || 0; if (!ai) continue;
+    let m = 0;
+    for (const j of UNIT_KEYS){ const bj = ((bP && bP[j]) || 0) / bt; if (bj) m += bj * UNIT_VS[i][j]; }
+    eff += ai * m;
+  }
+  return eff / at;
+}
+// доли состава в процентах (для разведки/карты)
+function armyShareOf(aP){
+  const t = armyPSum(aP);
+  if (!(t > 0)) return null;
+  const out = {};
+  for (const k of UNIT_KEYS) out[k] = Math.round(100 * ((aP && aP[k]) || 0) / t);
+  return out;
+}
+// состав защитника: его армия + подкрепления союзников (у каждого свой отряд)
+function defArmyPOf(def, now){
+  const out = normArmyP(def && def.armyP);
+  if (def && def.reinf) for (const r of def.reinf){
+    if ((r.expire || 0) > now && r.armyP){ const rp = normArmyP(r.armyP); for (const k of UNIT_KEYS) out[k] += rp[k]; }
+  }
+  return out;
+}
+function round2(v){ return Math.round(v * 100) / 100; }
 // Уровень оборонительных башен города. Берём из серверной записи города (pl.town.cells),
 // а не из присланного клиентом числа: клиент может врать, а планировка города у сервера своя.
 function wallLevelOf(pl){
@@ -231,7 +285,8 @@ function saveFile(f, obj){
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     const tmp = f + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(obj, null, 2));
+    // без отступов: файл в ~2 раза меньше и пишется быстрее (на Render это заметно)
+    fs.writeFileSync(tmp, JSON.stringify(obj));
     // бэкап не чаще раза в 5 минут: не плодим I/O на каждый sync
     if (fs.existsSync(f) && Date.now() - (lastBak.get(f) || 0) > 5 * 60000) {
       try { fs.copyFileSync(f, f + '.bak'); lastBak.set(f, Date.now()); } catch(e){}
@@ -241,7 +296,21 @@ function saveFile(f, obj){
     console.error('Не удалось сохранить ' + f + ':', e.message);
   }
 }
-const savePlayers = () => saveFile(DATA_FILE, players);
+// players.json пишется не на каждый запрос, а «пачкой»: первый вызов ставит таймер,
+// следующие в течение 700 мс просто продлеваются/игнорируются. Раньше каждый /api/sync
+// от каждого игрока синхронно переписывал весь файл и блокировал event loop.
+let __playersTimer = null;
+const flushPlayers = () => {
+  if (__playersTimer){ clearTimeout(__playersTimer); __playersTimer = null; }
+  saveFile(DATA_FILE, players);
+};
+const savePlayers = () => {
+  if (__playersTimer) return;
+  __playersTimer = setTimeout(() => { __playersTimer = null; saveFile(DATA_FILE, players); }, 700);
+};
+for (const sig of ['SIGTERM', 'SIGINT', 'beforeExit']) {
+  try { process.on(sig, () => { try { flushPlayers(); } catch(e){} if (sig !== 'beforeExit') process.exit(0); }); } catch(e){}
+}
 const saveChat = () => saveFile(CHAT_FILE, chat);
 const saveAttacks = () => saveFile(ATTACK_FILE, attacks);
 const saveAlliances = () => saveFile(ALLIANCE_FILE, alliances);
@@ -341,10 +410,11 @@ function rateLimit(req, bucket, limit, windowMs) {
 
 // Бой считает сервер: сила атакующего — из его записи, оборона — из записи цели
 // плюс подкрепления и стена. Клиент больше не присылает ни power, ни win.
-function resolveBattle(att, def, now, atkOverride) {
+// atkOverride / defOverride — уже эффективные силы (с контр-множителями), если переданы
+function resolveBattle(att, def, now, atkOverride, defOverride) {
   const atkPower = Math.max(0, Math.round(atkOverride != null ? atkOverride : (att.armyPower || 0)));
   const wallMul = 1 + 0.05 * clampInt(def.wall, 0, 100);
-  const defPower = Math.round(defPowerOf(def, now) * wallMul);
+  const defPower = Math.round((defOverride != null ? defOverride : defPowerOf(def, now)) * wallMul);
   const roll = 0.9 + Math.random() * 0.2;            // ±10% удачи
   const win = atkPower * roll > defPower;
   const total = atkPower * roll + defPower;
@@ -537,22 +607,35 @@ function cityLevel(c, type) {
   return m;
 }
 // Сумма уровней всех построек этого типа (склады и амбары складываются: каждый даёт
-// +800 / +600 за свой уровень, а не только самый высокий)
+// +2000 / +600 за свой уровень, а не только самый высокий).
+// 2000 за уровень склада подобрано под цену ратуши 120·l²: при двух складах (l−1)-го ур.
+// потолок 1200+4000·(l−1) ≥ 120·l² на всех уровнях до 30 (TH 30: 117 200 против 108 000).
 function cityLevelSum(c, type) {
   let sum = 0;
   for (const k in c.cells) if (c.cells[k].type === type) sum += clampInt(c.cells[k].level, 0, CITY_MAXLVL);
   return sum;
 }
 function cityCap(c, res) {
-  return res === 'food' ? 800 + cityLevelSum(c, 'granary') * 600 : 1200 + cityLevelSum(c, 'storehouse') * 800;
+  return res === 'food' ? 800 + cityLevelSum(c, 'granary') * 600 : 1200 + cityLevelSum(c, 'storehouse') * 2000;
 }
-function cityRate(c, res) {
+// Множители добычи — зеркало клиентского prodMul(): бонус фракции к еде/золоту,
+// репутация (±20% на краях шкалы −100..100) и спутник-кузнец (+10%).
+const FACTION_FOOD = { ibero: 1.15 }, FACTION_GOLD = { rhine: 1.15 };
+function cityProdMul(pl, res) {
+  let m = 1;
+  if (res === 'food' && pl && FACTION_FOOD[pl.faction]) m *= FACTION_FOOD[pl.faction];
+  if (res === 'gold' && pl && FACTION_GOLD[pl.faction]) m *= FACTION_GOLD[pl.faction];
+  m *= (1 + clampInt(pl && pl.rep, -100, 100) / 500);
+  if (pl && pl.comp === 'gnome') m *= 1.1;
+  return m;
+}
+function cityRate(c, res, pl) {
   let r = 0;
   for (const k in c.cells) {
     const cell = c.cells[k], p = CITY_PROD[cell.type];
     if (p && p[res]) r += p[res] * cell.level;
   }
-  return r;
+  return r * cityProdMul(pl, res);
 }
 function cityCost(type, lvl) {
   const f = CITY_COST[type];
@@ -569,7 +652,7 @@ function cityTick(pl, now) {
   c.lastTick = now;
   for (const r of ['wood', 'stone', 'food', 'gold']) {
     const cap = cityCap(c, r);
-    c.res[r] = Math.min(cap, (c.res[r] || 0) + cityRate(c, r) * dt);
+    c.res[r] = Math.min(cap, (c.res[r] || 0) + cityRate(c, r, pl) * dt);
   }
   if (c.queues.length){
     for (const q of c.queues){
@@ -634,7 +717,7 @@ function cityView(pl) {
   const res = {}, rate = {}, cap = {};
   for (const r of ['wood', 'stone', 'food', 'gold']) {
     res[r] = Math.floor(c.res[r] || 0);
-    rate[r] = cityRate(c, r);
+    rate[r] = cityRate(c, r, pl);
     cap[r] = cityCap(c, r);
   }
   return { cells: c.cells, res, rate, cap, q: c.queues[0] || null, queues: c.queues, buildSlots: citySlotsOf(c), maxLvl: CITY_MAXLVL };
@@ -783,6 +866,13 @@ const server = http.createServer(async (req, res) => {
       pl.wave = Math.max(pl.wave || 0, clampInt(b.wave, 0, 1e6));
       // репутация может уходить и в минус (набеги, события) и возвращаться вверх
       pl.rep = clampInt(b.rep, -100, 100);
+      // фракция и активный спутник — для зеркальной добычи (cityRate)
+      const FAC_OK = { templars: 1, ibero: 1, rhine: 1 };
+      if (b.faction && FAC_OK[b.faction]) pl.faction = b.faction;
+      if (typeof b.comp === 'string' && b.comp) pl.comp = (b.comp === 'gnome' ? 'gnome' : b.comp.slice(0, 16));
+      else if (b.comp === null) pl.comp = null;
+      // состав войска по типам (сила отрядов каждого типа) — нужен для контр-множителей
+      if (b.armyP && typeof b.armyP === 'object') pl.armyP = normArmyP(b.armyP);
       pl.endlessBest = Math.max(pl.endlessBest || 0, clampInt(b.endlessBest, 0, 1e6));
       // Дукаты клиенту больше не доверяем: только подтверждённые платежи
       // (вебхук ЮKassa / settleDonatePending).
@@ -1316,6 +1406,7 @@ const server = http.createServer(async (req, res) => {
         return {
           city: x.city, x: x.x, y: x.y, heroLvl: x.heroLvl,
           armyPower: known ? (own ? (x.armyPower || 0) : sc.armyPower) : null,
+          armyShare: known ? (own ? armyShareOf(x.armyP) : (sc.armyShare || null)) : null,
           wall: known ? (own ? (x.wall || 1) : sc.wall) : null,
           scouted: !!sc, scoutedTs: sc ? (sc.ts || 0) : 0,
           dungeon: x.dungeon, endlessBest: x.endlessBest || 0,
@@ -1349,7 +1440,7 @@ const server = http.createServer(async (req, res) => {
           ', а у вас ур.' + myLvl + ' — нужен не ниже', failed: true });
       const now = Date.now();
       const intel = { armyPower: Math.max(0, Math.round(def.armyPower || 0)), wall: def.wall || 1,
-        heroLvl: def.heroLvl || 1, scoutLvl: defLvl, ts: now };
+        armyShare: armyShareOf(defArmyPOf(def, now)), heroLvl: def.heroLvl || 1, scoutLvl: defLvl, ts: now };
       att.scouted = att.scouted || {};
       att.scouted[dk] = intel;
       savePlayers();
@@ -1382,18 +1473,19 @@ const server = http.createServer(async (req, res) => {
       if (def.incoming && !def.incoming.claimed && def.incoming.end > now)
         return send(res, 409, { error: 'На этот город уже идёт набег или штурм — дождитесь исхода' });
       rateAttack[ak] = now;
+      const attP = (b.armyP && typeof b.armyP === 'object') ? normArmyP(b.armyP) : (att.armyP || null);
       if (b.coop){
         // групповой штурм: до 5 городов, союзники могут присоединиться до прибытия войска
         const rid = 'r' + now.toString(36) + Math.floor(Math.random()*1e5);
         raids[dk] = { id: rid, target: def.city, initiator: att.city, ikey: ak, end: now + eta,
-          members: [{ city: att.city, key: ak, power: power }] };
-        def.incoming = { from: att.city, key: ak, end: now + eta, power: power, coop: true, raidId: rid };
+          members: [{ city: att.city, key: ak, power: power, armyP: attP }] };
+        def.incoming = { from: att.city, key: ak, end: now + eta, power: power, coop: true, raidId: rid, armyP: attP };
         att.pvpRaid = { target: dk, end: now + eta };
         saveRaids(); savePlayers();
         pushChat('', '⚔ «' + att.city + '» объявляет групповой штурм на «' + def.city + '» (1/' + RAID_MAX + '). Присоединиться можно на Карте до прибытия войска', true);
         return send(res, 200, { ok: true, eta: eta, target: def.city, raidId: rid });
       }
-      def.incoming = { from: att.city, key: ak, end: now + eta, power: power };
+      def.incoming = { from: att.city, key: ak, end: now + eta, power: power, armyP: attP };
       att.pvpRaid = { target: dk, end: now + eta };
       savePlayers();
       pushChat('', '⚔ «' + att.city + '» объявляет набег на «' + def.city + '» — войско в пути (~1 мин)', true);
@@ -1416,17 +1508,34 @@ const server = http.createServer(async (req, res) => {
         return send(res, 409, { error: 'Войско ещё в пути (' + Math.ceil((inc.end - now)/1000) + ' с)' });
       inc.claimed = true;
       inc.claimedAt = now;
-      // групповой штурм: собираем всех присоединившихся
-      let total = Math.round(inc.power || 0);
-      let members = [att.city];
-      if (inc.coop && raids[dk]){ const r = raids[dk]; total = r.members.reduce((s, m) => s + (m.power || 0), 0); members = r.members.map(m => m.city); }
       const wl = hasTownCells(def) ? wallLevelOf(def) : (def.wall || 0);
-      const defPow = defPowerOf(def, now);
-      const bp = siegeBlueprint(defPow, wl);
-      bp.apStart = total;
+      const defRaw = defPowerOf(def, now);
+      const defP = defArmyPOf(def, now);
+      // групповой штурм: собираем всех присоединившихся; у каждого отряда свой состав,
+      // поэтому сила каждого умножается на свой контр-множитель против гарнизона
+      let members = [att.city];
+      let attP = normArmyP(inc.armyP || att.armyP);
+      let total;
+      if (inc.coop && raids[dk]){
+        const r = raids[dk];
+        attP = { inf: 0, mage: 0, cav: 0, treb: 0 };
+        total = 0;
+        for (const m of r.members){
+          const mp = normArmyP(m.armyP || att.armyP);
+          for (const k of UNIT_KEYS) attP[k] += mp[k];
+          total += Math.round((m.power || 0) * counterMul(mp, defP));
+        }
+        members = r.members.map(m => m.city);
+      } else {
+        total = Math.round((inc.power || 0) * counterMul(attP, defP));
+      }
+      const atkMul = counterMul(attP, defP), defMul = counterMul(defP, attP);
+      const defEff = Math.round(defRaw * defMul);
+      const bp = siegeBlueprint(defEff, wl);
+      bp.apStart = total; bp.defRaw = defRaw; bp.atkMul = round2(atkMul); bp.defMul = round2(defMul);
       savePlayers();
       return send(res, 200, { ok: true,
-        def: { power: defPow, wall: wl, name: def.city,
+        def: { power: defRaw, powerEff: defEff, wall: wl, name: def.city, atkMul: bp.atkMul, defMul: bp.defMul, share: armyShareOf(defP),
                reinf: (def.reinf || []).filter(r => (r.expire || 0) > now).map(r => ({ from: r.from, power: r.power, hero: r.hero })) },
         siege: bp, total: total, members: members });
     }
@@ -1449,16 +1558,26 @@ const server = http.createServer(async (req, res) => {
       // армия цели + подкрепления + стена. Клиентский win больше не принимается.
       // В групповом штурме бьёт сумма: инициатор + отряды союзников, которые
       // уже списаны с их армий при вступлении в штурм.
-      let ownAtk = Math.max(0, Math.round(att.armyPower || 0));
+      // Обе стороны получают контр-множитель по составу войск (UNIT_VS).
+      const defP = defArmyPOf(def, now);
+      const ownP = normArmyP((b.armyP && typeof b.armyP === 'object') ? b.armyP : (inc.armyP || att.armyP));
+      const ownRaw = Math.max(0, Math.round(att.armyPower || 0));
+      let ownAtk = Math.max(0, Math.round(ownRaw * counterMul(ownP, defP)));
       let atkTotal = ownAtk;
+      const allP = normArmyP(ownP);
       if (isCoop){
-        const allies = r.members.filter(m => m.key !== ak).reduce((s, m) => s + Math.max(0, Math.round(m.power || 0)), 0);
-        atkTotal += allies;
+        const allies = r.members.filter(m => m.key !== ak);
+        for (const m of allies){
+          const mp = normArmyP(m.armyP || null);
+          for (const k of UNIT_KEYS) allP[k] += mp[k];
+          atkTotal += Math.max(0, Math.round(Math.max(0, Math.round(m.power || 0)) * counterMul(mp, defP)));
+        }
       }
       const wl2 = hasTownCells(def) ? wallLevelOf(def) : (def.wall || 0);
-      const defPow2 = defPowerOf(def, now);
-      const bp2 = siegeBlueprint(defPow2, wl2);
-      let win, attLoss, defLoss, atkPowerRec = Math.round(atkTotal), defPowerRec = Math.round(defPow2 * (1 + 0.05 * wl2));
+      const defRaw2 = defPowerOf(def, now);
+      const defEff2 = Math.round(defRaw2 * counterMul(defP, allP));
+      const bp2 = siegeBlueprint(defEff2, wl2);
+      let win, attLoss, defLoss, atkPowerRec = Math.round(atkTotal), defPowerRec = Math.round(defEff2 * (1 + 0.05 * wl2));
       let siegeUsed = false;
       const sgRep = (b.siege && typeof b.siege === 'object') ? b.siege : null;
       if (sgRep){
@@ -1481,7 +1600,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (!siegeUsed){
         // старый клиент или несогласованный отчёт — считаем как раньше, одной формулой
-        const battle = resolveBattle(att, def, now, atkTotal);
+        const battle = resolveBattle(att, def, now, atkTotal, defEff2);
         win = battle.win; attLoss = battle.attLoss; defLoss = battle.defLoss;
       }
       let lootG = 0, lootF = 0;
@@ -1489,8 +1608,10 @@ const server = http.createServer(async (req, res) => {
       // Потери записываем в armyDebt — иначе следующий sync со старой силой
       // от клиента стёр бы их. Инициатор штурма теряет только соразмерно своей
       // доле (ownAtk), а не всей сумме союзников.
-      const attAfter = Math.max(0, Math.round(ownAtk * (1 - attLoss)));
-      const attLost = Math.max(0, ownAtk - attAfter);
+      // потери считаем от «сырой» силы атакующего (ownRaw), а не от эффективной:
+      // armyPower хранится без контр-множителей
+      const attAfter = Math.max(0, Math.round(ownRaw * (1 - attLoss)));
+      const attLost = Math.max(0, ownRaw - attAfter);
       const defAfter = Math.max(0, Math.round((def.armyPower || 0) * (1 - defLoss)));
       const defLost = Math.max(0, Math.max(0, Math.round(def.armyPower || 0)) - defAfter);
       att.armyPower = attAfter;
@@ -1586,7 +1707,8 @@ const server = http.createServer(async (req, res) => {
       s.armyPower = have - sendPower;
       // страховка от sync «в полёте» со старой силой: долг вычтётся из неё
       s.armyDebt = (s.armyDebt || 0) + sendPower;
-      s.reinfOut = { to: d.city, end: now + REINF_TRAVEL, power: power + heroBonus, hero: !!b.hero };
+      s.reinfOut = { to: d.city, end: now + REINF_TRAVEL, power: power + heroBonus, hero: !!b.hero,
+        armyP: (b.armyP && typeof b.armyP === 'object') ? normArmyP(b.armyP) : (s.armyP || null) };
       settleWorld(now);
       savePlayers();
       pushChat('', '⚜ «' + s.city + '» отправляет подкрепление «' + d.city + '» (' + power + ' силы' + (b.hero ? ', с героем' : '') + ') — в пути ~1 мин', true);
@@ -1615,7 +1737,7 @@ const server = http.createServer(async (req, res) => {
       if (power > have) return send(res, 400, { error: 'Отряд больше вашей армии — обновите игру (sync) и попробуйте снова' });
       pl.armyPower = have - power;
       pl.armyDebt = (pl.armyDebt || 0) + power;   // страховка от sync «в полёте»
-      r.members.push({ city: pl.city, key: k, power: power });
+      r.members.push({ city: pl.city, key: k, power: power, armyP: (b.armyP && typeof b.armyP === 'object') ? normArmyP(b.armyP) : (pl.armyP || null) });
       settleWorld(Date.now());
       saveRaids(); savePlayers();
       pushChat('', '⚔ «' + pl.city + '» присоединился к штурму на «' + def.city + '» (' + r.members.length + '/' + RAID_MAX + ')', true);

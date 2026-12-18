@@ -524,9 +524,10 @@ var KSPR_TREES = ['tree0','tree1','tree2'];
 var GRID = 15, TW = 96, TH = 48, OX = 750, OY = 110;
 var cv = document.getElementById('cv'), ctx = cv.getContext('2d');
 var KSPR_IMG = {};
+var SPR_VER = 0;   // растёт, когда догрузился спрайт: кэш сцены пересобирается
 (function(){
   if (typeof KSPR === 'undefined') return;
-  function mk(u){ var im = new Image(); im.onload = function(){}; im.src = u; return im; }
+  function mk(u){ var im = new Image(); im.onload = function(){ SPR_VER++; }; im.src = u; return im; }
   for (var t in KSPR){ KSPR_IMG[t] = mk(KSPR[t]); }
 })();
 var W = cv.width, H = cv.height;
@@ -553,7 +554,7 @@ var B = {
     cost: l=>({wood:70*l, stone:30*l}), max:30, time: s=>15+s*8 },
   market: { name:'Рынок', desc:'Приносит золото, меняет ресурсы.', prod:{gold:9}, cap:220,
     cost: l=>({wood:90*l, stone:60*l}), max:30, time: s=>20+s*10 },
-  storehouse: { name:'Склад', desc:'Поднимает потолок дерева, камня и золота: +800 за уровень. Несколько складов складываются.', prod:null,
+  storehouse: { name:'Склад', desc:'Поднимает потолок дерева, камня и золота: +2000 за уровень. Несколько складов складываются.', prod:null,
     cost: l=>({wood:120*l, stone:160*l, gold:30*l}), max:30, time: s=>20+s*10 },
   granary: { name:'Амбар', desc:'Поднимает потолок провизии: +600 за уровень. Несколько амбаров складываются.', prod:null,
     cost: l=>({wood:100*l, stone:60*l, gold:20*l}), max:30, time: s=>18+s*9 },
@@ -696,6 +697,7 @@ function load(){
         if (!S.unitLvl) S.unitLvl = {inf:1, cav:1, mage:1, treb:1};
         ['inf','cav','mage','treb'].forEach(function(u){ if (!(u in S.unitLvl)) S.unitLvl[u] = 1; });
         if (S.rep === undefined) S.rep = 50;
+        if (S.waveBoss === undefined) S.waveBoss = 0;   // волна, за которую уже выдан боссовый бонус
         if (!S.nextEvent) S.nextEvent = Date.now() + 60*1000;
         if (!S.caravans) S.caravans = [];
         if (S.mapSeed === undefined) S.mapSeed = Math.floor(Math.random()*99999);
@@ -774,6 +776,66 @@ function armyPower(){
   var ring = equipItem('ring');
   if (ring && ring.army) p *= (1+ring.army);
   return Math.round(p * FACTIONS[S.faction].armyMul * repMul());
+}
+// Разбор силы армии: из чего складывается число. Показывается в подсказке при
+// наведении на «⚔ сила N» в топбаре и строками во вкладке «Войска» — видно, почему
+// при одинаковом войске и снаряжении сила у игроков разная (фракция, репутация,
+// артефакты, спутник, кольцо).
+function armyBreak(){
+  var b = { lines: [], base: 0, steps: [], total: 0 };
+  ['inf','mage','cav','treb'].forEach(function(u){
+    var n = S.army[u] || 0; if (!n) return;
+    var up = unitPower(u), sum = n * up;
+    b.lines.push({ u: u, icon: UNITS[u].icon, name: unitName(u), n: n, up: up, sum: sum, rank: unitRank(u) });
+    b.base += sum;
+  });
+  var p = b.base, fac = FACTIONS[S.faction] || { armyMul: 1, name: '' };
+  var art = S.hero.artifacts || 0;
+  if (art > 0){ p *= (1 + 0.05 * art); b.steps.push({ icon: '⚜', name: 'Артефакты ×' + art, pct: art * 5, val: Math.round(p) }); }
+  var comp = activeComp();
+  if (comp && comp.army){ p *= (1 + comp.army); b.steps.push({ icon: comp.icon || '🐾', name: 'Спутник ' + comp.name, pct: Math.round(comp.army * 100), val: Math.round(p) }); }
+  var ring = equipItem('ring');
+  if (ring && ring.army){ p *= (1 + ring.army); b.steps.push({ icon: ring.icon || '💍', name: ring.name, pct: Math.round(ring.army * 100), val: Math.round(p) }); }
+  if (fac.armyMul && fac.armyMul !== 1){ p *= fac.armyMul; b.steps.push({ icon: '🏳', name: 'Фракция «' + fac.name + '»', pct: Math.round((fac.armyMul - 1) * 100), val: Math.round(p) }); }
+  var rep = clampRep(S.rep || 0);
+  if (rep !== 0){ p *= repMul(); b.steps.push({ icon: '⚖', name: 'Репутация (' + (rep > 0 ? '+' : '') + rep + ')', pct: Math.round(rep / 5), val: Math.round(p) }); }
+  b.rep = rep; b.total = Math.round(p);
+  return b;
+}
+function armyBreakText(){
+  var b = armyBreak(), out = ['Сила армии: ' + b.total, ''];
+  if (b.lines.length){
+    out.push('Войско (база ' + b.base + '):');
+    b.lines.forEach(function(l){ out.push('• ' + l.icon + ' ' + l.name + ' ×' + l.n + ' — ранг ' + l.rank + ', ' + l.up + ' за бойца = ' + l.sum); });
+  } else out.push('Войск нет — сила 0.');
+  out.push('');
+  if (b.steps.length){
+    out.push('Множители:');
+    b.steps.forEach(function(s){ out.push('• ' + s.icon + ' ' + s.name + ': ' + (s.pct > 0 ? '+' : '') + s.pct + '% → ' + s.val); });
+  } else out.push('Множителей нет: фракция не даёт бонуса к армии, репутация 0, артефактов / спутника с бонусом к армии / кольца нет.');
+  var sh0 = shareText(armyComp());
+  if (sh0){
+    out.push('', 'Состав: ' + sh0);
+    out.push('Пехота бьёт конницу, конница — лучников, лучники — пехоту; требушеты ломают стены, но слабы против конницы.');
+  }
+  return out.join('\n');
+}
+function armyBreakHtml(){
+  var b = armyBreak(), h = '';
+  h += '<div class="cost" style="margin-top:4px">Сила армии = войско <b>' + b.base + '</b>';
+  b.steps.forEach(function(s){ h += ' × ' + s.icon + ' ' + (s.pct > 0 ? '+' : '') + s.pct + '%'; });
+  h += ' = <b style="color:#ffe9a8">' + b.total + '</b></div>';
+  if (b.steps.length){
+    h += '<div class="cost">' + b.steps.map(function(s){ return s.icon + ' ' + s.name + ' (' + (s.pct > 0 ? '+' : '') + s.pct + '%) → ' + s.val; }).join(' · ') + '</div>';
+  } else {
+    h += '<div class="cost">Множителей нет (фракция не даёт бонуса к армии, репутация 0)</div>';
+  }
+  if (b.lines.length){
+    h += '<div class="cost">' + b.lines.map(function(l){ return l.icon + ' ' + l.name + ' ×' + l.n + ' (ранг ' + l.rank + ', ' + l.up + ') = ' + l.sum; }).join(' · ') + '</div>';
+    var sh1 = shareText(armyComp());
+    if (sh1) h += '<div class="cost">Состав: ' + sh1 + ' — пехота бьёт конницу, конница лучников, лучники пехоту; требушеты ломают стены, но слабы против конницы</div>';
+  }
+  return h;
 }
 function prodMul(k){
   var f = FACTIONS[S.faction];
@@ -876,7 +938,7 @@ function typeLevelSum(t){
   return s;
 }
 function resCap(k){
-  return k==='food'? 800 + typeLevelSum('granary')*600 : 1200 + typeLevelSum('storehouse')*800;
+  return k==='food'? 800 + typeLevelSum('granary')*600 : 1200 + typeLevelSum('storehouse')*2000;
 }
 // начисление с потолком: уже накопленное сверх лимита не отбирается, но сверх лимита не растёт
 function gain(k, n){
@@ -1040,12 +1102,56 @@ function finishWork(force){
 }
 
 // ==================== ВОЙСКА ====================
+// Баланс войск: «камень-ножницы-бумага». Сила за бойца у пехоты, лучников и конницы
+// одинаковая (14), у требушета чуть выше (16) — но решают контр-множители:
+//   пехота бьёт конницу (+35%), слаба против лучников (−25%);
+//   лучники бьют пехоту (+35%), слабы против конницы (−30%);
+//   конница бьёт лучников (+35%) и требушеты (+40%), слаба против пехоты (−30%);
+//   требушет силён против пехоты (+14%) и стен, слаб против конницы (−40%) и лучников (−10%).
 var UNITS = {
-  inf:  { name:'Мечник', icon:'⚔️', power:8,  cost:{gold:10, food:5},  req:1, desc:'Дешёвая основа войска' },
-  mage: { name:'Лучник', icon:'🏹', power:22, cost:{gold:40, food:15}, req:2, desc:'Дальний бой — знатный стрелок' },
-  cav:  { name:'Всадник', icon:'🐎', power:30, cost:{gold:45, food:18}, req:3, desc:'Тяжёлая конница — сильнее лучника' },
-  treb: { name:'Требушет', icon:'🎯', power:40, cost:{gold:50, wood:60, stone:60}, req:4, desc:'Осадная машина' }
+  inf:  { name:'Мечник', icon:'⚔️', power:14, cost:{gold:10, food:5},  req:1, desc:'Пехота: сильна против конницы (+35%), слаба против лучников (−25%)' },
+  mage: { name:'Лучник', icon:'🏹', power:14, cost:{gold:40, food:15}, req:2, desc:'Дальний бой: силён против пехоты (+35%), слаб против конницы (−30%)' },
+  cav:  { name:'Всадник', icon:'🐎', power:14, cost:{gold:45, food:18}, req:3, desc:'Конница: сильна против лучников (+35%) и требушетов (+40%), слаба против пехоты (−30%)' },
+  treb: { name:'Требушет', icon:'🎯', power:16, cost:{gold:50, wood:60, stone:60}, req:4, desc:'Осадная машина: сносит стены, силён против пехоты; слаб против конницы (−40%) и лучников (−10%)' }
 };
+// Контр-множители (зеркало серверного UNIT_VS): сила отряда i против доли врага j
+var UNIT_KEYS = ['inf','mage','cav','treb'];
+var UNIT_VS = {
+  inf:  { inf:1.00, mage:0.75, cav:1.35, treb:1.00 },
+  mage: { inf:1.35, mage:1.00, cav:0.70, treb:1.10 },
+  cav:  { inf:0.70, mage:1.35, cav:1.00, treb:1.40 },
+  treb: { inf:1.00, mage:0.90, cav:0.60, treb:1.00 }
+};
+// сила отрядов по типам (без бонусов фракции/репутации/артефактов) — уходит на сервер
+function armyComp(){
+  var o = {};
+  for (var i=0;i<UNIT_KEYS.length;i++){ var k = UNIT_KEYS[i]; o[k] = Math.round((S.army[k] || 0) * unitPower(k)); }
+  return o;
+}
+// средний контр-множитель состава aP против состава bP (то же считает сервер)
+function counterMul(aP, bP){
+  var at = 0, bt = 0, i, j, K = UNIT_KEYS;
+  for (i=0;i<K.length;i++){ at += (aP && aP[K[i]]) || 0; bt += (bP && bP[K[i]]) || 0; }
+  if (!(at > 0) || !(bt > 0)) return 1;
+  var eff = 0;
+  for (i=0;i<K.length;i++){
+    var ai = (aP && aP[K[i]]) || 0; if (!ai) continue;
+    var m = 0;
+    for (j=0;j<K.length;j++){ var bj = ((bP && bP[K[j]]) || 0) / bt; if (bj) m += bj * UNIT_VS[K[i]][K[j]]; }
+    eff += ai * m;
+  }
+  return eff / at;
+}
+// «⚔️ 45% · 🏹 25% · 🐎 20% · 🎯 10%» — доли состава (проценты или силы по типам)
+function shareText(sh){
+  if (!sh) return '';
+  var t = 0, i, K = UNIT_KEYS;
+  for (i=0;i<K.length;i++) t += sh[K[i]] || 0;
+  if (!(t > 0)) return '';
+  var parts = [];
+  for (i=0;i<K.length;i++){ var v = sh[K[i]] || 0; if (v > 0) parts.push(UNITS[K[i]].icon + ' ' + Math.round(100 * v / t) + '%'); }
+  return parts.join(' · ');
+}
 // Ранги войск: 1-й — базовый, 10-й — максимум (каждый ранг даёт +12% к силе).
 // Максимальный доступный ранг = уровень казармы × 2 (казарма ур.5 → охрана короля).
 var RANKS = {
@@ -1108,8 +1214,11 @@ function anyBarracks(){
 // ==================== РАЗБОЙНИКИ ====================
 function raidPower(){ return 60 + S.wave*45; }
 function doRaid(){
-  var isBoss = (S.wave % 5 === 0);
-  var rp = raidPower() * (isBoss? 1.6 : 1);
+  // боссовая волна (каждая 5-я) всегда сильнее на 60%, но тройные трофеи и артефакт
+  // выдаются только за ПЕРВОЕ отражение этой волны — дальше трофеи обычные
+  var bossWave = (S.wave % 5 === 0);
+  var isBoss = bossWave && (S.waveBoss || 0) !== S.wave;
+  var rp = raidPower() * (bossWave? 1.6 : 1);
   var away = armyAway();
   var ap = away? Math.round(towersPower()*1.2) : armyPower() + towersPower();
   if (ap >= rp){
@@ -1123,7 +1232,8 @@ function doRaid(){
     while (lost>0 && S.army.mage>0){ S.army.mage--; lost--; }
     gain('gold', gold); gain('food', food);
     S.gems += gems;
-    var bossMsg = isBoss? ' ⚠ БОСС РАЗБОЙНИКОВ! ' : '';
+    if (isBoss) S.waveBoss = S.wave;
+    var bossMsg = isBoss? ' ⚠ БОСС РАЗБОЙНИКОВ! ' : (bossWave? ' (боссовая волна — её тройные трофеи уже получены) ' : '');
     S.wavesRepelled = (S.wavesRepelled || 0) + 1;
     log('⚔ Волна ' + S.wave + ':' + bossMsg + ' разбойники (' + rp + ') разбиты! Оборона: ' + ap + (away? ' (войско в походе — только башни)' : '') + '. Трофеи: ' + gold + RIC.gold + ', ' + food + RIC.food + ', +' + gems + ' 💎 за оборону. Шайка рассеяна — уровень угрозы не растёт (остаётся волна ' + S.wave + ')', 'lgood');
     if (isBoss && Math.random()<0.6 && S.hero.artifacts<10){ S.hero.artifacts++; log('⚠ У вожака найден ⚜ артефакт!', 'lgold'); }
@@ -1139,7 +1249,7 @@ function doRaid(){
     S.army.mage = Math.max(0,S.army.mage-lostMag);
     // набег удался — шайка поживилась и стала сильнее: уровень волны растёт
     S.wave++;
-    log('⚔ Волна ' + (S.wave - 1) + (isBoss? ' ⚠ БОСС РАЗБОЙНИКОВ':'') + ': стены пали (' + ap + ' против ' + rp + ')! Разграблено: ' + costStr(stolen) + '. Шайка усилилась — следующая волна ' + S.wave + ' (сила ' + raidPower() + ')', 'lbad');
+    log('⚔ Волна ' + (S.wave - 1) + (bossWave? ' ⚠ БОСС РАЗБОЙНИКОВ':'') + ': стены пали (' + ap + ' против ' + rp + ')! Разграблено: ' + costStr(stolen) + '. Шайка усилилась — следующая волна ' + S.wave + ' (сила ' + raidPower() + ')', 'lbad');
     toast('Разбойники прорвались! Следующая волна сильнее');
   }
   S.nextRaid = Date.now() + 300*1000 + Math.round(Math.random()*120*1000); // 5–7 минут между волнами
@@ -1273,8 +1383,10 @@ function refreshNetTile(){
 // var NET_DEFAULTS = ['http://192.168.1.42:8087', 'http://мойсервер.onrender.com'];
 // Единый сервер на Render: у всех игроков один мир и один топ
 var NET_DEFAULTS = ['https://golden-age-server.onrender.com'];
+var __autoTimer = null, __autoTry = 0;
 function autoConnect(){
   if (!S.net) S.net = {};
+  if (__autoTimer){ clearTimeout(__autoTimer); __autoTimer = null; }
   var candidates = [];
   if (S.net.url) candidates.push(S.net.url);
   NET_DEFAULTS.forEach(function(u){ if (candidates.indexOf(u) < 0) candidates.push(u); });
@@ -1283,13 +1395,23 @@ function autoConnect(){
   function tryConn(i){
     if (i >= candidates.length){
       if (inp && !inp.value) inp.value = candidates[0] || 'http://localhost:8087';
+      // сервер не ответил за 12 с: бесплатный Render мог уснуть. Показываем окно
+      // подключения и тихо пробуем ещё раз с нарастающей паузой — без зависших запросов.
       if (!S.cityName) showNetBox();
+      netStatus('⏳ Сервер просыпается… попробуем ещё раз через несколько секунд');
+      if (__autoTry < 12){
+        __autoTry++;
+        var wait = Math.min(30000, 4000 * __autoTry);
+        __autoTimer = setTimeout(function(){ __autoTimer = null; autoConnect(); }, wait);
+      }
       return;
     }
     var url = candidates[i];
     if (inp && !inp.value) inp.value = url;
     if (typeof fetch === 'undefined'){ if (!S.cityName) showNetBox(); return; }
-    fetch(url + '/api/health', { method:'GET' }).then(function(r){ return r.json(); }).then(function(){
+    // с таймаутом: раньше запрос к спящему Render висел до таймаута браузера (минуты)
+    fetchTO(url + '/api/health', { method:'GET' }, 12000).then(function(r){ return r.json(); }).then(function(){
+      __autoTry = 0;
       S.net.url = url;
       if (inp) inp.value = url;
       if (S.cityName) netConnect(true);
@@ -1347,10 +1469,11 @@ function netScout(city){
     body: JSON.stringify({ city: S.cityName || 'Город безымянный', target: city }) }, 30000)
   .then(function(r){ return r.json(); }).then(function(j){
     if (j && j.ok && j.intel){
-      log('🕵 Разведка «' + city + '»: гарнизон ~' + j.intel.armyPower + ', стены ур.' + j.intel.wall + ', герой ур.' + j.intel.heroLvl, 'lgood');
+      var shT = j.intel.armyShare ? ' • состав: ' + shareText(j.intel.armyShare) : '';
+      log('🕵 Разведка «' + city + '»: гарнизон ~' + j.intel.armyPower + ', стены ур.' + j.intel.wall + ', герой ур.' + j.intel.heroLvl + shT, 'lgood');
       toast('🕵 Разведка удалась');
       (mapCache.cities || []).forEach(function(c){
-        if (c.city === city){ c.armyPower = j.intel.armyPower; c.wall = j.intel.wall; c.heroLvl = j.intel.heroLvl; c.scouted = true; c.scoutedTs = j.intel.ts; }
+        if (c.city === city){ c.armyPower = j.intel.armyPower; c.wall = j.intel.wall; c.heroLvl = j.intel.heroLvl; c.armyShare = j.intel.armyShare || null; c.scouted = true; c.scoutedTs = j.intel.ts; }
       });
       mapCache.ts = 0; refreshMap(true);
     } else {
@@ -1365,7 +1488,16 @@ function netAttack(city, coop){
   if (armyCount() === 0){ toast('Нет войска для набега'); return; }
   if (S.marches.length){ toast('Войско уже в походе'); return; }
   var ap = armyPower();
-  var atxt = (coop ? '⚔ Групповой штурм на «' : '⚔ Набег на «') + city + '»? Войско выйдет в путь — до цели идти ~1 минута. Цель получит оповещение и успеет подготовиться.<br>' + (coop ? 'До прибытия к штурму смогут присоединиться до 4 городов — на Карте появится кнопка «Присоединиться». Лут делится по вкладу войск.<br>' : 'Прибыв, войско откроет штурм (сила ' + ap + ').<br>') + 'Отменить нельзя. Выступаем?';
+  var atxt = (coop ? '⚔ Групповой штурм на «' : '⚔ Набег на «') + city + '»? Войско выйдет в путь — до цели идти ~1 минута. Цель получит оповещение и успеет подготовиться.<br>' + (coop ? 'До прибытия к штурму смогут присоединиться до 4 городов — на Карте появится кнопка «Присоединиться». Лут делится по вкладу войск.<br>' : 'Прибыв, войско откроет штурм (сила ' + ap + ').<br>');
+  var tgt = null;
+  (mapCache.cities || []).forEach(function(c){ if (c.city === city) tgt = c; });
+  if (tgt && tgt.armyShare){
+    var cm1 = counterMul(armyComp(), tgt.armyShare), cm2 = counterMul(tgt.armyShare, armyComp());
+    atxt += '⚔ Контр-множители: ваше войско против его гарнизона ×' + cm1.toFixed(2) + ' (состав цели: ' + shareText(tgt.armyShare) + '), гарнизон против вашего ×' + cm2.toFixed(2) + '.<br>';
+  } else if (tgt && tgt.armyPower !== null && tgt.armyPower !== undefined){
+    atxt += '⚔ Контр-множители неизвестны — разведайте состав врага (🕵 Разведать).<br>';
+  }
+  atxt += 'Отменить нельзя. Выступаем?';
   var am = document.getElementById('atk-modal');
   var at = document.getElementById('atk-modal-text');
   if (am && at){
@@ -1384,7 +1516,7 @@ function netAttackGo(city, coop, ap){
   netStatus('⏳ Отправляю ' + (coop ? 'штурм' : 'набег') + '…');
   fetchTO(S.net.url + '/api/attack', {
     method:'POST', headers:{ 'Content-Type':'application/json' },
-    body: JSON.stringify({ city: S.cityName || 'Город безымянный', target: city, power: ap, coop: !!coop })
+    body: JSON.stringify({ city: S.cityName || 'Город безымянный', target: city, power: ap, coop: !!coop, armyP: armyComp() })
   }, 90000).then(function(r){ return r.json(); }).then(function(j){
     if (j.error){ toast(j.error); netStatus('❌ ' + j.error); return; }
     S.marches.push({ city: city, end: Date.now() + (j.eta || 60000), ap: ap, pvp: true, coop: !!coop });
@@ -1402,6 +1534,7 @@ function netAttackGo(city, coop, ap){
 function netSyncBody(){
   return { city: S.cityName || 'Город безымянный', claim: true, heroLvl: S.hero.lvl, dungeon: S.dungeon,
     wave: S.wave||0, rep: S.rep||0, endlessBest: S.endlessBest||0, dukats: S.dukats||0, gems: S.gems||0,
+    faction: S.faction || null, comp: S.activeComp || null, armyP: armyComp(),
     armyPower: armyPower(), wall: wallLevel(), buildSlots: buildSlots(), gold: S.res.gold||0, food: S.res.food||0,
     shieldUntil: S.shieldUntil||0, alliance: S.alliance||null,
     renameFrom: S.netRenameFrom || null, donateSeen: S.donateSeen || 0 };
@@ -1547,10 +1680,18 @@ function adoptServerCity(city){
       end: q0.end, total: prevQ ? prevQ.total : qrem });
   });
 }
+var __syncBusy = false, __syncFail = 0, __syncNextAt = 0, __syncHiddenNext = 0;
 function netSyncNow(cb){
   if (!S.net || !S.net.url || !S.cityName){ if (cb) cb(null); return; }
+  // Не копим запросы: если предыдущий ещё в пути (бесплатный Render просыпается до минуты)
+  // или включён запас после сбоя — пропускаем этот тик, иначе очередь запросов
+  // «душит» и клиент, и только что проснувшийся сервер.
+  if (__syncBusy || Date.now() < __syncNextAt){ if (cb) cb(null); return; }
+  __syncBusy = true;
+  var __to = __syncFail > 0 ? 60000 : 30000;
   fetchTO(S.net.url + '/api/sync', { method:'POST', headers:{ 'Content-Type':'application/json' },
-    body: JSON.stringify(netSyncBody()) }, 30000).then(function(r){ return r.json(); }).then(function(j){
+    body: JSON.stringify(netSyncBody()) }, __to).then(function(r){ return r.json(); }).then(function(j){
+    __syncBusy = false; __syncFail = 0; __syncNextAt = 0;
     if (j.token && S.net){ S.net.token = j.token; save(); }   // v3: секрет устройства
     if (j.locked){
       if (!S.net.lockWarned){ S.net.lockWarned = true;
@@ -1653,7 +1794,14 @@ function netSyncNow(cb){
       toast('💎 Дукаты зачислены: +' + j.donateGrant.reduce(function(a, g){ return a + g.ducats; }, 0));
     }
     if (cb) cb(j);
-  }).catch(function(){ if (S.net) S.net.ok = false; if (cb) cb(null); });
+  }).catch(function(){
+    __syncBusy = false;
+    __syncFail = Math.min(4, __syncFail + 1);
+    // пауза перед следующей попыткой: 10 → 20 → 40 → 60 с (сервер спит или сеть пропала)
+    __syncNextAt = Date.now() + Math.min(60000, 10000 * Math.pow(2, __syncFail - 1));
+    if (S.net){ S.net.ok = false; S.net.slow = (__syncFail >= 2); }
+    if (cb) cb(null);
+  });
 }
 function netPvpArrive(m){
   if (!S.net || !S.net.url){ toast('Сервер недоступен — набег отложен'); m.end = Date.now() + 10000; S.marches.push(m); return; }
@@ -1670,7 +1818,7 @@ function netPvpArrive(m){
     m.siege = true; m.resolved = true; m.end = Date.now() + 3600000;
     S.marches.push(m);
     openSiege(m.city, { def: (j.def && j.def.power) || 0, wall: (j.def && j.def.wall) || 0, siege: j.siege || null,
-      loot: j.loot || {}, reinf: (j.def && j.def.reinf) || [] }, (j.total || m.ap));
+      loot: j.loot || {}, reinf: (j.def && j.def.reinf) || [], share: (j.def && j.def.share) || null }, (j.total || m.ap));
     if (SG) SG.pvp = m.city;
     log('⚔ Войско у стен «' + m.city + '»! Оборона: ' + Math.round((j.def && j.def.power) || 0) + ((j.members && j.members.length > 1) ? ' • штурмуют ' + j.members.length + ' городов: ' + j.members.join(', ') : '') + '. Начинается штурм', 'lgold');
     save();
@@ -1737,6 +1885,7 @@ function netConnect(skipName){
       method:'POST', headers:{ 'Content-Type':'application/json' },
       body: JSON.stringify({ city: city, heroLvl: S.hero.lvl, dungeon: S.dungeon,
         wave: S.wave||0, rep: S.rep||0, endlessBest: S.endlessBest||0, dukats: S.dukats||0, gems: S.gems||0,
+        faction: S.faction || null, comp: S.activeComp || null, armyP: armyComp(),
         armyPower: armyPower(), wall: wallLevel(), buildSlots: buildSlots(), gold: S.res.gold||0, food: S.res.food||0,
         shieldUntil: S.shieldUntil||0, alliance: S.alliance||null,
         renameFrom: S.netRenameFrom || null })
@@ -2280,6 +2429,12 @@ function openSiege(cityName, info, ap){
   document.getElementById('sglog').innerHTML = '';
   sglog('Войско подошло к стенам ' + cityName + '. Гарнизон: ~' + Math.round(info.def) + ' силы, стены: ' + wallMax +
     (bp ? ' (башни ур.' + bp.wall + ')' : '') + (bp ? ' — числа с сервера' : ''));
+  if (bp && bp.atkMul && bp.defMul){
+    var cm = 'Контр-множители по составу: ваше войско против этого гарнизона ×' + bp.atkMul.toFixed(2) +
+      ', гарнизон против вашего ×' + bp.defMul.toFixed(2);
+    if (bp.defRaw) cm += ' (сырая сила гарнизона ' + bp.defRaw + ' → с множителем ' + Math.round(bp.defRaw * bp.defMul) + ')';
+    sglog('⚔ ' + cm + (info.share ? '. Состав врага: ' + shareText(info.share) : ''));
+  }
   renderSg();
 }
 function heroAtkS(){ return Math.round(heroAtk() * (SG? SG.atkMul : 1)); }
@@ -6990,124 +7145,198 @@ function drawSmoke(){
 }
 
 // ==================== РЕНДЕР ====================
-function draw(){
-  var t = Date.now();
-  drawGround(t);
-
-  // тайлы
-  for (var sum=0; sum<2*GRID-1; sum++){
-    for (var r=0;r<GRID;r++){
-      var c = sum-r;
-      if (c<0||c>=GRID) continue;
-      if (c===0||r===0||c===GRID-1||r===GRID-1) continue;
-      drawTile(c,r);
+// ==================== КЭШ СТАТИЧЕСКОЙ СЦЕНЫ ====================
+// Город перерисовывается 4 раза в секунду, а земля, клетки, стена, деревья и готовые
+// здания между кадрами не меняются. Рисуем их один раз в offscreen-слои и в каждом
+// кадре только склеиваем (drawImage), а поверх дорисовываем живое: стройки с прогрессом,
+// палатку целителя и лагерь разведчиков (у них анимация внутри), горожан, маркеры
+// участков и подсказки. Слои пересобираются, когда меняется состав города.
+var SC_READY = false, SC_SIG = '', SC_GROUND = null, SC_LAYERS = [], SC_SEGS = [];
+function sceneAnimType(t){ return t === 'healer' || t === 'scouts'; }
+function sceneSig(){
+  var s = SPR_VER + '|' + ((typeof wallLevel === 'function') ? wallLevel() : 0) + '|';
+  for (var k in S.cells){
+    var c = S.cells[k];
+    if (c.type === 'wall' || sceneAnimType(c.type) || queueAt(k)) continue;
+    s += k + c.type + c.level + ';';
+  }
+  s += '|';
+  for (var i=0;i<S.queues.length;i++){ var q = S.queues[i]; s += q.idx + ':' + q.type + ':' + q.level + ';'; }
+  return s;
+}
+function scCanvas(){ var c = document.createElement('canvas'); c.width = W; c.height = H; return c; }
+// обрезаем слой по непрозрачным пикселям: drawImage маленького прямоугольника дешевле
+function scCrop(full){
+  var fctx = full.getContext('2d'), x0 = W, y0 = H, x1 = -1, y1 = -1;
+  try {
+    var d = fctx.getImageData(0, 0, W, H).data;
+    for (var y = 0; y < H; y++){
+      var row = y * W * 4;
+      for (var x = 0; x < W; x++){
+        if (d[row + x * 4 + 3]){
+          if (x < x0) x0 = x;
+          if (x > x1) x1 = x;
+          if (y < y0) y0 = y;
+          if (y > y1) y1 = y;
+        }
+      }
     }
-  }
+  } catch(e){}
+  if (x1 < 0) return null;
+  var w = x1 - x0 + 1, h = y1 - y0 + 1;
+  var out = document.createElement('canvas'); out.width = w; out.height = h;
+  out.getContext('2d').drawImage(full, x0, y0, w, h, 0, 0, w, h);
+  return { cv: out, x: x0, y: y0 };
+}
+function sceneBuild(){
+  SC_SIG = sceneSig(); SC_READY = true;
+  // слой земли и клеток
+  var old = ctx;
+  var g = scCanvas(); ctx = g.getContext('2d');
+  try {
+    drawGround(0);
+    for (var sum=0; sum<2*GRID-1; sum++){
+      for (var r=0;r<GRID;r++){
+        var c = sum-r;
+        if (c<0||c>=GRID) continue;
+        if (c===0||r===0||c===GRID-1||r===GRID-1) continue;
+        drawTile(c,r);
+      }
+    }
+  } finally { ctx = old; }
+  SC_GROUND = g;
 
-  // выделение
-  if (selC>=0){
-    var hx = isoX(selC,selR), hy = isoY(selC,selR);
-    ctx.beginPath();
-    ctx.moveTo(hx, hy-2); ctx.lineTo(hx+TW/2, hy+TH/2-2); ctx.lineTo(hx, hy+TH-2); ctx.lineTo(hx-TW/2, hy+TH/2-2);
-    ctx.closePath();
-    ctx.strokeStyle = S.cells[selC+'_'+selR]? '#f0c96a' : '#6ad96a';
-    ctx.lineWidth = 2; ctx.stroke();
-  }
-
-  // крепостная стена — единым кольцом: дальняя половина под городом,
-  // ближняя поверх построек, с воротами и лестницами
-  var draws = [];
-  var WC = wallCorners();
+  // предметы сцены в глубинном порядке (тот же порядок, что был при полной перерисовке)
+  var items = [], seq = 0;
+  var WT = wallCorners();
   var wtL = (typeof wallLevel === 'function') ? wallLevel() : 0;
   var wtH = 40 + wtL * 5;
-  // уголки стен вынесены наружу ровно на толщину пояса — башни стоят НА стене,
-  // а не висят в стороне от неё
-  var CENX = (WC.N.x + WC.S.x)/2, CENY = (WC.N.y + WC.S.y)/2;
-  function wallOut(P, dist){
+  var CENX = (WT.N.x + WT.S.x)/2, CENY = (WT.N.y + WT.S.y)/2;
+  function wallOut2(P, dist){
     var dx = P.x - CENX, dy = P.y - CENY, l = Math.sqrt(dx*dx + dy*dy) || 1;
     return { x: P.x + dx/l*dist, y: P.y + dy/l*dist };
   }
-  var T_N = wallOut(WC.N, WALL_T), T_E = wallOut(WC.E, WALL_T);
-  var T_S = wallOut(WC.S, WALL_T), T_W = wallOut(WC.W, WALL_T);
-
-  draws.push({ d: -1e6, fn: function(){
-    drawWallSide(WC.N, WC.E, true);
-    drawWallSide(WC.W, WC.N, true);
+  var T_N = wallOut2(WT.N, WALL_T), T_E = wallOut2(WT.E, WALL_T);
+  var T_S = wallOut2(WT.S, WALL_T), T_W = wallOut2(WT.W, WALL_T);
+  items.push({ d: -1e6, s: seq++, fn: function(){
+    drawWallSide(WT.N, WT.E, true);
+    drawWallSide(WT.W, WT.N, true);
     drawWallTowerCell('0_0', T_N.x, T_N.y);
   }});
-  draws.push({ d: 1e6, fn: function(){
-    drawWallSide(WC.E, WC.S, false);
-    drawWallSide(WC.S, WC.W, false);
+  items.push({ d: 1e6, s: seq++, fn: function(){
+    drawWallSide(WT.E, WT.S, false);
+    drawWallSide(WT.S, WT.W, false);
     drawWallTowerCell('14_0', T_E.x, T_E.y);
     drawWallTowerCell('0_14', T_W.x, T_W.y);
     drawWallTowerCell('14_14', T_S.x, T_S.y);
-    // ворота — по центру нижней стены, корпус вынесен наружу за линию стены,
-    // чтобы не накрывать клетки стройки во дворе
-    var gmx = WC.S.x + (WC.W.x - WC.S.x)*0.5, gmy = WC.S.y + (WC.W.y - WC.S.y)*0.5;
-    var gdx = WC.W.x - WC.S.x, gdy = WC.W.y - WC.S.y;
+    // ворота — по центру нижней стены, корпус вынесен наружу за линию стены
+    var gmx = WT.S.x + (WT.W.x - WT.S.x)*0.5, gmy = WT.S.y + (WT.W.y - WT.S.y)*0.5;
+    var gdx = WT.W.x - WT.S.x, gdy = WT.W.y - WT.S.y;
     var gdl = Math.sqrt(gdx*gdx + gdy*gdy) || 1;
     var gnx = CENX - gmx, gny = CENY - gmy;
     var gnl = Math.sqrt(gnx*gnx + gny*gny) || 1;
     var g0x = gmx - gnx/gnl*WALL_T, g0y = gmy - gny/gnl*WALL_T;
     drawWallGate(g0x, g0y, gdx/gdl, gdy/gdl, gnx/gnl, gny/gnl);
-    // стража у ворот
     drawGateGuards(g0x, g0y, gdx/gdl, gdy/gdl, gnx/gnl, gny/gnl);
   }});
-  // зелень за стеной — не занимает клетки города
   for (var di=0; di<DECOR.length; di++){
-    (function(dd){ draws.push({d: dd.c+dd.r, fn: function(){ drawTree(dd.c, dd.r, dd.s); }}); })(DECOR[di]);
+    (function(dd){ items.push({ d: dd.c+dd.r, s: seq++, fn: function(){ drawTree(dd.c, dd.r, dd.s); } }); })(DECOR[di]);
   }
-  for (var i=0;i<trees.length;i++){
-    (function(tr){
-      draws.push({d:tr.c+tr.r, fn:function(){ drawTree(tr.c, tr.r, tr.s); }});
-    })(trees[i]);
+  for (var ti=0; ti<trees.length; ti++){
+    (function(tr){ items.push({ d: tr.c+tr.r, s: seq++, fn: function(){ drawTree(tr.c, tr.r, tr.s); } }); })(trees[ti]);
   }
   for (var k in S.cells){
     (function(key){
       var p = key.split('_'), cc = parseInt(p[0]), rr = parseInt(p[1]);
       var cell = S.cells[key];
-      
-      if (cell.type === 'wall') return;   // башня живёт в стене, не во дворе
+      if (cell.type === 'wall') return;
       var qq1 = queueAt(key);
-      var uc = !!qq1;
-      var prog = qq1? 1-(qq1.end-Date.now())/(qq1.total*1000) : 0;
-      draws.push({d:cc+rr, fn:()=>drawBuilding(cc, rr, cell.type, cell.level, uc, Math.max(0,Math.min(1,prog)), qq1 ? qq1.level : 0)});
+      if (qq1){
+        // стройка: прогресс меняется каждый кадр — рисуем динамически
+        items.push({ d: cc+rr, s: seq++, dyn: true, fn: function(now){
+          var prog = 1-(qq1.end-now)/(qq1.total*1000);
+          drawBuilding(cc, rr, cell.type, cell.level, true, Math.max(0,Math.min(1,prog)), qq1.level);
+        }});
+        return;
+      }
+      if (sceneAnimType(cell.type)){
+        items.push({ d: cc+rr, s: seq++, dyn: true, fn: function(){ drawBuilding(cc, rr, cell.type, cell.level, false, 0, 0); } });
+        return;
+      }
+      items.push({ d: cc+rr, s: seq++, fn: function(){ drawBuilding(cc, rr, cell.type, cell.level, false, 0, 0); } });
     })(k);
   }
-  // новые стройки: клетки ещё нет — рисуем стройплощадку с лесами и подписью
   for (var qk = 0; qk < S.queues.length; qk++){
     (function(q){
       if (!q || S.cells[q.idx]) return;
       var qp = String(q.idx).split('_'), qc = parseInt(qp[0], 10), qr = parseInt(qp[1], 10);
       if (isNaN(qc) || isNaN(qr)) return;
-      var qprog = Math.max(0, Math.min(1, 1 - (q.end - Date.now()) / (q.total * 1000)));
-      draws.push({ d: qc + qr, fn: function(){ drawSite(qc, qr, q.type, q.level, qprog); } });
+      items.push({ d: qc + qr, s: seq++, dyn: true, fn: function(now){
+        var qprog = Math.max(0, Math.min(1, 1 - (q.end - now) / (q.total * 1000)));
+        drawSite(qc, qr, q.type, q.level, qprog);
+      }});
     })(S.queues[qk]);
   }
-  // маркеры свободных участков — видно, где можно строить.
-  // Если крупное здание (ратуша) накрывает слот, маркер рисуется поверх — иначе теряется.
+  items.sort(function(a,b){ return (a.d - b.d) || (a.s - b.s); });
+
+  // статику между динамическими вставками собираем в отдельные слои
+  SC_LAYERS = []; SC_SEGS = [];
+  var band = [];
+  function flushBand(){
+    if (!band.length) return;
+    var full = scCanvas(), old2 = ctx; ctx = full.getContext('2d');
+    try { for (var i=0;i<band.length;i++) band[i].fn(); } finally { ctx = old2; }
+    band = [];
+    var L = scCrop(full);
+    if (L){ SC_LAYERS.push(L); SC_SEGS.push({ layer: SC_LAYERS.length - 1 }); }
+  }
+  for (var i2=0;i2<items.length;i2++){
+    var it = items[i2];
+    if (it.dyn){ flushBand(); SC_SEGS.push({ fn: it.fn }); }
+    else band.push(it);
+  }
+  flushBand();
+}
+
+function draw(){
+  var sig = sceneSig();
+  if (!SC_READY || sig !== SC_SIG) sceneBuild();
+  var now = Date.now();
+  ctx.drawImage(SC_GROUND, 0, 0);
+
+  // выделение
+  if (selC>=0){
+    var hx = isoX(selC,selR), hy = isoY(selC,selR);
+    ctx.beginPath(); ctx.moveTo(hx, hy-2); ctx.lineTo(hx+TW/2, hy+TH/2-2); ctx.lineTo(hx, hy+TH-2); ctx.lineTo(hx-TW/2, hy+TH/2-2);
+    ctx.closePath();
+    ctx.strokeStyle = S.cells[selC+'_'+selR]? '#f0c96a' : '#6ad96a';
+    ctx.lineWidth = 2; ctx.stroke();
+  }
+
+  // слои статики и динамические вставки (в строгом глубинном порядке)
+  for (var si2=0; si2<SC_SEGS.length; si2++){
+    var sg = SC_SEGS[si2];
+    if (sg.layer !== undefined){ var LL = SC_LAYERS[sg.layer]; ctx.drawImage(LL.cv, LL.x, LL.y); }
+    else { try { sg.fn(now); } catch(e){} }
+  }
+
+  // маркеры свободных участков
   for (var si=0; si<SLOTS.length; si++){
     (function(sl){
       var sk = sl.c+'_'+sl.r;
       if (S.cells[sk]) return;
       if (queueAt(sk)) return;
-      var dd = slotCovered(sl.c, sl.r) ? 1e9 : sl.c + sl.r;
-      draws.push({d: dd, fn: function(){ drawSlotMarker(sl.c, sl.r, sl.t); }});
+      drawSlotMarker(sl.c, sl.r, sl.t);
     })(SLOTS[si]);
   }
-  // горожане и стража — в общем глубинном порядке: скрываются за домами
-  for (var wi=0; wi<walkers.length; wi++){
-    (function(w){
-      draws.push({ d: w.c + w.r + 0.35, fn: function(){ drawWalker(w); } });
-    })(walkers[wi]);
-  }
-  draws.sort((a,b)=>a.d-b.d);
-  for (var d2=0; d2<draws.length; d2++) draws[d2].fn();
+
+  // горожане и стража
+  for (var wi=0; wi<walkers.length; wi++) drawWalker(walkers[wi]);
 
   drawSmoke();
 
   // маркер доступного улучшения над зданием — горит только когда ресурсов хватает
-  var mNow = Date.now();
+  var mNow = now;
   for (var mk in S.cells){
     var cell2 = S.cells[mk];
     var mp = mk.split('_'); var mc = +mp[0], mr = +mp[1];
@@ -7504,12 +7733,15 @@ function refreshTop(){
     cap = Math.round(cap);
     var have = Math.floor(S.res[k] || 0);
     var full = have >= cap*0.98;
-    d.title = (k==='food'? 'Амбар' : 'Склад') + ': ' + have + ' из ' + cap + ' — лимит = база + сумма уровней ' + (k==='food'? 'амбаров (×600)' : 'складов (×800)');
+    d.title = (k==='food'? 'Амбар' : 'Склад') + ': ' + have + ' из ' + cap + ' — лимит = база + сумма уровней ' + (k==='food'? 'амбаров (×600)' : 'складов (×2000)');
     d.innerHTML = RIC[k] + ' <b' + (full? ' style="color:#e0917f"' : '') + '>' + have + '/' + cap + '</b> <span class="rate"'+(full? ' style="color:#c97a6a"':'') + '>' + (full? 'склад полон' : '+' + pm.toFixed(0) + '/мин') + '</span>';
     tb.appendChild(d);
   });
   var d2 = document.createElement('div'); d2.className='res';
   d2.innerHTML = '⚔ <b>' + armyCount() + '</b>/<span style="color:#9c8657">' + troopCap() + '</span> <span class="rate">сила ' + armyPower() + '</span>';
+  d2.title = armyBreakText();          // наведение: из чего складывается сила армии
+  d2.style.cursor = 'pointer';
+  d2.onclick = function(){ openTab('army'); };
   tb.appendChild(d2);
   var d3 = document.createElement('div'); d3.className='res';
   d3.innerHTML = '<span style="color:#b8a8ff">💎</span> <b style="color:#cfc3ff">' + S.gems + '</b> <span class="rate">кристаллы</span>';
@@ -7661,7 +7893,7 @@ function refreshCity(){
     if (cell.type==='house') lines += '<br>Лимит войска: +' + (cell.level*5);
     if (cell.type==='wall') lines += '<br>Сила обороны: +' + (40*cell.level);
     if (cell.type==='barracks') lines += '<br>Вмещает до ' + (cell.level*6) + ' бойцов, сила отряда = база × ' + cell.level;
-    if (cell.type==='storehouse') lines += '<br>Потолок дерева/камня/золота: ' + resCap('wood') + ' (все склады: ' + typeLevelSum('storehouse') + ' ур. × 800 + 1200)';
+    if (cell.type==='storehouse') lines += '<br>Потолок дерева/камня/золота: ' + resCap('wood') + ' (все склады: ' + typeLevelSum('storehouse') + ' ур. × 2000 + 1200)';
     if (cell.type==='granary') lines += '<br>Потолок провизии: ' + resCap('food') + ' (все амбары: ' + typeLevelSum('granary') + ' ур. × 600 + 800)';
     if (cell.type==='healer'){
       lines += '<br><span class="caravan">Зельеварение: грейд 1 — с ур.1, грейд 2 — с ур.2, грейд 3 — с ур.3</span>';
@@ -7868,14 +8100,15 @@ function refreshCity(){
 function refreshArmy(){
   var body = document.getElementById('armybody');
   var btns = document.getElementById('armybtns');
-  body.innerHTML =        '⚔ Войско: ' + armyCount() + ' из ' + troopCap() + ' • Сила: <b style="color:#ffe9a8">' + armyPower() + '</b> • 🛡 Башни: +' + towersPower() + ' • ⚖ ' + repLabel().r + '<br><span class="cost">Следующая волна разбойников: сила ' + raidPower() + '</span>';
+  body.innerHTML =        '⚔ Войско: ' + armyCount() + ' из ' + troopCap() + ' • Сила: <b style="color:#ffe9a8">' + armyPower() + '</b> • 🛡 Башни: +' + towersPower() + ' • ⚖ ' + repLabel().r + '<br><span class="cost">Следующая волна разбойников: сила ' + Math.round(raidPower()*(S.wave%5===0?1.6:1)) + (S.wave%5===0? ' (босс)' : '') + '</span>' + armyBreakHtml();
   btns.innerHTML = '';
   Object.keys(UNITS).forEach(function(u){
     var un = UNITS[u];
     var row = document.createElement('div'); row.className='brow';
     var span = document.createElement('span');
     var locked = barracksLvl() < un.req;
-    span.innerHTML = '<span class="name">' + un.icon + ' ' + unitName(u) + ' × ' + S.army[u] + '</span><br><span class="cost">ранг ' + unitRank(u) + ' • сила ' + unitPower(u) + ' • найм: ' + costStr(un.cost) + (locked? ' • 🔒 с казармой ур.' + un.req : '') + '</span>';
+    span.innerHTML = '<span class="name">' + un.icon + ' ' + unitName(u) + ' × ' + S.army[u] + '</span><br><span class="cost">ранг ' + unitRank(u) + ' • сила ' + unitPower(u) + ' • найм: ' + costStr(un.cost) + (locked? ' • 🔒 с казармой ур.' + un.req : '') + '</span>' +
+      (un.desc ? '<br><span class="cost" style="color:#c8a44d">' + un.desc + '</span>' : '');
     var d = document.createElement('div');
     if (!locked){
       var gb = document.createElement('button'); gb.className='small';
@@ -7902,7 +8135,7 @@ function refreshArmy(){
   var fill = document.createElement('div'); fill.style.width = ((1-left/150000)*100)+'%';
   wavebar.appendChild(fill);
   var wt = document.createElement('div'); wt.className='muted';
-  wt.textContent = '⚔ Волна ' + S.wave + ' разбойников придёт через ' + fmtTime(left);
+  wt.textContent = '⚔ Волна ' + S.wave + (S.wave%5===0? ' ⚠ БОСС' : '') + ' разбойников придёт через ' + fmtTime(left);
   btns.appendChild(wavebar); btns.appendChild(wt);
 }
 
@@ -8604,6 +8837,10 @@ function drawServerCities(box){
       ? ('армия ~' + c.armyPower + ' • стены ур.' + c.wall +
          (c.scouted && c.scoutedTs ? ' • 🕵 сведения ' + new Date(c.scoutedTs).toLocaleTimeString('ru-RU', {hour:'2-digit', minute:'2-digit'}) : ''))
       : '<span style="color:#9c8657">гарнизон и стены неизвестны — нужна разведка</span>';
+    if (known && c.armyShare){
+      var cmA = counterMul(armyComp(), c.armyShare), cmD = counterMul(c.armyShare, armyComp());
+      intelTxt += '<br><span style="color:#c8a44d">состав: ' + shareText(c.armyShare) + ' → ваш удар ×' + cmA.toFixed(2) + ', его удар ×' + cmD.toFixed(2) + '</span>';
+    }
     row.innerHTML = '<span class="name">🏰 ' + c.city + (c.alliance ? ' <span style="color:#c8a44d">⚜' + c.alliance + '</span>' : '') + (online ? ' <span style="color:#8fd67a">🟢</span>' : '') + '</span>' +
       '<span class="dist">герой ур.' + c.heroLvl + ' • ' + intelTxt + (shielded ? ' • 🛡 щит до ' + new Date(c.shieldUntil).toLocaleTimeString('ru-RU', {hour:'2-digit', minute:'2-digit'}) : '') + '</span>';
     var wrap = document.createElement('div'); wrap.style.cssText = 'display:flex; gap:4px; flex-wrap:wrap';
@@ -9076,20 +9313,25 @@ function sendArmyShare(city, mode, share){
   document.getElementById('reinf-modal').style.display = 'none';
   if (armyCount() === 0){ toast('Нет войска'); return; }
   var snap = { inf: S.army.inf, cav: S.army.cav, mage: S.army.mage, treb: S.army.treb };
+  var apBefore = armyPower(), compBefore = armyComp();
   ['inf','cav','mage','treb'].forEach(function(t){
     var n = Math.floor((S.army[t] || 0) * share);
     S.army[t] = Math.max(0, (S.army[t] || 0) - n);
   });
-  var ap = armyPower();
+  // сила и состав именно ОТПРАВЛЕННОГО отряда (раньше здесь бралась сила остатка:
+  // при доле 100% она была нулевой, и сервер отвечал «Нулевая сила отряда»)
+  var ap = apBefore - armyPower();
+  var compAfter = armyComp(), sentP = {};
+  UNIT_KEYS.forEach(function(k){ sentP[k] = Math.max(0, (compBefore[k] || 0) - (compAfter[k] || 0)); });
   var withHero = false;
   if (mode === 'reinf'){
     withHero = document.getElementById('reinfhero').checked;
   }
-  // на сервер уходит только сила отряда; героя сервер добавляет сам
+  // на сервер уходит сила отряда и его состав; героя сервер добавляет сам
   var path = (mode === 'raid') ? '/api/raid-join' : '/api/reinforce';
   fetchTO(S.net.url + path, {
     method:'POST', headers:{ 'Content-Type':'application/json' },
-    body: JSON.stringify({ city: S.cityName || 'Город безымянный', target: city, power: ap, hero: withHero })
+    body: JSON.stringify({ city: S.cityName || 'Город безымянный', target: city, power: ap, hero: withHero, armyP: sentP })
   }, 60000).then(function(r){ return r.json(); }).then(function(j){
     if (j.error){
       // откат — войска остаются дома
@@ -9195,7 +9437,20 @@ setInterval(function(){
   draw();
 }, 250);
 setInterval(save, 5000);
-setInterval(function(){ netSyncNow(); }, 10000);
+setInterval(function(){
+  // в фоновой вкладке синхронизируемся реже (раз в минуту), чтобы не грузить сервер впустую
+  if (document.hidden){
+    if (Date.now() < __syncHiddenNext) return;
+    __syncHiddenNext = Date.now() + 60000;
+  }
+  netSyncNow();
+}, 10000);
+// вернулись на вкладку — сразу догоняем сервер, не дожидаясь тика
+document.addEventListener('visibilitychange', function(){
+  if (document.hidden){ __syncHiddenNext = Date.now() + 60000; return; }
+  __syncNextAt = 0;
+  if (S && S.net && S.net.url && S.cityName) netSyncNow();
+});
 
 function drawIdle(){
   var g = ctx.createLinearGradient(0,0,0,H);
