@@ -619,14 +619,17 @@ function cityCap(c, res) {
   return res === 'food' ? 800 + cityLevelSum(c, 'granary') * 600 : 1200 + cityLevelSum(c, 'storehouse') * 2000;
 }
 // Множители добычи — зеркало клиентского prodMul(): бонус фракции к еде/золоту,
-// репутация (±20% на краях шкалы −100..100) и спутник-кузнец (+10%).
+// репутация (±20% на краях шкалы −100..100), спутник-кузнец (+10%) и таланты
+// героя/наследие (pl.talProd — доли по ресурсам, приходят в sync).
 const FACTION_FOOD = { ibero: 1.15 }, FACTION_GOLD = { rhine: 1.15 };
 function cityProdMul(pl, res) {
   let m = 1;
-  if (res === 'food' && pl && FACTION_FOOD[pl.faction]) m *= FACTION_FOOD[pl.faction];
-  if (res === 'gold' && pl && FACTION_GOLD[pl.faction]) m *= FACTION_GOLD[pl.faction];
+  if (res === 'food' && FACTION_FOOD[pl.faction]) m *= FACTION_FOOD[pl.faction];
+  if (res === 'gold' && FACTION_GOLD[pl.faction]) m *= FACTION_GOLD[pl.faction];
   m *= (1 + clampInt(pl && pl.rep, -100, 100) / 500);
   if (pl && pl.comp === 'gnome') m *= 1.1;
+  const tb = pl && pl.talProd && Number(pl.talProd[res]);
+  if (tb > 0) m *= (1 + Math.min(3, tb));
   return m;
 }
 function cityRate(c, res, pl) {
@@ -675,6 +678,12 @@ function cityTick(pl, now) {
   return c;
 }
 
+// цена ускорения стройки в дукатах (зеркало клиентской speedDucats)
+function speedDucats(leftMs, lvl) {
+  const hours = Math.max(0, Number(leftMs) || 0) / 3600000;
+  const rate = (100 / 24) * (1 + 0.03 * Math.max(0, (clampInt(lvl, 1, 100)) - 1));
+  return Math.max(1, Math.ceil(hours * rate));
+}
 function cityBuild(pl, cc, rr, type) {
   const c = cityInit(pl);
   cityTick(pl, Date.now());
@@ -700,7 +709,8 @@ function cityBuild(pl, cc, rr, type) {
   const cost = cityCost(type, target);
   for (const r in cost) if ((c.res[r] || 0) < cost[r]) return { error: 'Не хватает ресурсов' };
   for (const r in cost) c.res[r] -= cost[r];
-  const secs = target <= 5 ? target * 60 : Math.min(604800, Math.round(300 * Math.pow(1.35, target - 5)));
+  const baseSecs = target <= 5 ? target * 60 : Math.min(604800, Math.round(300 * Math.pow(1.35, target - 5)));
+  const secs = Math.max(5, Math.round(baseSecs * (1 - Math.min(0.5, Math.max(0, Number(pl.talBuild) || 0)))));   // талант «Зодчий»
   c.queues.push({ c: cc, r: rr, type, target, end: Date.now() + secs * 1000 });
   c.q = c.queues[0] || null;
   return { ok: true, city: cityView(pl) };
@@ -873,6 +883,13 @@ const server = http.createServer(async (req, res) => {
       else if (b.comp === null) pl.comp = null;
       // состав войска по типам (сила отрядов каждого типа) — нужен для контр-множителей
       if (b.armyP && typeof b.armyP === 'object') pl.armyP = normArmyP(b.armyP);
+      // таланты героя: бонусы к добыче (доли по ресурсам) и сокращение времени стройки
+      if (b.talProd && typeof b.talProd === 'object'){
+        const tp = {};
+        for (const r of ['wood', 'stone', 'food', 'gold']) tp[r] = Math.min(3, Math.max(0, Number(b.talProd[r]) || 0));
+        pl.talProd = tp;
+      }
+      if (b.talBuild != null) pl.talBuild = Math.min(0.5, Math.max(0, Number(b.talBuild) || 0));
       pl.endlessBest = Math.max(pl.endlessBest || 0, clampInt(b.endlessBest, 0, 1e6));
       // Дукаты клиенту больше не доверяем: только подтверждённые платежи
       // (вебхук ЮKassa / settleDonatePending).
@@ -1252,7 +1269,8 @@ const server = http.createServer(async (req, res) => {
         tq = found;
       }
       const left = Math.max(0, tq.end - now);
-      const units = Math.max(1, Math.ceil(left / 86400000 * 100));   // 1 день = 100 дукатов
+      // та же формула, что у клиента (speedDucats): 100 🪙/сутки × коэф. уровня, почасовое округление
+      const units = speedDucats(left, tq.target);
       const kind = (b.kind === 'gems') ? 'gems' : 'ducats';
       const price = kind === 'gems' ? units * 2 : units;            // 10 дукатов = 20 кристаллов
       if (kind === 'ducats'){
