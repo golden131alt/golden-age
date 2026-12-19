@@ -1047,13 +1047,24 @@ function speedDucats(leftMs, level){
   var rate = (100 / 24) * (1 + 0.03 * Math.max(0, (level || 1) - 1));
   return Math.max(1, Math.ceil(hours * rate));
 }
+// Кристаллы 💎 — «подтолкнуть» стройку: сокращают её на 1 час (или достраивают, если
+// осталось меньше часа). Курс — 3 💎 за «дукат-час» (в 1.5 раза хуже обмена 10 🪙 → 20 💎),
+// поэтому крупные стройки выгоднее завершать дукатами, а кристаллы остаются для мелких
+// ускорений и других трат (зелья, спутники, щиты, смена класса). Ту же формулу считает сервер.
+function speedGems(leftMs, level){
+  var cut = Math.min(Math.max(0, leftMs), 3600000);
+  var hours = cut / 3600000;
+  var rate = (100 / 24) * (1 + 0.03 * Math.max(0, (level || 1) - 1)) * 3;
+  return Math.max(2, Math.ceil(hours * rate));
+}
 // Ускорение стройки: в онлайне очередь на сервере, поэтому достраивает и списывает
 // дукаты/кристаллы сервер (/api/city/speedup), клиент только показывает результат.
 function speedUpNet(qi, kind){
   var q = S.queues[qi]; if (!q) return;
   var left = Math.max(0, q.end - Date.now());
+  var t0 = Date.now();
   if (left < 1000){ toast('Стройка уже завершена'); return; }
-  var cost = speedDucats(left, q.level) * (kind === 'gems' ? 2 : 1);   // кристаллы — двойная цена в дукатах
+  var cost = kind === 'gems' ? speedGems(left, q.level) : speedDucats(left, q.level);
   var cur = kind === 'gems' ? (S.gems||0) : (S.dukats||0);
   if (cur < cost){ toast(kind === 'gems' ? ('Нужно ' + cost + ' кристаллов 💎') : ('Нужно ' + cost + ' дукатов 🪙 — пополните в лавке')); return; }
   if (S.net && S.net.cityOn && S.net.url){
@@ -1070,15 +1081,21 @@ function speedUpNet(qi, kind){
       }
       if (j.city) adoptServerCity(j.city);
       SND.done();
-      log('⚡ «' + B[q.type].name + '» достроена мгновенно за ' + (j.cost || cost) + (kind === 'gems' ? ' кристаллов' : ' дукатов'), 'lgold');
+      if (kind === 'gems' && left > 3600000)
+        log('⏩ «' + B[q.type].name + '» ускорена на 1 час за ' + (j.cost || cost) + ' 💎 (осталось ' + fmtTime(Math.max(0, left - 3600000 + (Date.now() - t0))) + ')', 'lgold');
+      else
+        log('⚡ «' + B[q.type].name + '» достроена мгновенно за ' + (j.cost || cost) + (kind === 'gems' ? ' 💎' : ' 🪙'), 'lgold');
       refreshUI(); save();
     }).catch(function(){ toast('Сервер недоступен — ускорение не применено'); });
     return;
   }
-  if (kind === 'gems') S.gems -= cost; else S.dukats -= cost;
-  q.end = Date.now();
+  if (kind === 'gems'){ S.gems -= cost; q.end = Math.max(Date.now(), q.end - 3600000); }
+  else { S.dukats -= cost; q.end = Date.now(); }
   SND.done();
-  log('⚡ «' + B[q.type].name + '» достроена мгновенно за ' + cost + (kind === 'gems' ? ' кристаллов' : ' дукатов'), 'lgold');
+  if (kind === 'gems' && left > 3600000)
+    log('⏩ «' + B[q.type].name + '» ускорена на 1 час за ' + cost + ' 💎 (осталось ' + fmtTime(Math.max(0, q.end - Date.now())) + ')', 'lgold');
+  else
+    log('⚡ «' + B[q.type].name + '» достроена мгновенно за ' + cost + (kind === 'gems' ? ' 💎' : ' 🪙'), 'lgold');
   refreshUI(); save();
 }
 // Сторож очереди стройки: не даёт «0:00» висеть вечно.
@@ -7825,15 +7842,17 @@ function cityTick(){
       var qq2 = S.queues[parseInt(els[qi7].getAttribute('data-qi'),10)];
       if (!qq2) continue;
       var left2 = Math.max(0, qq2.end - Date.now());
-      var cd2 = speedDucats(left2, qq2.level);
-      els[qi7].textContent = (left2 > 0 ? 'Осталось: ' + fmtTime(left2) : '⏳ завершается на сервере…') + ' • ⚡ ' + cd2 + ' 🪙 или ' + (cd2*2) + ' 💎';
+      var cd2 = speedDucats(left2, qq2.level), cg2 = speedGems(left2, qq2.level);
+      els[qi7].textContent = (left2 > 0 ? 'Осталось: ' + fmtTime(left2) : '⏳ завершается на сервере…') +
+        ' • ⚡ достроить ' + cd2 + ' 🪙 • ⏩ ' + (left2 > 3600000 ? '−1 час ' : 'достроить ') + cg2 + ' 💎';
       if (pgs[qi7] && pgs[qi7].firstElementChild) pgs[qi7].firstElementChild.style.width = Math.min(100, 100 - left2/(qq2.total*1000)*100) + '%';
     }
     for (var si=0; si<spds.length; si++){
       var q4 = S.queues[parseInt(spds[si].getAttribute('data-qi'),10)];
       if (!q4) continue;
-      var cd4 = speedDucats(Math.max(0, q4.end - Date.now()), q4.level);
-      spds[si].textContent = spds[si].getAttribute('data-spd')==='duc'? ('⚡ ' + cd4 + ' 🪙') : ('⚡ ' + (cd4*2) + ' 💎');
+      var lft4 = Math.max(0, q4.end - Date.now());
+      var cd4 = speedDucats(lft4, q4.level), cg4 = speedGems(lft4, q4.level);
+      spds[si].textContent = spds[si].getAttribute('data-spd')==='duc' ? ('⚡ Достроить ' + cd4 + ' 🪙') : ('⏩ ' + (lft4 > 3600000 ? '−1 ч ' : 'достроить ') + cg4 + ' 💎');
     }
   }
   var all = btns.querySelectorAll('[data-cost]');
@@ -7881,19 +7900,22 @@ function refreshCity(){
         var q = S.queues[qi];
         var left = Math.max(0, q.end-Date.now());
         var pct = Math.min(100, 100 - left/(q.total*1000)*100);
-        var cd = speedDucats(left, q.level);
+        var cd = speedDucats(left, q.level), cg = speedGems(left, q.level);
         var row = document.createElement('div'); row.className = 'brow';
         row.style.cssText = 'border-bottom:1px solid rgba(147,113,47,0.3); padding:6px 0; display:block;';
         row.innerHTML = '<span class="name">' + B[q.type].name + (q.level>1? ' → ур.'+q.level : '') + '</span><br>' +
-          '<span class="qltext" data-qi="' + qi + '">' + (left > 0 ? 'Осталось: ' + fmtTime(left) : '⏳ завершается на сервере…') + ' • ⚡ ' + cd + ' 🪙 или ' + (cd*2) + ' 💎</span>' +
+          '<span class="qltext" data-qi="' + qi + '">' + (left > 0 ? 'Осталось: ' + fmtTime(left) : '⏳ завершается на сервере…') +
+          ' • ⚡ достроить ' + cd + ' 🪙 • ⏩ ' + (left > 3600000 ? '−1 час ' : 'достроить ') + cg + ' 💎</span>' +
           '<div class="prog" data-qi="' + qi + '"><div style="width:'+pct+'%"></div></div>';
         var b1 = document.createElement('button'); b1.className='small';
         b1.setAttribute('data-spd','duc'); b1.setAttribute('data-qi', qi);
-        b1.textContent = '⚡ ' + cd + ' 🪙';
+        b1.title = 'Дукаты: мгновенно завершить стройку целиком';
+        b1.textContent = '⚡ Достроить ' + cd + ' 🪙';
         b1.onclick = function(){ speedUpDucats(qi); };
         var b2 = document.createElement('button'); b2.className='small';
         b2.setAttribute('data-spd','gem'); b2.setAttribute('data-qi', qi);
-        b2.textContent = '⚡ ' + (cd*2) + ' 💎';
+        b2.title = 'Кристаллы: сократить стройку на 1 час (если осталось меньше часа — достроить)';
+        b2.textContent = '⏩ ' + (left > 3600000 ? '−1 ч ' : 'достроить ') + cg + ' 💎';
         b2.onclick = function(){ speedUpGems(qi); };
         row.appendChild(b1); row.appendChild(b2);
         btns.appendChild(row);

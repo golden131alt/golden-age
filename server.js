@@ -678,11 +678,20 @@ function cityTick(pl, now) {
   return c;
 }
 
-// цена ускорения стройки в дукатах (зеркало клиентской speedDucats)
+// Цена ускорения стройки (зеркало клиентских speedDucats / speedGems).
+// Дукаты 🪙 — мгновенное завершение целиком: 100 🪙/сутки × 1.03^(ур−1), почасовая точность.
 function speedDucats(leftMs, lvl) {
   const hours = Math.max(0, Number(leftMs) || 0) / 3600000;
-  const rate = (100 / 24) * (1 + 0.03 * Math.max(0, (clampInt(lvl, 1, 100)) - 1));
+  const rate = (100 / 24) * (1 + 0.03 * Math.max(0, clampInt(lvl, 1, 100) - 1));
   return Math.max(1, Math.ceil(hours * rate));
+}
+// Кристаллы 💎 — только «подтолкнуть»: −1 час (или достроить, если осталось меньше часа),
+// курс 3 💎 за «дукат-час» (в 1.5 раза хуже обмена 10 🪙 → 20 💎), минимум 2 💎.
+function speedGems(leftMs, lvl) {
+  const cut = Math.min(Math.max(0, Number(leftMs) || 0), 3600000);
+  const hours = cut / 3600000;
+  const rate = (100 / 24) * (1 + 0.03 * Math.max(0, clampInt(lvl, 1, 100) - 1)) * 3;
+  return Math.max(2, Math.ceil(hours * rate));
 }
 function cityBuild(pl, cc, rr, type) {
   const c = cityInit(pl);
@@ -1269,10 +1278,12 @@ const server = http.createServer(async (req, res) => {
         tq = found;
       }
       const left = Math.max(0, tq.end - now);
-      // та же формула, что у клиента (speedDucats): 100 🪙/сутки × коэф. уровня, почасовое округление
-      const units = speedDucats(left, tq.target);
+      // Дукаты 🪙 — мгновенное завершение стройки целиком (speedDucats).
+      // Кристаллы 💎 — только «подтолкнуть»: −1 час (или достроить, если осталось меньше
+      // часа) по курсу 3 💎 за дукат-час (speedGems). Крупные стройки выгоднее докручивать
+      // дукатами — кристаллы не могут заменить донат-валюту.
       const kind = (b.kind === 'gems') ? 'gems' : 'ducats';
-      const price = kind === 'gems' ? units * 2 : units;            // 10 дукатов = 20 кристаллов
+      const price = kind === 'gems' ? speedGems(left, tq.target) : speedDucats(left, tq.target);
       if (kind === 'ducats'){
         if ((pl.ducats || 0) < price)
           return send(res, 400, { error: 'Нужно ' + price + ' дукатов 🪙 — пополните в лавке', ducats: pl.ducats || 0, gems: pl.gems || 0 });
@@ -1282,12 +1293,14 @@ const server = http.createServer(async (req, res) => {
           return send(res, 400, { error: 'Нужно ' + price + ' кристаллов 💎', ducats: pl.ducats || 0, gems: pl.gems || 0 });
         pl.gems = (pl.gems || 0) - price;
       }
-      tq.end = now;             // cityTick ниже закроет стройку и выдаст уровень
+      const cut = kind === 'gems' ? Math.min(left, 3600000) : left;
+      if (kind === 'ducats') tq.end = now;                        // достроит cityTick ниже
+      else tq.end = Math.max(now, tq.end - 3600000);              // −1 час; если осталось меньше — закроется
       cityTick(pl, now);
       pl.gold = Math.floor(t.res.gold || 0);
       pl.food = Math.floor(t.res.food || 0);
       savePlayers();
-      return send(res, 200, { ok: true, city: cityView(pl), ducats: pl.ducats || 0, gems: pl.gems || 0, cost: price });
+      return send(res, 200, { ok: true, city: cityView(pl), ducats: pl.ducats || 0, gems: pl.gems || 0, cost: price, cut: cut });
     }
 
     // ---------- снос постройки: сервер удаляет клетку и возвращает 40% стоимости уровня ----------
