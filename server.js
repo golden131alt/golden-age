@@ -190,32 +190,120 @@ function allyPerk(name, perk){
 // крепости находится странствующий торговец: если игрок правильно проведёт разговор,
 // торговец поселяется в городе и открывает наёмную лавку (MERC_UNITS).
 const NPCS = [
-  { id:'bandits',  name:'Логово разбойников', x:7,  y:6,  def:700,  walls:900,  unit:'berserker',   count:6, cd:6*3600000,
-    desc:'Лагерь лесных разбойников за частоколом: костры, награбленное добро, пленные купцы.' },
-  { id:'griffins', name:'Гнездо грифонов',    x:32, y:8,  def:1400, walls:1500, unit:'griffin',     count:4, cd:8*3600000,
-    desc:'Скалистое гнездо на отрогах: грифоны кружат над башней, не подпуская чужаков.' },
-  { id:'mercs',    name:'Лагерь наёмников',   x:21, y:13, def:1200, walls:1100, unit:'landsknecht', count:6, cd:6*3600000,
-    desc:'Шатры вольных отрядов: продают шпаги тому, кто заплатит, — или тому, кто сильнее.' },
-  { id:'warlock',  name:'Башня колдуна',      x:11, y:31, def:2100, walls:2400, unit:'warlock',     count:5, cd:10*3600000,
-    desc:'Чёрная башня над оврагом: по ночам оттуда тянет холодом и слышен шёпот.' },
-  { id:'undead',   name:'Курган нежити',      x:30, y:32, def:2600, walls:2600, unit:'cataphract',  count:5, cd:10*3600000,
-    desc:'Древний курган: кости в ржавой броне поднимаются на защиту усыпальницы.' },
-  { id:'frost',    name:'Ледяная застава',    x:5,  y:21, def:3400, walls:3400, unit:'frost',       count:3, cd:12*3600000,
-    desc:'Застава на северном склоне: снег, лёд и великаны, что спят под ним.' }
+  // ЭНДГЕЙМ-КРЕПОСТИ: сильные гарнизоны (эндгейм-контент), у каждой свой СОСТАВ войск
+  // (share — доли стандартных типов в %), поэтому контр-состав армии и особые отряды
+  // решают исход. tier — условная ступень сложности (для подсказок в карточке).
+  { id:'bandits',  name:'Логово разбойников', x:7,  y:6,  def:2600,  walls:2200, unit:'berserker',   count:8, cd:8*3600000,  tier:1,
+    share:{ inf:60, mage:20, cav:20, treb:0 },
+    desc:'Лагерь лесных разбойников за частоколом: ощетинившаяся пиками пехота и засады в кустах.' },
+  { id:'griffins', name:'Гнездо грифонов',    x:32, y:8,  def:4400,  walls:3600, unit:'griffin',     count:5, cd:10*3600000, tier:2,
+    share:{ inf:20, mage:40, cav:30, treb:10 },
+    desc:'Скалистое гнездо на отрогах: тучи лучников и грифоны, пикирующие с высоты на требушеты.' },
+  { id:'mercs',    name:'Лагерь наёмников',   x:21, y:13, def:3800,  walls:3000, unit:'landsknecht', count:8, cd:8*3600000,  tier:1,
+    share:{ inf:50, mage:15, cav:35, treb:0 },
+    desc:'Шатры вольных отрядов: тяжёлая конница и алебардщики, готовые драться за того, кто смелее.' },
+  { id:'warlock',  name:'Башня колдуна',      x:11, y:31, def:6400,  walls:5400, unit:'warlock',     count:6, cd:12*3600000, tier:2,
+    share:{ inf:25, mage:45, cav:15, treb:15 },
+    desc:'Чёрная башня над оврагом: колдуны, град стрел и зачарованные баллисты.' },
+  { id:'undead',   name:'Курган нежити',      x:30, y:32, def:8600,  walls:7000, unit:'cataphract',  count:6, cd:12*3600000, tier:3,
+    share:{ inf:45, mage:10, cav:40, treb:5 },
+    desc:'Древний курган: костяная конница в ржавой броне и стена щитов, не знающая страха.' },
+  { id:'frost',    name:'Ледяная застава',    x:5,  y:21, def:12000, walls:9500, unit:'frost',       count:4, cd:16*3600000, tier:3,
+    share:{ inf:35, mage:20, cav:25, treb:20 },
+    desc:'Застава на северном склоне: ледяные великаны, снежные засады и баллисты на стенах. Эндгейм-цель.' }
 ];
 const SPEC_UNITS = {
+  // Особые отряды превосходят стандартные по силе (26–46 против 14–16) и имеют свою
+  // «камень-ножницы-бумага» (SPEC_VS): сильны против одних типов, слабы против других.
   berserker:  { name:'Берсерк',              power:26 },
   griffin:    { name:'Наездник на грифоне',  power:34 },
   landsknecht:{ name:'Ландскнехт',           power:22 },
   warlock:    { name:'Тёмный маг',           power:30 },
   cataphract: { name:'Катафракт',            power:30 },
-  frost:      { name:'Ледяной великан',      power:46 }
+  frost:      { name:'Ледяной великан',      power:46 },
+  crossbow:   { name:'Наёмный арбалетчик',   power:20 },
+  condottiere:{ name:'Кондотьер',            power:30 }
 };
+// Контр-множители особых отрядов (зеркало клиентского SPEC_VS): строка юнита i — его
+// множитель против типа j (стандартные inf/mage/cav/treb и особые). Нет записи = 1.
+const SPEC_VS = {
+  // пехота-элита: рубит конницу и катафрактов, но гибнет под стрелами и магией
+  berserker:  { inf:1.10, mage:0.70, cav:1.55, treb:1.00, cataphract:1.30, griffin:0.80, landsknecht:1.10, warlock:0.65, frost:1.25, crossbow:0.70, condottiere:1.35 },
+  // воздушная конница: гроза лучников, требушетов и колдунов, но уязвима для арбалетчиков и катафрактов
+  griffin:    { inf:0.90, mage:1.55, cav:1.00, treb:1.45, cataphract:0.75, berserker:1.15, warlock:1.35, crossbow:0.70, landsknecht:0.95, condottiere:0.95, frost:1.00 },
+  // наёмная пехота: держит конницу, слаба против лучников и магии
+  landsknecht:{ inf:1.15, mage:0.75, cav:1.45, treb:1.00, cataphract:1.25, berserker:0.90, condottiere:1.30, crossbow:0.95, warlock:0.70, frost:0.85 },
+  // тёмный маг: выжигает пехоту и берсерков, но беззащитен перед конницей и грифонами
+  warlock:    { inf:1.50, mage:1.00, cav:0.65, treb:1.10, berserker:1.35, landsknecht:1.30, cataphract:0.70, griffin:0.65, condottiere:0.70, frost:1.10, crossbow:1.05 },
+  // тяжёлая конница: давит лучников, требушеты и грифонов; вязнет в пехоте и под берсерками
+  cataphract: { inf:0.65, mage:1.55, cav:1.00, treb:1.60, berserker:0.70, landsknecht:0.80, griffin:1.30, warlock:1.30, crossbow:0.70, condottiere:1.05, frost:0.65 },
+  // ледяной великан: живая осадная башня — ломает пехоту и стены, но неповоротлив против конницы и арбалетчиков
+  frost:      { inf:1.40, mage:1.00, cav:0.70, treb:1.00, berserker:1.20, landsknecht:1.35, cataphract:1.10, crossbow:0.75, condottiere:0.75, warlock:0.90, griffin:1.00 },
+  // арбалетчик: пробивает броню — пехота, катафракты, великаны; слаб в ближнем бою с конницей
+  crossbow:   { inf:1.45, mage:1.00, cav:0.65, treb:1.05, cataphract:1.30, frost:1.20, berserker:1.25, landsknecht:1.00, condottiere:0.75, griffin:1.25, warlock:0.95 },
+  // кондотьер: конный капитан — рвёт лучников, колдунов и требушеты, но слаб против пехоты
+  condottiere:{ inf:0.70, mage:1.50, cav:1.00, treb:1.40, berserker:0.75, landsknecht:0.70, cataphract:0.95, warlock:1.30, griffin:1.05, frost:1.25, crossbow:1.25 }
+};
+// ЭЛИТНЫЕ АРТЕФАКТЫ: уникальная добыча эндгейм-крепостей (не продаются в лавке).
+// Выпадают за победу над своей крепостью с шансом chance, один раз (pl.elite — массив id).
+const ELITE = {
+  el_axe:    { id:'el_axe',     icon:'🪓', name:'Топор Берсерка',         slot:'weapon', npc:'bandits',  chance:0.04 },
+  el_halberd:{ id:'el_halberd', icon:'🗡️', name:'Алебарда ландскнехта', slot:'weapon', npc:'mercs',    chance:0.04 },
+  el_horn:   { id:'el_horn',    icon:'🪶', name:'Рог грифона',            slot:'amulet', npc:'griffins', chance:0.05 },
+  el_tome:   { id:'el_tome',    icon:'📕', name:'Гримуар колдуна',        slot:'amulet', npc:'warlock',  chance:0.05 },
+  el_helm:   { id:'el_helm',    icon:'🪖', name:'Шлем катафракта',        slot:'helm',   npc:'undead',   chance:0.06 },
+  el_heart:  { id:'el_heart',   icon:'💎', name:'Сердце великана',        slot:'ring',   npc:'frost',    chance:0.06 }
+};
+// Уровни элитных артефактов: 1..ELITE_MAX_LVL. Повторная победа над крепостью-источником
+// с шансом ELITE_UPGRADE_CHANCE (10%) повышает уровень артефакта на 1 (статы растут на +25% за уровень).
+const ELITE_MAX_LVL = 5;
+const ELITE_UPGRADE_CHANCE = 0.10;
+function eliteOfNpc(id){ for (const k in ELITE){ if (ELITE[k].npc === id) return ELITE[k]; } return null; }
+function eliteNorm(pl){
+  if (!Array.isArray(pl.elite)) pl.elite = [];
+  if (!pl.eliteLvl || typeof pl.eliteLvl !== 'object') pl.eliteLvl = {};
+}
 const MERC_UNITS = {
   landsknecht:{ name:'Ландскнехт',            power:22, gold:120 },
   crossbow:   { name:'Наёмный арбалетчик',    power:20, gold:100 },
   condottiere:{ name:'Кондотьер',             power:30, gold:240 }
 };
+function specPowerOf(units){ let p = 0; for (const t in (units || {})){ const u = SPEC_UNITS[t]; if (u) p += (units[t] || 0) * u.power; } return p; }
+// средний контр-множитель НАШИХ особых отрядов против состава врага:
+// enemyShare — доли/силы стандартных типов (%), enemyUnits — особые отряды врага (кол-во)
+function specVsMul(units, enemyShare, enemyUnits){
+  const sh = {}; let tot = 0;
+  for (const k of UNIT_KEYS){ const v = (enemyShare && enemyShare[k]) || 0; if (v > 0){ sh[k] = v; tot += v; } }
+  if (enemyUnits) for (const t in enemyUnits){ const u = SPEC_UNITS[t]; if (!u) continue; const v = (enemyUnits[t] || 0) * u.power; if (v > 0){ sh[t] = v; tot += v; } }
+  if (!(tot > 0)) return 1;
+  let eff = 0, wsum = 0;
+  for (const t in (units || {})){
+    const u = SPEC_UNITS[t]; if (!u) continue;
+    const w = (units[t] || 0) * u.power; if (!(w > 0)) continue;
+    const row = SPEC_VS[t] || {};
+    let m = 0;
+    for (const j in sh){ const v = row[j] !== undefined ? row[j] : 1; m += (sh[j] / tot) * v; }
+    eff += w * m; wsum += w;
+  }
+  return wsum > 0 ? eff / wsum : 1;
+}
+// наоборот: во сколько раз ВРАЖЕСКИЙ состав слабее против наших особых отрядов
+// (обратные множители SPEC_VS: берсерк ×1.55 против конницы → конница ×0.65 против берсерка)
+function specDefVs(units, enemyShare){
+  const sh = {}; let tot = 0;
+  for (const k of UNIT_KEYS){ const v = (enemyShare && enemyShare[k]) || 0; if (v > 0){ sh[k] = v; tot += v; } }
+  if (!(tot > 0)) return 1;
+  let eff = 0, wsum = 0;
+  for (const t in (units || {})){
+    const u = SPEC_UNITS[t]; if (!u) continue;
+    const w = (units[t] || 0) * u.power; if (!(w > 0)) continue;
+    const row = SPEC_VS[t] || {};
+    let m = 0;
+    for (const j in sh){ const v = row[j] !== undefined ? row[j] : 1; m += (sh[j] / tot) * (v > 0 ? 1 / v : 1); }
+    eff += w * m; wsum += w;
+  }
+  return wsum > 0 ? eff / wsum : 1;
+}
 let NPC_STATE = {};
 try { NPC_STATE = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'npcs.json'), 'utf8')) || {}; } catch(e){ NPC_STATE = {}; }
 function saveNpcState(){ try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(path.join(DATA_DIR, 'npcs.json'), JSON.stringify(NPC_STATE)); } catch(e){} }
@@ -223,7 +311,10 @@ function npcInfo(n){
   const st = NPC_STATE[n.id] || {};
   const cdEff = process.env.GA_TEST ? 3000 : (n.cd || 6*3600000);   // на стенде крепости восстанавливаются быстро
   const readyAt = (st.clearedAt || 0) + cdEff;
-  return { id:n.id, name:n.name, x:n.x, y:n.y, def:n.def, walls:n.walls, unit:n.unit, count:n.count, desc:n.desc,
+  const el = eliteOfNpc(n.id);
+  return { id:n.id, name:n.name, x:n.x, y:n.y, def:n.def, walls:n.walls, unit:n.unit, count:n.count, desc:n.desc, tier:n.tier || 1,
+           share:n.share || { inf:50, mage:20, cav:30, treb:0 },
+           elite: el ? { id: el.id, name: el.name, icon: el.icon, chance: el.chance, maxLvl: ELITE_MAX_LVL, upgradeChance: ELITE_UPGRADE_CHANCE } : null,
            ready: Date.now() >= readyAt, nextAt: Math.max(0, readyAt - Date.now()) };
 }
 function npcUnitsNorm(pl){ if (!pl.units || typeof pl.units !== 'object') pl.units = {}; }
@@ -239,8 +330,8 @@ function bpNorm(pl){
   if (!pl.bpHires || typeof pl.bpHires !== 'object') pl.bpHires = { day: '', used: 0 };
 }
 function bpDropChance(def){
-  // 700 → 1%, 3400 → 5%
-  const t = Math.max(0, Math.min(1, (def - 700) / 2700));
+  // 2600 → 1%, 12000 → 5% (эндгейм-крепости щедрее)
+  const t = Math.max(0, Math.min(1, (def - 2600) / 9400));
   return 0.01 + 0.04 * t;
 }
 
@@ -911,7 +1002,7 @@ function emptyPlayer(city){
   return { city: city, x: x, y: y, heroLvl: 1, dungeon: 1, wave: 0, rep: 0,
            endlessBest: 0, ducats: 0, armyPower: 0, wall: 1,
            gold: 0, food: 0, updated: Date.now(), banned: false,
-           units: {}, merchant: 0, merchantPending: 0, npcWins: 0, bp: {}, bpHires: { day: '', used: 0 } };
+           units: {}, merchant: 0, merchantPending: 0, npcWins: 0, bp: {}, bpHires: { day: '', used: 0 }, elite: [], eliteLvl: {} };
 }
 function pushChat(city, text, sys, tag){
   chat.push({ id: chat.length ? chat[chat.length-1].id + 1 : 1,
@@ -1148,7 +1239,8 @@ const server = http.createServer(async (req, res) => {
         city: cityView(pl),
         saved: { gold: pl.gold || 0, food: pl.food || 0, ducats: pl.ducats || 0, gems: pl.gems || 0, heroLvl: pl.heroLvl || 1, dungeon: pl.dungeon || 1, wave: pl.wave || 0, rep: pl.rep || 0, endlessBest: pl.endlessBest || 0, wall: pl.wall || 0, shieldUntil: pl.shieldUntil || 0, alliance: pl.alliance || null, armyPower: pl.armyPower || 0 },
         ally: pl.alliance ? { name: pl.alliance, perks: allyPerksOf(pl.alliance), perkProg: allyProgressOf(pl.alliance), leader: (alliances[keyOf(pl.alliance)] || {}).leader || null, open: !!(alliances[keyOf(pl.alliance)] || {}).open } : null,
-        units: (npcUnitsNorm(pl), bpNorm(pl), pl.units), merchant: !!pl.merchant, npcWins: pl.npcWins || 0,
+        units: (npcUnitsNorm(pl), bpNorm(pl), eliteNorm(pl), pl.units), merchant: !!pl.merchant, npcWins: pl.npcWins || 0,
+        elite: pl.elite, eliteLvl: (eliteNorm(pl), pl.eliteLvl),
         bp: pl.bp, bpHires: pl.bpHires, bpCfg: { parts: BP_PARTS, count: BP_HIRE_COUNT, perDay: BP_HIRES_PER_DAY },
         invites: (pl.invites && Object.keys(pl.invites).length) ? Object.keys(pl.invites).map(n => pl.invites[n]) : null,
         clientVersion: getClientVer(),
@@ -1726,14 +1818,17 @@ const server = http.createServer(async (req, res) => {
           const mp = normArmyP(m.armyP || att.armyP);
           for (const k of UNIT_KEYS) attP[k] += mp[k];
           const mk = players[m.key];
-          total += Math.round((m.power || 0) * counterMul(mp, defP) * (1 + allyBonus(mk && mk.alliance, 'atk')));
+          const sm = specVsMul(mk && mk.units, armyShareOf(defP), def.units);
+          total += Math.round((m.power || 0) * counterMul(mp, defP) * sm * (1 + allyBonus(mk && mk.alliance, 'atk')));
         }
         members = r.members.map(m => m.city);
       } else {
         // умение альянса «Атака армии»: +2% силы за уровень
-        total = Math.round((inc.power || 0) * counterMul(attP, defP) * (1 + allyBonus(att.alliance, 'atk')));
+        const sm0 = specVsMul(att.units, armyShareOf(defP), def.units);
+        total = Math.round((inc.power || 0) * counterMul(attP, defP) * sm0 * (1 + allyBonus(att.alliance, 'atk')));
       }
-      const atkMul = counterMul(attP, defP), defMul = counterMul(defP, attP);
+      const atkMul = counterMul(attP, defP) * specVsMul(att.units, armyShareOf(defP), def.units);
+      const defMul = counterMul(defP, attP) * specVsMul(def.units, armyShareOf(attP), att.units) * specDefVs(att.units, armyShareOf(defP));
       const defEff = Math.round(defRaw * defMul);
       const bp = siegeBlueprint(defEff, wl);
       bp.apStart = total; bp.defRaw = defRaw; bp.atkMul = round2(atkMul); bp.defMul = round2(defMul);
@@ -1766,7 +1861,8 @@ const server = http.createServer(async (req, res) => {
       const defP = defArmyPOf(def, now);
       const ownP = normArmyP((b.armyP && typeof b.armyP === 'object') ? b.armyP : (inc.armyP || att.armyP));
       const ownRaw = Math.max(0, Math.round(att.armyPower || 0));
-      let ownAtk = Math.max(0, Math.round(ownRaw * counterMul(ownP, defP) * (1 + allyBonus(att.alliance, 'atk'))));
+      const ownSpecMul = specVsMul(att.units, armyShareOf(defP), def.units);
+      let ownAtk = Math.max(0, Math.round(ownRaw * counterMul(ownP, defP) * ownSpecMul * (1 + allyBonus(att.alliance, 'atk'))));
       let atkTotal = ownAtk;
       const allP = normArmyP(ownP);
       if (isCoop){
@@ -1775,12 +1871,12 @@ const server = http.createServer(async (req, res) => {
           const mp = normArmyP(m.armyP || null);
           for (const k of UNIT_KEYS) allP[k] += mp[k];
           const mk2 = players[m.key];
-          atkTotal += Math.max(0, Math.round(Math.max(0, Math.round(m.power || 0)) * counterMul(mp, defP) * (1 + allyBonus(mk2 && mk2.alliance, 'atk'))));
+          atkTotal += Math.max(0, Math.round(Math.max(0, Math.round(m.power || 0)) * counterMul(mp, defP) * specVsMul(mk2 && mk2.units, armyShareOf(defP), def.units) * (1 + allyBonus(mk2 && mk2.alliance, 'atk'))));
         }
       }
       const wl2 = hasTownCells(def) ? wallLevelOf(def) : (def.wall || 0);
       const defRaw2 = Math.round(defPowerOf(def, now) * (1 + allyBonus(def.alliance, 'def')));
-      const defEff2 = Math.round(defRaw2 * counterMul(defP, allP));
+      const defEff2 = Math.round(defRaw2 * counterMul(defP, allP) * specVsMul(def.units, armyShareOf(allP), att.units) * specDefVs(att.units, armyShareOf(defP)));
       const bp2 = siegeBlueprint(defEff2, wl2);
       let win, attLoss, defLoss, atkPowerRec = Math.round(atkTotal), defPowerRec = Math.round(defEff2 * (1 + 0.05 * wl2));
       let siegeUsed = false;
@@ -2266,10 +2362,21 @@ const server = http.createServer(async (req, res) => {
       if (!n) return send(res, 404, { error: 'Крепость не найдена' });
       const inf = npcInfo(n);
       if (!inf.ready) return send(res, 400, { error: 'Крепость разорена — защитники вернутся через ' + Math.ceil(inf.nextAt / 60000) + ' мин' });
-      const wallLvl = 4 + Math.round(n.walls / 800);
+      const share = n.share || { inf: 50, mage: 20, cav: 30, treb: 0 };
+      const attP = normArmyP(pl.armyP);
+      npcUnitsNorm(pl);
+      // контр-множители (UNIT_VS для стандартных войск + SPEC_VS для особых отрядов)
+      const atkMul = counterMul(attP, share);
+      const specMul = specVsMul(pl.units, share, null);
+      const specDefMul = specDefVs(pl.units, share);
+      const wallLvl = 4 + Math.round(n.walls / 700);
+      const garHp = Math.round(n.def * 0.9);
+      const garAtk = Math.round(16 + n.def / 130);
       return send(res, 200, { ok: true, npc: inf,
-        siege: { wallMax: n.walls, wall: wallLvl, garHp: Math.round(n.def * 0.9), garAtk: Math.round(14 + n.def / 120), apStart: 0 },
-        def: n.def, loot: { gold: Math.round(n.def * 8), food: Math.round(n.def * 5) } });
+        siege: { wallMax: n.walls, wall: wallLvl, garHp: garHp, garAtk: garAtk, apStart: 0 },
+        def: n.def, loot: { gold: Math.round(n.def * 6), food: Math.round(n.def * 4) },
+        share: share, atkMul: round2(atkMul), specMul: round2(specMul), defMul: round2(counterMul(share, attP)), specDefMul: round2(specDefMul),
+        mySpec: pl.units });
     }
     if (req.method === 'POST' && p === '/api/npc/win'){
       const b = await body(req);
@@ -2300,8 +2407,32 @@ const server = http.createServer(async (req, res) => {
       if (!pl.merchant && !pl.merchantPending && (process.env.GA_TEST ? true : Math.random() < 0.01)){ merchantRoll = true; pl.merchantPending = 1; }
       savePlayers();
       pushChat('', '🏴 «' + pl.city + '» разорил ' + n.name + ' — добыча: ' + ((SPEC_UNITS[n.unit] || {}).name || n.unit) + ' ×' + n.count, true);
+      // элитный артефакт: уникальная добыча крепости (один раз, шанс 4–6%)
+      eliteNorm(pl);
+      let eliteDrop = null;
+      const el = eliteOfNpc(n.id);
+      if (el){
+        const have = pl.elite.indexOf(el.id) >= 0;
+        if (!have){
+          // первый дроп: шанс крепости (4–6%)
+          if (process.env.GA_TEST ? true : Math.random() < el.chance){
+            pl.elite.push(el.id); pl.eliteLvl[el.id] = 1;
+            eliteDrop = { id: el.id, name: el.name, icon: el.icon, slot: el.slot, chance: el.chance, kind: 'new', lvl: 1, maxLvl: ELITE_MAX_LVL };
+            pushChat('', '⚜ «' + pl.city + '» добыл элитный артефакт: ' + el.icon + ' ' + el.name, true);
+          }
+        } else {
+          // уже есть: повторная победа усиливает артефакт (шанс 10%, +1 уровень, максимум +4)
+          const cur = clampInt(pl.eliteLvl[el.id], 1, ELITE_MAX_LVL);
+          if (cur < ELITE_MAX_LVL && (process.env.GA_TEST ? true : Math.random() < ELITE_UPGRADE_CHANCE)){
+            pl.eliteLvl[el.id] = cur + 1;
+            eliteDrop = { id: el.id, name: el.name, icon: el.icon, slot: el.slot, kind: 'upgrade', lvl: cur + 1, maxLvl: ELITE_MAX_LVL, chance: ELITE_UPGRADE_CHANCE };
+            pushChat('', '⚜ «' + pl.city + '» усилил элитный артефакт: ' + el.icon + ' ' + el.name + ' → +' + cur + ' уровня', true);
+          }
+        }
+      }
+      savePlayers();
       return send(res, 200, { ok: true, unit: n.unit, count: n.count, units: pl.units, npcWins: pl.npcWins, merchantRoll: merchantRoll,
-        bp: bpDrop, bpAll: pl.bp, bpChance: Math.round(bpChance * 100) });
+        bp: bpDrop, bpAll: pl.bp, bpChance: Math.round(bpChance * 100), elite: eliteDrop, eliteAll: pl.elite, eliteLvl: pl.eliteLvl });
     }
     if (req.method === 'POST' && p === '/api/merchant/accept'){
       const b = await body(req);
