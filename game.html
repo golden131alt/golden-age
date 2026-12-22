@@ -748,7 +748,7 @@ var B = {
     cost: l=>({wood:120*l, stone:160*l, gold:30*l}), max:30, time: s=>20+s*10 },
   granary: { name:'Амбар', desc:'Поднимает потолок провизии: +600 за уровень. Несколько амбаров складываются.', prod:null,
     cost: l=>({wood:100*l, stone:60*l, gold:20*l}), max:30, time: s=>18+s*9 },
-  healer: { name:'Палатка целителя', desc:'Варит зелья: целебные, боевые и оборонительные. Уровень открывает грейды.', prod:null,
+  healer: { name:'Палатка целителя', desc:'Варит зелья. Каждый уровень: +5% к силе зелий, −3% к цене варки, новые грейды (4-й — с ур. 6), двойная варка (с ур. 4) и варка партией ×5 (с ур. 8).', prod:null,
     cost: l=>({wood:90*l, stone:40*l, gold:50*l}), max:30, time: s=>18+s*9 },
   barracks: { name:'Казармы', desc:'Вмещает войско: +6 к пределу за уровень. Уровень повышает силу отрядов.',
     cost: l=>({wood:100*l, stone:80*l, food:40*l}), max:30, time: s=>22+s*10 },
@@ -2957,13 +2957,13 @@ function siegeBreach(){
 }
 function siegePotion(){
   // выпиваем одно из зелий прямо в осаде
-  var order = ['heal3','heal2','heal1','war3','war2','war1','def3','def2','def1'];
+  var order = ['heal4','heal3','heal2','heal1','war4','war3','war2','war1','def4','def3','def2','def1'];
   var id = null;
   for (var i=0;i<order.length;i++) if (S.potionsInv[order[i]]){ id = order[i]; break; }
   if (!id){ sglog('В обозе нет зелий — сварите их в палатке целителя'); renderSg(); return; }
-  var val = BREW_VAL[id];
+  var val = brewVal(id);
   if (id.indexOf('heal')===0){
-    var heal = id==='heal3'? heroMaxHp() : Math.round(heroMaxHp()*val);
+    var heal = val >= 1 ? heroMaxHp() : Math.round(heroMaxHp()*val);
     SG.heroHp = Math.min(heroMaxHp(), SG.heroHp+heal);
     sglog('❤ Целители подносят зелье: герой + ' + heal + ' HP');
   } else if (id.indexOf('war')===0){
@@ -3249,7 +3249,11 @@ var ELITE = {
   el_horn:   { id:'el_horn',    icon:'🪶', name:'Рог грифона',             slot:'amulet', npc:'griffins', npcName:'Гнездо грифонов',    chance:0.05, atk:25, loot:0.2, army:0.05, desc:'+25 атаки, +20% наград, +5% силы армии' },
   el_tome:   { id:'el_tome',    icon:'📕', name:'Гримуар колдуна',         slot:'amulet', npc:'warlock',  npcName:'Башня колдуна',      chance:0.05, atk:45, loot:0.25, desc:'+45 атаки, +25% наград' },
   el_helm:   { id:'el_helm',    icon:'🪖', name:'Шлем катафракта',         slot:'helm',   npc:'undead',   npcName:'Курган нежити',      chance:0.06, hp:200, defMul:0.85, army:0.05, desc:'+200 здоровья, входящий урон −15%, +5% силы армии' },
-  el_heart:  { id:'el_heart',   icon:'💎', name:'Сердце великана',         slot:'ring',   npc:'frost',    npcName:'Ледяная застава',    chance:0.06, atk:70, hp:160, army:0.1, desc:'+70 атаки, +160 здоровья, +10% силы армии' }
+  el_heart:  { id:'el_heart',   icon:'💎', name:'Сердце великана',         slot:'ring',   npc:'frost',    npcName:'Ледяная застава',    chance:0.06, atk:70, hp:160, army:0.1, desc:'+70 атаки, +160 здоровья, +10% силы армии' },
+  // уникальное снаряжение боссов (эндгейм): выдаётся всем, кто нанёс урон боссу при его убийстве
+  bs_crown:  { id:'bs_crown',   icon:'👑', name:'Корона Пепельного дракона', slot:'helm',   npc:null, npcName:'Босс 🐉 Пепельный дракон', chance:1, boss:true, atk:60, hp:250, defMul:0.85, army:0.12, desc:'+60 атаки, +250 здоровья, входящий урон −15%, +12% силы армии' },
+  bs_scepter:{ id:'bs_scepter', icon:'🦴', name:'Скипетр Короля-лича',       slot:'weapon', npc:null, npcName:'Босс 💀 Король-лич',       chance:1, boss:true, atk:90, loot:0.3, army:0.08, desc:'+90 атаки, +30% наград, +8% силы армии' },
+  bs_heart:  { id:'bs_heart',   icon:'🪨', name:'Сердце горного титана',     slot:'amulet', npc:null, npcName:'Босс 🗿 Горный титан',     chance:1, boss:true, hp:400, loot:0.15, army:0.15, desc:'+400 здоровья, +15% наград, +15% силы армии' }
 };
 var ELITE_LIST = Object.keys(ELITE);
 var SLOT_LABELS = { weapon:'оружие', helm:'шлем', armor:'доспех', shield:'щит', boots:'сапоги', cloak:'плащ', amulet:'амулет', ring:'кольцо' };
@@ -3529,22 +3533,25 @@ function heroXpNeed(){ return 55 + S.hero.lvl*45; }
 // ==================== ЗЕЛЬЕВАРЕННЯ (ПАЛАТКА ЦЕЛИТЕЛЯ) ====================
 var BREW = {
   heal: [
-    {id:'heal1', name:'Отвар трав',    cost:{food:15, gold:5},           desc:'Восстанавливает 40% здоровья героя'},
-    {id:'heal2', name:'Целебное зелье', cost:{food:35, gold:15, gems:2},  desc:'Восстанавливает 70% здоровья героя'},
-    {id:'heal3', name:'Вода жизни',     cost:{food:60, gold:30, gems:6},  desc:'Полностью исцеляет героя'}
+    {id:'heal1', name:'Отвар трав',         cost:{food:15, gold:5},            lvl:1, val:0.4,  desc:'Восстанавливает здоровье героя'},
+    {id:'heal2', name:'Целебное зелье',     cost:{food:35, gold:15, gems:2},   lvl:2, val:0.7,  desc:'Восстанавливает здоровье героя'},
+    {id:'heal3', name:'Вода жизни',         cost:{food:60, gold:30, gems:6},   lvl:3, val:1.0,  desc:'Полностью исцеляет героя'},
+    {id:'heal4', name:'Эликсир жизни',      cost:{food:130, gold:90, gems:12}, lvl:6, val:1.0,  desc:'Полное исцеление, скидка растёт с уровнем палатки'}
   ],
   war: [
-    {id:'war1', name:'Боевой отвар',  cost:{wood:20, gold:10},           desc:'+25% атаки на 1 подземелье'},
-    {id:'war2', name:'Кровь тверди',   cost:{wood:45, gold:25, gems:2},   desc:'+50% атаки на 1 подземелье'},
-    {id:'war3', name:'Гнев Багрового Царя', cost:{wood:70, gold:50, gems:6}, desc:'+100% атаки на 1 подземелье'}
+    {id:'war1', name:'Боевой отвар',        cost:{wood:20, gold:10},           lvl:1, val:0.25, desc:'Усиливает атаку на 1 бой'},
+    {id:'war2', name:'Кровь тверди',        cost:{wood:45, gold:25, gems:2},   lvl:2, val:0.5,  desc:'Усиливает атаку на 1 бой'},
+    {id:'war3', name:'Гнев Багрового Царя', cost:{wood:70, gold:50, gems:6},   lvl:3, val:1.0,  desc:'Усиливает атаку на 1 бой'},
+    {id:'war4', name:'Эликсир ярости',      cost:{wood:150, gold:110, gems:12}, lvl:6, val:1.25, desc:'Сильнейшее боевое зелье'}
   ],
   def: [
-    {id:'def1', name:'Кожевенный отвар', cost:{stone:20, gold:10},         desc:'−20% урона на 1 подземелье'},
-    {id:'def2', name:'Каменная кожа',    cost:{stone:45, gold:25, gems:2}, desc:'−35% урона на 1 подземелье'},
-    {id:'def3', name:'Барьер вечности',  cost:{stone:70, gold:50, gems:6}, desc:'−55% урона на 1 подземелье'}
+    {id:'def1', name:'Кожевенный отвар',    cost:{stone:20, gold:10},          lvl:1, val:0.2,  desc:'Снижает входящий урон на 1 бой'},
+    {id:'def2', name:'Каменная кожа',       cost:{stone:45, gold:25, gems:2},  lvl:2, val:0.35, desc:'Снижает входящий урон на 1 бой'},
+    {id:'def3', name:'Барьер вечности',     cost:{stone:70, gold:50, gems:6},  lvl:3, val:0.55, desc:'Снижает входящий урон на 1 бой'},
+    {id:'def4', name:'Эликсир титана',      cost:{stone:150, gold:110, gems:12}, lvl:6, val:0.65, desc:'Сильнейшее защитное зелье'}
   ]
 };
-var BREW_VAL = { heal1:0.4, heal2:0.7, heal3:1.0, war1:0.25, war2:0.5, war3:1.0, def1:0.2, def2:0.35, def3:0.55 };
+var BREW_VAL = { heal1:0.4, heal2:0.7, heal3:1.0, heal4:1.0, war1:0.25, war2:0.5, war3:1.0, war4:1.25, def1:0.2, def2:0.35, def3:0.55, def4:0.65 };
 function healerLevel(){
   var m = 0;
   for (var k in S.cells) if (S.cells[k].type==='healer') m = Math.max(m, S.cells[k].level);
@@ -3555,23 +3562,60 @@ function scoutsLevel(){
   for (var k in S.cells) if (S.cells[k].type==='scouts') m = Math.max(m, S.cells[k].level);
   return m;
 }
-function brew(kind, i){
+// ===== ПАЛАТКА ЦЕЛИТЕЛЯ: уровень здания теперь реально усиливает зелья =====
+// Потенция: +5% к силе зелья за уровень выше 1 (максимум ×2.0)
+function healerPotency(){ return Math.min(2.0, 1 + 0.05 * Math.max(0, healerLevel() - 1)); }
+// Скидка на варку: −3% к цене за уровень выше 1 (максимум −40%)
+function healerDiscount(){ return Math.min(0.4, 0.03 * Math.max(0, healerLevel() - 1)); }
+// Двойная варка: шанс сварить вторую порцию бесплатно (с ур. 4: 5%… до 50%)
+function healerDouble(){ return Math.min(0.5, 0.05 * Math.max(0, healerLevel() - 3)); }
+function findBrewRecipe(id){
+  var kinds = ['heal','war','def'];
+  for (var k = 0; k < kinds.length; k++){ var arr = BREW[kinds[k]]; for (var i = 0; i < arr.length; i++) if (arr[i].id === id) return arr[i]; }
+  return null;
+}
+// эффективная сила зелья с учётом уровня палатки (используется при питье)
+function brewVal(id){
+  var base = BREW_VAL[id];
+  if (base === undefined){ var r = findBrewRecipe(id); base = r ? (r.val || 0) : 0; }
+  if (id.indexOf('heal') === 0) return Math.min(1, base * healerPotency());
+  if (id.indexOf('def') === 0) return Math.min(0.9, base * healerPotency());
+  return base * healerPotency();
+}
+function brewValTxt(id){
+  var v = brewVal(id);
+  if (id.indexOf('heal') === 0) return (v >= 1 ? 'Полное исцеление' : 'Восстанавливает ' + Math.round(v * 100) + '% здоровья героя');
+  if (id.indexOf('war') === 0) return '+' + Math.round(v * 100) + '% атаки на 1 бой';
+  return '−' + Math.round(v * 100) + '% урона на 1 бой';
+}
+function brewCostOf(recipe){
+  var d = 1 - healerDiscount(), out = {};
+  for (var k in recipe.cost){ var c = recipe.cost[k] || 0; out[k] = c > 0 ? Math.max(1, Math.ceil(c * d)) : 0; }
+  return out;
+}
+function brew(kind, i, count){
   var recipe = BREW[kind][i];
-  var need = Math.ceil((i+1)/2); // грейд 1 и 2 — с уровня 1 и 2? нет: грейд 1 — ур.1, 2 — ур.2, 3 — ур.3
-  need = i+1;
+  var need = recipe.lvl || (i + 1);
   if (healerLevel() < need){ toast('Нужна палатка целителя уровня ' + need); return; }
-  if (!canAfford(recipe.cost)){ toast('Не хватает ресурсов: ' + costStr(recipe.cost)); return; }
-  pay(recipe.cost);
-  S.brewed = (S.brewed||0) + 1;
-  S.potionsInv[recipe.id] = (S.potionsInv[recipe.id]||0) + 1;
-  log('⚗ Сварено: ' + recipe.name + ' (всего: ' + S.potionsInv[recipe.id] + ')', 'lgood');
+  var n = Math.max(1, count || 1);
+  if (n > 1 && healerLevel() < 8){ toast('Варка партией ×5 — с палатки целителя уровня 8'); return; }
+  var unit = brewCostOf(recipe), cost = {};
+  for (var k in unit) cost[k] = unit[k] * n;
+  if (!canAfford(cost)){ toast('Не хватает ресурсов: ' + costStr(cost)); return; }
+  pay(cost);
+  var dbl = 0, ch = healerDouble();
+  for (var j = 0; j < n; j++) if (ch > 0 && Math.random() < ch) dbl++;
+  S.brewed = (S.brewed||0) + n;
+  S.potionsInv[recipe.id] = (S.potionsInv[recipe.id]||0) + n + dbl;
+  log('⚗ Сварено: ' + recipe.name + ' ×' + (n + dbl) + (dbl ? ' (двойная варка +' + dbl + ')' : '') + ' — всего ' + S.potionsInv[recipe.id] + ' • палатка ур. ' + healerLevel() + ': сила +' + Math.round((healerPotency() - 1) * 100) + '%, скидка −' + Math.round(healerDiscount() * 100) + '%', 'lgood');
+  if (dbl) toast('🎁 Двойная варка: +' + dbl + ' ' + recipe.name);
   refreshUI(); save();
 }
 function drinkPotion(id){
   if (!S.potionsInv[id]) return;
-  var val = BREW_VAL[id];
+  var val = brewVal(id);
   if (id.indexOf('heal')===0){
-    S.hero.hp = id==='heal3'? heroMaxHp() : Math.min(heroMaxHp(), S.hero.hp + Math.round(heroMaxHp()*val));
+    S.hero.hp = val >= 1 ? heroMaxHp() : Math.min(heroMaxHp(), S.hero.hp + Math.round(heroMaxHp()*val));
     log('❤ Герой выпил зелье: здоровье ' + S.hero.hp + '/' + heroMaxHp(), 'lgood');
   } else if (id.indexOf('war')===0){
     S.buff.atk = Math.max(S.buff.atk, val);
@@ -5137,7 +5181,7 @@ function potionName(id){
 function dPotionInv(id){
   if (!D || !S.potionsInv[id]) return;
   SND.drink();
-  var val = BREW_VAL[id];
+  var val = brewVal(id);
   if (id.indexOf('heal')===0){
     var before = D.hero.hp;
     D.hero.hp = Math.min(heroMaxHp(), D.hero.hp + Math.round(heroMaxHp()*val));
@@ -9885,26 +9929,47 @@ function refreshCity(){
     if (cell.type==='storehouse') lines += '<br>Потолок дерева/камня/золота: ' + resCap('wood') + ' (все склады: ' + typeLevelSum('storehouse') + ' ур. × 2000 + 1200)';
     if (cell.type==='granary') lines += '<br>Потолок провизии: ' + resCap('food') + ' (все амбары: ' + typeLevelSum('granary') + ' ур. × 600 + 800)';
     if (cell.type==='healer'){
-      lines += '<br><span class="caravan">Зельеварение: грейд 1 — с ур.1, грейд 2 — с ур.2, грейд 3 — с ур.3</span>';
+      lines += '<br><span class="caravan">⚗ Палатка ур. ' + cell.level + ': сила зелий +' + Math.round((healerPotency() - 1) * 100) + '%, скидка на варку −' + Math.round(healerDiscount() * 100) + '%' +
+        (healerDouble() > 0 ? ', шанс двойной варки ' + Math.round(healerDouble() * 100) + '%' : '') +
+        (cell.level >= 8 ? ', варка партией ×5' : '') + '</span>';
+      var nxtL = [];
+      ['heal','war','def'].forEach(function(kk){ BREW[kk].forEach(function(rc, ii){ var lv = rc.lvl || (ii + 1); if (lv > cell.level && lv <= cell.level + 3 && nxtL.indexOf(rc.name + ' — ур. ' + lv) < 0) nxtL.push(rc.name + ' — ур. ' + lv); }); });
+      if (cell.level < 8) nxtL.push('варка ×5 — ур. 8');
+      if (nxtL.length) lines += '<br><span class="cost">Дальше (следующий уровень открывает): ' + nxtL.slice(0, 4).join(' · ') + '</span>';
+      if (cell.level >= 6) lines += '<br><span class="cost">Максимальная сила зелий: ×' + healerPotency().toFixed(2) + (healerPotency() >= 2 ? ' (потолок)' : '') + '</span>';
     }
     if (cell.type==='scouts') lines += '<br>Шанс успешной разведки: ' + Math.round(Math.min(92, (0.6 + cell.level*0.08)*100)) + '%<br>Использование — на карте мира';
     body.innerHTML = lines;
     if (cell.type==='healer'){
       var kinds = [{k:'heal', l:'❤ Целебные'}, {k:'war', l:'⚔ Боевые'}, {k:'def', l:'🛡 Оборонительные'}];
       kinds.forEach(function(kind){
+        var hd = document.createElement('div'); hd.className='shop-h'; hd.textContent = kind.l;
+        btns.appendChild(hd);
         BREW[kind.k].forEach(function(recipe, i){
-          if (cell.level < i+1) return;
+          var need = recipe.lvl || (i + 1);
+          var locked = cell.level < need;
+          var cost = brewCostOf(recipe);
           var row = document.createElement('div'); row.className='brow';
           var span = document.createElement('span');
           var have = S.potionsInv[recipe.id]||0;
-          span.innerHTML = '<span class="name">⚗ ' + recipe.name + '<span data-havepot="' + recipe.id + '">' + (have? ' ×' + have : '') + '</span></span><br><span class="cost">' + recipe.desc + ' • ' + costStr(recipe.cost) + '</span>';
+          span.innerHTML = '<span class="name">⚗ ' + recipe.name + (locked ? ' 🔒' : '') + '<span data-havepot="' + recipe.id + '">' + (have? ' ×' + have : '') + '</span></span><br>' +
+            '<span class="cost">' + brewValTxt(recipe.id) + ' • ' + costStr(cost) + (locked ? ' • 🔒 палатка ур. ' + need : (healerDiscount() > 0 ? ' <span style="color:#8fd67a">(скидка −' + Math.round(healerDiscount() * 100) + '%)</span>' : '')) + '</span>';
           row.appendChild(span);
+          var dd = document.createElement('div');
           var b = document.createElement('button'); b.className='small';
-          b.setAttribute('data-cost', JSON.stringify(recipe.cost));
+          b.setAttribute('data-cost', JSON.stringify(cost));
           b.textContent = 'Сварить';
-          b.disabled = !canAfford(recipe.cost);
+          b.disabled = locked || !canAfford(cost);
           b.onclick = function(){ brew(kind.k, i); showCell(selKey); };
-          row.appendChild(b);
+          dd.appendChild(b);
+          if (cell.level >= 8){
+            var c5 = {}; for (var k5 in cost) c5[k5] = cost[k5] * 5;
+            var b5 = document.createElement('button'); b5.className='gold';
+            b5.textContent = '×5'; b5.disabled = locked || !canAfford(c5);
+            b5.onclick = function(){ brew(kind.k, i, 5); showCell(selKey); };
+            dd.appendChild(b5);
+          }
+          row.appendChild(dd);
           btns.appendChild(row);
         });
       });
@@ -10087,6 +10152,32 @@ function refreshCity(){
 }
 
 // ================= NPC-крепости, особые отряды и странствующий торговец =================
+// ---- Удар по боссу (общий пул HP; награда всем, кто бил) ----
+function netBossStrike(id){
+  if (!(S.net && S.net.url)){ toast('Боссы доступны только на сервере'); return; }
+  if (armyCount() < 1 && specCount() < 1){ toast('Нет армии для удара'); return; }
+  fetchTO(S.net.url + '/api/boss/strike', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ city: S.cityName, id: id }) }, 20000)
+    .then(function(r){ return r.json(); }).then(function(j){
+      if (!j.ok){ toast('⚠ ' + (j.error || 'Ошибка')); return; }
+      var bs = j.boss || {};
+      (mapCache.bosses || []).forEach(function(b){ if (b.id === id){ b.hp = j.hp; b.maxHp = j.maxHp; b.contributors = bs.contributors; if (j.killed){ b.dead = true; b.respawnAt = bs.respawnAt; } } });
+      log((j.killed ? '🏆 ' : '⚔ ') + (bs.icon || '👹') + ' ' + (bs.name || 'Босс') + ': удар на −' + j.dmg + ' HP' + (j.killed ? ' — БОСС ПОВЕРЖЕН!' : ' (осталось ' + Math.round(j.hp) + ' / ' + j.maxHp + ')') + '. Босс огрызнулся: армия −6% силы.', j.killed ? 'lgold' : '');
+      if (j.killed && j.reward){
+        var art = ELITE[j.reward.art];
+        if (art){
+          S.elite = S.elite || []; if (S.elite.indexOf(art.id) < 0) S.elite.push(art.id);
+          S.eliteLvl = S.eliteLvl || {}; if (!S.eliteLvl[art.id]) S.eliteLvl[art.id] = 1;
+          S.owned = S.owned || {}; S.owned[art.id] = true;
+          log('🎁 Награда победителю: ' + art.icon + ' ' + art.name + ' — ' + eliteDescOf(art) + '; +' + (j.reward.gems || 0) + ' 💎, +' + (j.reward.gold || 0) + ' 💰', 'lgold');
+          toast('🏆 ' + (bs.name || 'Босс') + ' повержен! Награда: ' + art.icon + ' ' + art.name);
+        } else toast('🏆 ' + (bs.name || 'Босс') + ' повержен!');
+        S.gems = (S.gems || 0) + (j.reward.gems || 0);
+        gain('gold', j.reward.gold || 0);
+      }
+      if (typeof j.armyPower === 'number') applyArmyPowerCap(j.armyPower);
+      save(); refreshUI(); if (wmState.open){ wmRender(); wmRenderSide(); }
+    }).catch(function(){ toast('⚠ Сервер не ответил'); });
+}
 function netNpcSiege(id){
   var npc = (mapCache.npcs || []).filter(function(n){ return n.id === id; })[0];
   if (!npc) return;
@@ -10977,7 +11068,7 @@ function refreshShop(){
     var own = eliteOwned(id) || !!S.owned[id];
     var row = document.createElement('div'); row.className='brow';
     var span = document.createElement('span');
-    var lvTxt = own ? (' • уровень +' + (it.lvl - 1) + '/' + (ELITE_MAX_LVL - 1) + (it.lvl < ELITE_MAX_LVL ? ' (повторная победа усиливает, шанс ' + Math.round(ELITE_UPGRADE_CHANCE * 100) + '%)' : ' (максимум)')) : (' • добыча: ' + it.npcName + ' (шанс ' + Math.round(it.chance * 100) + '% за победу, один раз)');
+    var lvTxt = own ? (' • уровень +' + (it.lvl - 1) + '/' + (ELITE_MAX_LVL - 1) + (it.lvl < ELITE_MAX_LVL ? (it.base && it.base.boss ? ' (уровень не растёт — добыча босса)' : ' (повторная победа усиливает, шанс ' + Math.round(ELITE_UPGRADE_CHANCE * 100) + '%)') : ' (максимум)')) : (' • добыча: ' + it.npcName + (it.base && it.base.boss ? ' (за убийство босса на карте)' : ' (шанс ' + Math.round(it.chance * 100) + '% за победу, один раз)'));
     span.innerHTML = '<span class="name">' + it.icon + ' ' + it.name + (own ? '' : ' 🔒') + '</span><br>' +
       '<span class="cost">' + it.desc + ' • слот: ' + (SLOT_LABELS[it.slot] || it.slot) + lvTxt + '</span>';
     row.appendChild(span);
@@ -11340,6 +11431,7 @@ function wmLoad(force){
       mapCache.cities = j.cities || [];
       mapCache.raids = j.raids || [];
       mapCache.npcs = j.npcs || [];
+      mapCache.bosses = j.bosses || [];
       if (j.world) mapCache.world = j.world;
       if (j.me){ mapCache.me = j.me; S.myX = j.me.x; S.myY = j.me.y; }
       mapCache.ts = Date.now();
@@ -11378,7 +11470,9 @@ function wmOnClick(ev){
   var ct = cityAt(x, y);
   var np = null;
   (mapCache.npcs || []).forEach(function(n){ if (n.x === x && n.y === y) np = n; });
-  wmState.sel = ct ? { type: 'city', city: ct.city } : (np ? { type: 'npc', npc: np.id } : { type: 'cell', x: x, y: y });
+  var bb = null;
+  (mapCache.bosses || []).forEach(function(n){ if (n.x === x && n.y === y) bb = n; });
+  wmState.sel = ct ? { type: 'city', city: ct.city } : (np ? { type: 'npc', npc: np.id } : (bb ? { type: 'boss', boss: bb.id } : { type: 'cell', x: x, y: y }));
   wmRender();
 }
 // действие из карточки города на карте: a = atk|coop|scout|reinf
@@ -11753,6 +11847,39 @@ function wmRender(){
     c.strokeStyle = 'rgba(230,90,70,' + (0.45 + 0.45 * pulse) + ')'; c.lineWidth = 2.2;
     c.beginPath(); c.arc(px, py, 11 + pulse * 4, 0, Math.PI * 2); c.stroke();
   });
+  // БОССЫ: общий для всех пул HP — эндгейм-цели, ради которых объединяются альянсы
+  (mapCache.bosses || []).forEach(function(b){
+    var px = (b.x + 0.5) * cell, py = (b.y + 0.5) * cell + 4;
+    var selB = wmState.sel && wmState.sel.type === 'boss' && wmState.sel.boss === b.id;
+    var alive = b.hp > 0;
+    var au = c.createRadialGradient(px, py - 8, 2, px, py - 8, 34);
+    au.addColorStop(0, alive ? 'rgba(224,64,44,0.45)' : 'rgba(90,90,100,0.18)');
+    au.addColorStop(0.6, alive ? 'rgba(140,30,120,0.18)' : 'rgba(60,60,70,0.08)');
+    au.addColorStop(1, 'rgba(60,10,40,0)');
+    c.fillStyle = au; c.beginPath(); c.ellipse(px, py - 6, 34, 20, 0, 0, Math.PI * 2); c.fill();
+    if (alive){ c.fillStyle = 'rgba(70,16,14,0.88)'; c.beginPath(); c.arc(px, py - 8, 12.5, 0, Math.PI * 2); c.fill(); c.strokeStyle = 'rgba(255,126,90,0.92)'; c.lineWidth = 1.6; c.stroke(); }
+    c.save();
+    c.font = '22px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.globalAlpha = alive ? 1 : 0.5;
+    c.fillText(b.icon, px, py - 7);
+    c.restore();
+    var bw = 40, bh = 4, bx = px - bw / 2, by = py + 9;
+    c.fillStyle = 'rgba(10,8,10,0.82)'; c.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
+    c.fillStyle = alive ? '#cf3a2e' : '#55555c';
+    c.fillRect(bx, by, Math.round(bw * Math.max(0, Math.min(1, b.hp / b.maxHp))), bh);
+    if (selB){ c.strokeStyle = 'rgba(255,180,120,0.95)'; c.lineWidth = 2; c.beginPath(); c.ellipse(px, py, 22, 9, 0, 0, Math.PI * 2); c.stroke(); }
+    c.font = 'bold 11px Georgia, serif'; c.textAlign = 'center'; c.textBaseline = 'top';
+    c.lineWidth = 3.2; c.strokeStyle = 'rgba(12,6,8,0.92)';
+    c.strokeText(b.name, px, py + 16);
+    c.fillStyle = alive ? '#ffc7b0' : '#9a96a0';
+    c.fillText(b.name, px, py + 16);
+    c.font = 'bold 9.5px Georgia, serif'; c.lineWidth = 2.6; c.strokeStyle = 'rgba(12,6,8,0.9)';
+    var subB = alive ? (Math.round(b.hp) + '/' + b.maxHp + ' HP') : ('повержен · ' + fmtMins(Math.ceil((b.respawnAt || 0) / 60000) * 60000));
+    c.strokeText(subB, px, py + 29);
+    c.fillStyle = alive ? 'rgba(255,190,170,0.9)' : 'rgba(170,170,180,0.8)';
+    c.fillText(subB, px, py + 29);
+  });
   // NPC-крепости: тёмный камень, багровые крыши, злая дымка — их видно сразу
   (mapCache.npcs || []).forEach(function(n){
     var px = (n.x + 0.5) * cell, py = (n.y + 0.5) * cell + 8;
@@ -11845,7 +11972,27 @@ function wmRenderSide(){
   var h = '';
   var ct = (wmState.sel && wmState.sel.type === 'city') ? cityPos(wmState.sel.city) : null;
   var npcSel = (wmState.sel && wmState.sel.type === 'npc') ? (mapCache.npcs || []).filter(function(n){ return n.id === wmState.sel.npc; })[0] : null;
-  if (npcSel){
+  var bossSel = (wmState.sel && wmState.sel.type === 'boss') ? (mapCache.bosses || []).filter(function(n){ return n.id === wmState.sel.boss; })[0] : null;
+  if (bossSel){
+    var bArt = ELITE[bossSel.art];
+    var bPct = Math.max(0, Math.min(100, Math.round(100 * bossSel.hp / bossSel.maxHp)));
+    h += '<div class="wm-card"><h4>' + bossSel.icon + ' ' + bossSel.name + ' <span style="color:#e8a8c8">· босс ' + ['', 'I', 'II', 'III'][bossSel.tier || 1] + '</span></h4>';
+    h += '<div class="cost">' + (bossSel.desc || '') + '</div>';
+    h += 'Клетка: <b>(' + bossSel.x + ', ' + bossSel.y + ')</b> • Атака босса: <b>' + bossSel.atk + '</b><br>';
+    h += 'Общий запас HP: <b>' + Math.round(bossSel.hp) + '</b> / ' + bossSel.maxHp + ' <span class="cost">(бьют все игроки сервера)</span>';
+    h += '<div style="height:8px;background:#22161a;border-radius:4px;margin:5px 0;overflow:hidden"><div style="height:100%;width:' + bPct + '%;background:linear-gradient(90deg,#c8392e,#ff8a5c)"></div></div>';
+    if (bArt){
+      var bDesc = eliteDescOf({ atk: bArt.atk || 0, hp: bArt.hp || 0, loot: bArt.loot || 0, army: bArt.army || 0, defMul: bArt.defMul });
+      h += 'Награда за убийство: <b style="color:#ffd98a">' + bArt.icon + ' ' + bArt.name + '</b> — ' + bDesc + ' + ' + bossSel.gems + ' 💎 + ' + bossSel.gold + ' 💰 <span class="cost">каждому, кто бил' + (eliteOwned(bossSel.art) ? ' (артефакт уже добыт)' : '') + '</span><br>';
+    }
+    if (bossSel.dead || bossSel.hp <= 0){
+      h += '<div style="color:#e8a8a8;margin-top:4px">🏆 Босс повержен! Возродится через ' + fmtMins(Math.ceil((bossSel.respawnAt || 0) / 60000) * 60000) + '</div>';
+    } else {
+      h += '<div class="rowb"><button class="gold" onclick="__wm.boss(\'' + bossSel.id + '\')">⚔ Ударить армией (сила ' + armyPower() + ')</button></div>';
+      h += '<div class="wm-legend" style="margin-top:6px">Один удар — одна атака всей армией (не больше 20% HP босса), босс огрызается: −6% силы армии. Участников уже: ' + (bossSel.contributors || 0) + '. Зовите альянс: чем больше ударов, тем быстрее падёт босс — уникальная награда достанется всем, кто по нему бил.</div>';
+    }
+    h += '</div>';
+  } else if (npcSel){
     var un = SPEC_UNITS[npcSel.unit] || { icon: '⚜', name: npcSel.unit, power: 0 };
     h += '<div class="wm-card"><h4>🏴 ' + npcSel.name + '</h4>';
     h += '<div class="cost">' + (npcSel.desc || '') + '</div>';
@@ -12203,7 +12350,8 @@ try {
     map: function(){ worldMapOpen(); },
     near: function(){ wmRelocateNearAllies(); },
     npc: function(id){ netNpcSiege(id); },
-    merch: function(){ showMerchantDialog(); }
+    merch: function(){ showMerchantDialog(); },
+    boss: function(id){ netBossStrike(id); }
   };
 } catch(e){}
 // привязка обработчиков оверлеев
@@ -12224,7 +12372,7 @@ try {
 // ==================== ГЛОБАЛЬНАЯ КАРТА И PvP ====================
 // Кэш сетевых данных карты: не дёргаем сервер чаще раза в 5 секунд,
 // и не перерисовываем панель, если данные не изменились (иначе мигает и теряются клики)
-var mapCache = { cities: null, ts: 0, allies: null, allyTs: 0, raids: null, npcs: null };
+var mapCache = { cities: null, ts: 0, allies: null, allyTs: 0, raids: null, npcs: null, bosses: null };
 var lastMapRender = 0, lastMapSnap = '';
 function mapSnap(){
   return JSON.stringify([

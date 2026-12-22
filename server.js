@@ -252,8 +252,43 @@ const ELITE = {
   el_horn:   { id:'el_horn',    icon:'🪶', name:'Рог грифона',            slot:'amulet', npc:'griffins', chance:0.05 },
   el_tome:   { id:'el_tome',    icon:'📕', name:'Гримуар колдуна',        slot:'amulet', npc:'warlock',  chance:0.05 },
   el_helm:   { id:'el_helm',    icon:'🪖', name:'Шлем катафракта',        slot:'helm',   npc:'undead',   chance:0.06 },
-  el_heart:  { id:'el_heart',   icon:'💎', name:'Сердце великана',        slot:'ring',   npc:'frost',    chance:0.06 }
+  el_heart:  { id:'el_heart',   icon:'💎', name:'Сердце великана',        slot:'ring',   npc:'frost',    chance:0.06 },
+  // уникальное снаряжение боссов: выдаётся всем, кто нанёс урон боссу при его убийстве
+  bs_crown:  { id:'bs_crown',   icon:'👑', name:'Корона Пепельного дракона', slot:'helm',   npc:null, boss:true, chance:1 },
+  bs_scepter:{ id:'bs_scepter', icon:'🦴', name:'Скипетр Короля-лича',       slot:'weapon', npc:null, boss:true, chance:1 },
+  bs_heart:  { id:'bs_heart',   icon:'🪨', name:'Сердце горного титана',     slot:'amulet', npc:null, boss:true, chance:1 }
 };
+// ---------- БОССЫ (эндгейм для альянсов): один общий пул HP на весь сервер ----------
+// Каждый удар игрока снимает часть HP босса (до 20% максимума), босс огрызается −6% силы
+// армии. Когда HP падает до нуля, награду получают ВСЕ, кто нанёс ему урон: уникальный
+// артефакт (один раз), 💎 и 💰. Босс возрождается через respawnMs.
+const BOSSES = [
+  { id:'dragon', name:'Пепельный дракон', icon:'🐉', x:19, y:6,  hp:24000, atk:180, respawnMs: 24*3600000, art:'bs_crown',   gems:40, gold:6000,  tier:1,
+    desc:'Древний дракон, спаливший северные пашни. В одиночку его не одолеть — бейте всем миром и альянсом.' },
+  { id:'lich',   name:'Король-лич',       icon:'💀', x:3,  y:33, hp:32000, atk:210, respawnMs: 30*3600000, art:'bs_scepter', gems:50, gold:8000,  tier:2,
+    desc:'Владыка мёртвых из затопленных склепов. Поднимает павших и глушит магию.' },
+  { id:'titan',  name:'Горный титан',     icon:'🗿', x:36, y:35, hp:42000, atk:240, respawnMs: 36*3600000, art:'bs_heart',   gems:60, gold:10000, tier:3,
+    desc:'Живая гора в броне из древних плит. Сокрушает стены одним ударом — свалить его можно только объединённым штурмом.' }
+];
+let BOSS_STATE = {};
+try { BOSS_STATE = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'bosses.json'), 'utf8')) || {}; } catch(e){ BOSS_STATE = {}; }
+function saveBossState(){ try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(path.join(DATA_DIR, 'bosses.json'), JSON.stringify(BOSS_STATE)); } catch(e){} }
+function bossNorm(b){
+  const st = BOSS_STATE[b.id] || (BOSS_STATE[b.id] = {});
+  if (typeof st.hp !== 'number' || st.hp > b.hp) st.hp = b.hp;
+  if (!st.contributors || typeof st.contributors !== 'object') st.contributors = {};
+  return st;
+}
+const BOSS_HIT_CD = process.env.GA_TEST ? 1000 : 45000;
+function bossInfo(b){
+  const st = bossNorm(b);
+  const now = Date.now();
+  if (st.hp <= 0 && (st.respawnAt || 0) <= now){ st.hp = b.hp; st.contributors = {}; st.respawnAt = 0; saveBossState(); }
+  const dead = st.hp <= 0 && (st.respawnAt || 0) > now;
+  return { id:b.id, name:b.name, icon:b.icon, x:b.x, y:b.y, hp: Math.max(0, st.hp), maxHp:b.hp, atk:b.atk, tier:b.tier || 1,
+           desc:b.desc, art:b.art, gems:b.gems, gold:b.gold, dead, respawnAt: dead ? Math.max(0, (st.respawnAt || 0) - now) : 0,
+           contributors: Object.keys(st.contributors || {}).length };
+}
 // Уровни элитных артефактов: 1..ELITE_MAX_LVL. Повторная победа над крепостью-источником
 // с шансом ELITE_UPGRADE_CHANCE (10%) повышает уровень артефакта на 1 (статы растут на +25% за уровень).
 const ELITE_MAX_LVL = 5;
@@ -1709,7 +1744,7 @@ const server = http.createServer(async (req, res) => {
         count: r.members.length, max: RAID_MAX, end: r.end }));
       const me = viewer ? { x: viewer.x, y: viewer.y, alliance: viewer.alliance || null, moveAt: viewer.moveAt || 0, moveCd: MOVE_CD } : null;
       return send(res, 200, { cities: arr, raids: raidArr, world: { size: WORLD_SIZE, secPerCell: MARCH_SEC_PER_CELL, perkMax: ALLY_PERK_MAX }, me: me,
-        npcs: NPCS.map(npcInfo), spec: SPEC_UNITS, merc: MERC_UNITS });
+        npcs: NPCS.map(npcInfo), spec: SPEC_UNITS, merc: MERC_UNITS, bosses: BOSSES.map(bossInfo) });
     }
     // ---------- разведка чужого города ----------
     // Успех, если лагерь разведчиков разведчика не ниже, чем у цели. После удачи
@@ -2347,6 +2382,60 @@ const server = http.createServer(async (req, res) => {
         members: a.members.length, power: a.members.reduce((s, mk) => s + (players[mk] ? (players[mk].armyPower || 0) : 0), 0) }))
         .sort((a, b) => b.power - a.power).slice(0, 30);
       return send(res, 200, { alliances: arr });
+    }
+
+    // ---------- БОССЫ: общий пул HP, удары, награды победителям ----------
+    if (req.method === 'GET' && p === '/api/boss/list'){
+      return send(res, 200, { bosses: BOSSES.map(bossInfo), hitCd: BOSS_HIT_CD });
+    }
+    if (req.method === 'POST' && p === '/api/boss/strike'){
+      const b = await body(req);
+      const k = keyOf(b.city || ''); const pl = players[k];
+      if (!pl || pl.banned) return send(res, 403, { error: 'Подключитесь к серверу' });
+      if (!ownerGuard(res, req, pl)) return;
+      const boss = BOSSES.find(x => x.id === b.id);
+      if (!boss) return send(res, 404, { error: 'Босс не найден' });
+      const st = bossNorm(boss);
+      const now = Date.now();
+      if (st.hp <= 0){
+        if ((st.respawnAt || 0) > now) return send(res, 400, { error: 'Босс повержен! Возродится через ' + Math.ceil((st.respawnAt - now) / 60000) + ' мин' });
+        st.hp = boss.hp; st.contributors = {}; st.respawnAt = 0;
+      }
+      const sinceHit = now - (pl.bossHitAt || 0);
+      if (sinceHit < BOSS_HIT_CD) return send(res, 429, { error: 'Армия переводит дух — следующий удар через ' + Math.max(1, Math.ceil((BOSS_HIT_CD - sinceHit) / 1000)) + ' с' });
+      const power = clampInt(pl.armyPower, 0, 1e9);
+      if (power < 500) return send(res, 400, { error: 'Армия слишком слаба для удара по боссу (нужно от 500 силы)' });
+      const raw = Math.round(power * (0.9 + Math.random() * 0.2));
+      const dmg = Math.max(1, Math.min(raw, Math.round(boss.hp * 0.2), st.hp));
+      st.hp = Math.max(0, st.hp - dmg);
+      st.contributors[k] = (st.contributors[k] || 0) + dmg;
+      pl.bossHitAt = now;
+      pl.bossDmg = (pl.bossDmg || 0) + dmg;
+      pl.armyPower = Math.max(0, Math.round(power * 0.94));   // босс огрызается: −6% силы армии
+      let killed = false;
+      if (st.hp <= 0){
+        killed = true;
+        const winners = Object.keys(st.contributors);
+        for (const ck of winners){
+          const cp = players[ck]; if (!cp) continue;
+          eliteNorm(cp);
+          const el = ELITE[boss.art];
+          if (el && cp.elite.indexOf(el.id) < 0){ cp.elite.push(el.id); cp.eliteLvl[el.id] = 1; }
+          cp.gems = (cp.gems || 0) + (boss.gems || 0);
+          cp.gold = (cp.gold || 0) + (boss.gold || 0);
+          cp.bossKills = (cp.bossKills || 0) + 1;
+        }
+        const artName = (ELITE[boss.art] || {}).name || '';
+        pushChat('', '🏆 ' + boss.icon + ' ' + boss.name + ' повержен! Победителей: ' + winners.length + ' — каждому «' + artName + '», ' + boss.gems + ' 💎 и ' + boss.gold + ' 💰', true);
+        st.respawnAt = now + boss.respawnMs;
+        st.contributors = {};
+      }
+      saveBossState();
+      savePlayers();
+      const elR = ELITE[boss.art] || {};
+      return send(res, 200, { ok: true, dmg: dmg, hp: Math.max(0, st.hp), maxHp: boss.hp, killed: killed,
+        armyPower: pl.armyPower, myDmg: pl.bossDmg || 0, cooldown: BOSS_HIT_CD, boss: bossInfo(boss),
+        reward: killed ? { art: boss.art, name: elR.name || '', icon: elR.icon || '', gems: boss.gems, gold: boss.gold } : null });
     }
 
     // ---------- NPC-крепости: штурм, награда, торговец, наёмники ----------
