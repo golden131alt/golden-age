@@ -147,7 +147,86 @@ let adminTokenAt = 0;
 const RAID_FILE = path.join(DATA_DIR, 'raids.json');
 let raids = loadFile(RAID_FILE, {}); // targetKey → {id, target, initiator, ikey, end, members:[{city,key,power}]}
 const saveRaids = () => saveFile(RAID_FILE, raids);
-const REINF_TRAVEL = process.env.GA_TEST ? 3000 : 60000;  // подкрепление идёт до цели
+// ============================================================
+// МИР: 40×40 клеток. Поход армии — 20 с за клетку (в GA_TEST 1 с),
+// расстояние — евклидово между координатами городов, минимум 1 клетка.
+// Альянсы: умения, которые участники покупают на выбор — ресурсами,
+// кристаллами или дукатами; бонусы действуют на весь альянс.
+// ============================================================
+const WORLD_SIZE = 40;
+const MARCH_SEC_PER_CELL = process.env.GA_TEST ? 1 : 20;
+const MOVE_CD = process.env.GA_TEST ? 800 : 10 * 60000;      // перенос города — раз в 10 минут
+const ALLY_PERK_MAX = 10;
+const ALLY_PERKS = {
+  march:   { name: '⚡ Скорость похода',    per: 0.03, desc: '−3% времени марша армии за уровень' },
+  build:   { name: '🏗 Скорость стройки',   per: 0.03, desc: '−3% времени стройки за уровень' },
+  atk:     { name: '⚔ Атака армии',        per: 0.02, desc: '+2% силы армии в бою за уровень' },
+  def:     { name: '🛡 Защита армии',       per: 0.02, desc: '+2% обороны города в бою за уровень' },
+  heroAtk: { name: '🗡 Атака героя',        per: 0.03, desc: '+3% атаки героя за уровень' },
+  heroDef: { name: '❤ Стойкость героя',     per: 0.03, desc: '+3% здоровья героя за уровень' },
+  prod:    { name: '🌾 Добыча города',      per: 0.02, desc: '+2% добычи ресурсов за уровень' },
+  cap:     { name: '📦 Просторные склады',  per: 0.02, desc: '+2% вместимости складов и амбаров за уровень' }
+};
+// Уровень умения дробится на вложения: чтобы взять уровень L+1, нужно вложиться
+// need(L) = 50 + 10·L раз (50, 60, …, 140 — всего 950 вложений на умение до ур.10).
+// Храним al.perks[perk] = { lvl, prog }; старый формат (число) читаем как { lvl, prog: 0 }.
+function allyPerkNeed(lvl){ return 50 + 10 * clampInt(lvl, 0, ALLY_PERK_MAX - 1); }
+function perkState(al, perk){
+  const v = al && al.perks ? al.perks[perk] : null;
+  if (typeof v === 'number') return { lvl: clampInt(v, 0, ALLY_PERK_MAX), prog: 0 };
+  if (v && typeof v === 'object') return { lvl: clampInt(v.lvl, 0, ALLY_PERK_MAX), prog: Math.max(0, clampInt(v.prog, 0, 1e6)) };
+  return { lvl: 0, prog: 0 };
+}
+function allyPerk(name, perk){
+  const al = name ? alliances[keyOf(name)] : null;
+  if (!al) return 0;
+  return perkState(al, perk).lvl;
+}
+function allyPerksOf(name){
+  const out = {};
+  for (const k in ALLY_PERKS) out[k] = allyPerk(name, k);
+  return out;
+}
+// прогресс по всем умениям: { lvl, prog, need }
+function allyProgressOf(name){
+  const al = name ? alliances[keyOf(name)] : null;
+  const out = {};
+  for (const k in ALLY_PERKS){
+    const st = perkState(al, k);
+    const need = st.lvl >= ALLY_PERK_MAX ? 0 : allyPerkNeed(st.lvl);
+    out[k] = { lvl: st.lvl, prog: need ? Math.min(st.prog, need) : 0, need: need };
+  }
+  return out;
+}
+function allyBonus(name, perk){ return allyPerk(name, perk) * ((ALLY_PERKS[perk] && ALLY_PERKS[perk].per) || 0); }
+// цена ОДНОГО вложения при текущем уровне умения lvl (0…9): растёт с уровнем
+function allyContributionCost(lvl, pay){
+  const L = clampInt(lvl, 0, ALLY_PERK_MAX - 1);
+  if (pay === 'gems') return 1 + Math.floor(L / 3);           // 1…4 💎
+  if (pay === 'ducats') return 1 + (L >= 5 ? 1 : 0);          // 1 🪙 до ур.5, дальше 2 🪙
+  return { wood: 12 + 2*L, stone: 12 + 2*L, food: 8 + L, gold: 6 + L };
+}
+// сколько вложений осталось до максимального уровня
+function allyRemainingContribs(al, perk){
+  const st = perkState(al, perk);
+  let rem = 0;
+  for (let L = st.lvl; L < ALLY_PERK_MAX; L++){
+    rem += allyPerkNeed(L) - (L === st.lvl ? Math.min(st.prog, allyPerkNeed(L)) : 0);
+  }
+  return rem;
+}
+// расстояние и время похода между двумя записями игроков (с учётом умения «Скорость похода»)
+function worldDist(a, b){
+  const dx = (Number(a && a.x) || 0) - (Number(b && b.x) || 0), dy = (Number(a && a.y) || 0) - (Number(b && b.y) || 0);
+  return Math.max(1, Math.round(Math.sqrt(dx * dx + dy * dy)));
+}
+function marchInfo(from, to){
+  const cells = worldDist(from, to);
+  const cut = Math.min(0.6, allyBonus(from && from.alliance, 'march'));
+  const ms = Math.max(process.env.GA_TEST ? 300 : 2000, Math.round(cells * MARCH_SEC_PER_CELL * 1000 * (1 - cut)));
+  return { cells: cells, ms: ms, mins: Math.max(0.1, Math.round(ms / 6000) / 10) };
+}
+const REINF_TRAVEL = process.env.GA_TEST ? 3000 : 60000;  // фолбэк, если у городов нет координат
 const REINF_HOLD  = 60*60000;                             // стоит в гарнизоне союзника
 const RAID_MAX = 5;                                       // штурм до 5 городов
 const rateReinf = {}; // город → ts последнего подкрепления
@@ -615,8 +694,11 @@ function cityLevelSum(c, type) {
   for (const k in c.cells) if (c.cells[k].type === type) sum += clampInt(c.cells[k].level, 0, CITY_MAXLVL);
   return sum;
 }
-function cityCap(c, res) {
-  return res === 'food' ? 800 + cityLevelSum(c, 'granary') * 600 : 1200 + cityLevelSum(c, 'storehouse') * 2000;
+function cityCap(c, res, pl) {
+  let base = res === 'food' ? 800 + cityLevelSum(c, 'granary') * 600 : 1200 + cityLevelSum(c, 'storehouse') * 2000;
+  // умение альянса «Просторные склады»: +2% за уровень
+  if (pl && pl.alliance) base *= (1 + allyBonus(pl.alliance, 'cap'));
+  return Math.round(base);
 }
 // Множители добычи — зеркало клиентского prodMul(): бонус фракции к еде/золоту,
 // репутация (±20% на краях шкалы −100..100), спутник-кузнец (+10%) и таланты
@@ -630,6 +712,8 @@ function cityProdMul(pl, res) {
   if (pl && pl.comp === 'gnome') m *= 1.1;
   const tb = pl && pl.talProd && Number(pl.talProd[res]);
   if (tb > 0) m *= (1 + Math.min(3, tb));
+  // умение альянса «Добыча города»: +2% за уровень
+  if (pl && pl.alliance) m *= (1 + allyBonus(pl.alliance, 'prod'));
   return m;
 }
 function cityRate(c, res, pl) {
@@ -654,7 +738,7 @@ function cityTick(pl, now) {
   const dt = Math.max(0, now - (c.lastTick || now)) / 60000;
   c.lastTick = now;
   for (const r of ['wood', 'stone', 'food', 'gold']) {
-    const cap = cityCap(c, r);
+    const cap = cityCap(c, r, pl);
     c.res[r] = Math.min(cap, (c.res[r] || 0) + cityRate(c, r, pl) * dt);
   }
   if (c.queues.length){
@@ -719,7 +803,9 @@ function cityBuild(pl, cc, rr, type) {
   for (const r in cost) if ((c.res[r] || 0) < cost[r]) return { error: 'Не хватает ресурсов' };
   for (const r in cost) c.res[r] -= cost[r];
   const baseSecs = target <= 5 ? target * 60 : Math.min(604800, Math.round(300 * Math.pow(1.35, target - 5)));
-  const secs = Math.max(5, Math.round(baseSecs * (1 - Math.min(0.5, Math.max(0, Number(pl.talBuild) || 0)))));   // талант «Зодчий»
+  const talCut = Math.min(0.5, Math.max(0, Number(pl.talBuild) || 0));            // талант «Зодчий»
+  const allyCut = Math.min(0.5, allyBonus(pl.alliance, 'build'));                 // умение альянса «Скорость стройки»
+  const secs = Math.max(5, Math.round(baseSecs * (1 - talCut) * (1 - allyCut)));
   c.queues.push({ c: cc, r: rr, type, target, end: Date.now() + secs * 1000 });
   c.q = c.queues[0] || null;
   return { ok: true, city: cityView(pl) };
@@ -737,7 +823,7 @@ function cityView(pl) {
   for (const r of ['wood', 'stone', 'food', 'gold']) {
     res[r] = Math.floor(c.res[r] || 0);
     rate[r] = cityRate(c, r, pl);
-    cap[r] = cityCap(c, r);
+    cap[r] = cityCap(c, r, pl);
   }
   return { cells: c.cells, res, rate, cap, q: c.queues[0] || null, queues: c.queues, buildSlots: citySlotsOf(c), maxLvl: CITY_MAXLVL };
 }
@@ -873,6 +959,8 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { ok: true, name: 'Летопись Королевства', locked: true,
           error: 'Город привязан к другому устройству — прогресс только для чтения',
           incoming: pl.incoming || null, lastRaid: pl.lastRaid || null,
+          ally: pl.alliance ? { name: pl.alliance, perks: allyPerksOf(pl.alliance), perkProg: allyProgressOf(pl.alliance), leader: (alliances[keyOf(pl.alliance)] || {}).leader || null, open: !!(alliances[keyOf(pl.alliance)] || {}).open } : null,
+        invites: (pl.invites && Object.keys(pl.invites).length) ? Object.keys(pl.invites).map(n => pl.invites[n]) : null,
           city: cityView(pl),
           saved: { gold: pl.gold || 0, food: pl.food || 0, ducats: pl.ducats || 0, heroLvl: pl.heroLvl || 1,
             dungeon: pl.dungeon || 1, wave: pl.wave || 0, rep: pl.rep || 0, endlessBest: pl.endlessBest || 0,
@@ -984,6 +1072,8 @@ const server = http.createServer(async (req, res) => {
         lootIn: pl.lootIn || null,
         city: cityView(pl),
         saved: { gold: pl.gold || 0, food: pl.food || 0, ducats: pl.ducats || 0, gems: pl.gems || 0, heroLvl: pl.heroLvl || 1, dungeon: pl.dungeon || 1, wave: pl.wave || 0, rep: pl.rep || 0, endlessBest: pl.endlessBest || 0, wall: pl.wall || 0, shieldUntil: pl.shieldUntil || 0, alliance: pl.alliance || null, armyPower: pl.armyPower || 0 },
+        ally: pl.alliance ? { name: pl.alliance, perks: allyPerksOf(pl.alliance), perkProg: allyProgressOf(pl.alliance), leader: (alliances[keyOf(pl.alliance)] || {}).leader || null, open: !!(alliances[keyOf(pl.alliance)] || {}).open } : null,
+        invites: (pl.invites && Object.keys(pl.invites).length) ? Object.keys(pl.invites).map(n => pl.invites[n]) : null,
         clientVersion: getClientVer(),
         donateGrant: (function(){ const ds = clampInt(b.donateSeen, 0, 1e15) || 0; const arr = Object.values(donateDone).filter(g => g.city === pl.city && g.ts > ds); return arr.length ? arr.map(g => ({ ts: g.ts, ducats: g.ducats })) : null; })() });
     }
@@ -1448,7 +1538,8 @@ const server = http.createServer(async (req, res) => {
       const raidArr = Object.values(raids).map(r => ({ id: r.id, target: r.target,
         initiator: r.initiator, members: r.members.map(m => m.city),
         count: r.members.length, max: RAID_MAX, end: r.end }));
-      return send(res, 200, { cities: arr, raids: raidArr });
+      const me = viewer ? { x: viewer.x, y: viewer.y, alliance: viewer.alliance || null, moveAt: viewer.moveAt || 0, moveCd: MOVE_CD } : null;
+      return send(res, 200, { cities: arr, raids: raidArr, world: { size: WORLD_SIZE, secPerCell: MARCH_SEC_PER_CELL, perkMax: ALLY_PERK_MAX }, me: me });
     }
     // ---------- разведка чужого города ----------
     // Успех, если лагерь разведчиков разведчика не ниже, чем у цели. После удачи
@@ -1493,8 +1584,9 @@ const server = http.createServer(async (req, res) => {
       if ((def.shieldUntil || 0) > now)
         return send(res, 403, { error: 'На цель наложен щит — атака невозможна до ' + new Date(def.shieldUntil).toLocaleString('ru-RU') });
       if (now - (rateAttack[ak] || 0) < 60000) return send(res, 429, { error: 'Набеги не чаще 1 раза в минуту' });
-      // марш: войска идут до цели ~ минуту, жертва получает оповещение и может подготовиться
-      const eta = process.env.GA_TEST ? 3000 : 60000;
+      // марш: время похода зависит от расстояния (20 с за клетку, умение альянса ускоряет)
+      const mi = marchInfo(att, def);
+      const eta = mi.ms;
       // Сила армии берётся из серверной записи, а не из тела запроса:
       // раньше сюда можно было прислать power: 1e9.
       const power = Math.max(0, Math.round(att.armyPower || 0));
@@ -1513,14 +1605,14 @@ const server = http.createServer(async (req, res) => {
         def.incoming = { from: att.city, key: ak, end: now + eta, power: power, coop: true, raidId: rid, armyP: attP };
         att.pvpRaid = { target: dk, end: now + eta };
         saveRaids(); savePlayers();
-        pushChat('', '⚔ «' + att.city + '» объявляет групповой штурм на «' + def.city + '» (1/' + RAID_MAX + '). Присоединиться можно на Карте до прибытия войска', true);
-        return send(res, 200, { ok: true, eta: eta, target: def.city, raidId: rid });
+        pushChat('', '⚔ «' + att.city + '» объявляет групповой штурм на «' + def.city + '» (1/' + RAID_MAX + ', ' + mi.cells + ' кл., в пути ~' + mi.mins + ' мин). Присоединиться можно на Карте до прибытия войска', true);
+        return send(res, 200, { ok: true, eta: eta, cells: mi.cells, target: def.city, raidId: rid });
       }
       def.incoming = { from: att.city, key: ak, end: now + eta, power: power, armyP: attP };
       att.pvpRaid = { target: dk, end: now + eta };
       savePlayers();
-      pushChat('', '⚔ «' + att.city + '» объявляет набег на «' + def.city + '» — войско в пути (~1 мин)', true);
-      return send(res, 200, { ok: true, eta: eta, target: def.city });
+      pushChat('', '⚔ «' + att.city + '» объявляет набег на «' + def.city + '» — войско в пути (' + mi.cells + ' кл., ~' + mi.mins + ' мин)', true);
+      return send(res, 200, { ok: true, eta: eta, cells: mi.cells, target: def.city });
     }
     if (req.method === 'POST' && p === '/api/attack-arrive'){
       const b = await body(req);
@@ -1540,7 +1632,8 @@ const server = http.createServer(async (req, res) => {
       inc.claimed = true;
       inc.claimedAt = now;
       const wl = hasTownCells(def) ? wallLevelOf(def) : (def.wall || 0);
-      const defRaw = defPowerOf(def, now);
+      // умение альянса «Защита армии»: +2% обороны за уровень
+      const defRaw = Math.round(defPowerOf(def, now) * (1 + allyBonus(def.alliance, 'def')));
       const defP = defArmyPOf(def, now);
       // групповой штурм: собираем всех присоединившихся; у каждого отряда свой состав,
       // поэтому сила каждого умножается на свой контр-множитель против гарнизона
@@ -1554,11 +1647,13 @@ const server = http.createServer(async (req, res) => {
         for (const m of r.members){
           const mp = normArmyP(m.armyP || att.armyP);
           for (const k of UNIT_KEYS) attP[k] += mp[k];
-          total += Math.round((m.power || 0) * counterMul(mp, defP));
+          const mk = players[m.key];
+          total += Math.round((m.power || 0) * counterMul(mp, defP) * (1 + allyBonus(mk && mk.alliance, 'atk')));
         }
         members = r.members.map(m => m.city);
       } else {
-        total = Math.round((inc.power || 0) * counterMul(attP, defP));
+        // умение альянса «Атака армии»: +2% силы за уровень
+        total = Math.round((inc.power || 0) * counterMul(attP, defP) * (1 + allyBonus(att.alliance, 'atk')));
       }
       const atkMul = counterMul(attP, defP), defMul = counterMul(defP, attP);
       const defEff = Math.round(defRaw * defMul);
@@ -1593,7 +1688,7 @@ const server = http.createServer(async (req, res) => {
       const defP = defArmyPOf(def, now);
       const ownP = normArmyP((b.armyP && typeof b.armyP === 'object') ? b.armyP : (inc.armyP || att.armyP));
       const ownRaw = Math.max(0, Math.round(att.armyPower || 0));
-      let ownAtk = Math.max(0, Math.round(ownRaw * counterMul(ownP, defP)));
+      let ownAtk = Math.max(0, Math.round(ownRaw * counterMul(ownP, defP) * (1 + allyBonus(att.alliance, 'atk'))));
       let atkTotal = ownAtk;
       const allP = normArmyP(ownP);
       if (isCoop){
@@ -1601,11 +1696,12 @@ const server = http.createServer(async (req, res) => {
         for (const m of allies){
           const mp = normArmyP(m.armyP || null);
           for (const k of UNIT_KEYS) allP[k] += mp[k];
-          atkTotal += Math.max(0, Math.round(Math.max(0, Math.round(m.power || 0)) * counterMul(mp, defP)));
+          const mk2 = players[m.key];
+          atkTotal += Math.max(0, Math.round(Math.max(0, Math.round(m.power || 0)) * counterMul(mp, defP) * (1 + allyBonus(mk2 && mk2.alliance, 'atk'))));
         }
       }
       const wl2 = hasTownCells(def) ? wallLevelOf(def) : (def.wall || 0);
-      const defRaw2 = defPowerOf(def, now);
+      const defRaw2 = Math.round(defPowerOf(def, now) * (1 + allyBonus(def.alliance, 'def')));
       const defEff2 = Math.round(defRaw2 * counterMul(defP, allP));
       const bp2 = siegeBlueprint(defEff2, wl2);
       let win, attLoss, defLoss, atkPowerRec = Math.round(atkTotal), defPowerRec = Math.round(defEff2 * (1 + 0.05 * wl2));
@@ -1738,12 +1834,13 @@ const server = http.createServer(async (req, res) => {
       s.armyPower = have - sendPower;
       // страховка от sync «в полёте» со старой силой: долг вычтётся из неё
       s.armyDebt = (s.armyDebt || 0) + sendPower;
-      s.reinfOut = { to: d.city, end: now + REINF_TRAVEL, power: power + heroBonus, hero: !!b.hero,
+      const rmi = marchInfo(s, d);
+      s.reinfOut = { to: d.city, end: now + rmi.ms, power: power + heroBonus, hero: !!b.hero,
         armyP: (b.armyP && typeof b.armyP === 'object') ? normArmyP(b.armyP) : (s.armyP || null) };
       settleWorld(now);
       savePlayers();
-      pushChat('', '⚜ «' + s.city + '» отправляет подкрепление «' + d.city + '» (' + power + ' силы' + (b.hero ? ', с героем' : '') + ') — в пути ~1 мин', true);
-      return send(res, 200, { ok: true, eta: REINF_TRAVEL, target: d.city });
+      pushChat('', '⚜ «' + s.city + '» отправляет подкрепление «' + d.city + '» (' + power + ' силы' + (b.hero ? ', с героем' : '') + ') — в пути (' + rmi.cells + ' кл., ~' + rmi.mins + ' мин)', true);
+      return send(res, 200, { ok: true, eta: rmi.ms, cells: rmi.cells, target: d.city });
     }
     if (req.method === 'POST' && p === '/api/raid-join'){
       const b = await body(req);
@@ -1761,6 +1858,10 @@ const server = http.createServer(async (req, res) => {
       if (pl.alliance && def.alliance && pl.alliance === def.alliance)
         return send(res, 403, { error: 'На союзников по альянсу нападать нельзя' });
       if (r.members.some(m => m.key === k)) return send(res, 400, { error: 'Вы уже в этом штурме' });
+      // отряд должен успеть дойти до прибытия инициатора: время пути — по расстоянию
+      const jmi = marchInfo(pl, def);
+      if (Date.now() + jmi.ms > r.end + 2000)
+        return send(res, 409, { error: 'Не успеваете к штурму: идти ' + jmi.cells + ' кл. (~' + jmi.mins + ' мин), а до прибытия инициатора осталось ' + Math.max(1, Math.round((r.end - Date.now()) / 1000)) + ' с. Перенесите город ближе или начинайте свой штурм' });
       // Отряд берём из реальной армии и списываем его с отправителя
       const have = Math.max(0, Math.round(pl.armyPower || 0));
       const power = clampInt(b.power, 0, 1e9);
@@ -1786,7 +1887,105 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true, name: name, taken: taken });
     }
 
+    // ---------- перенос города по мировой карте ----------
+    // Любой свободный участок 40×40; перенос раз в 10 минут, пока войско не в походе.
+    if (req.method === 'POST' && p === '/api/city/relocate'){
+      const b = await body(req);
+      const k = keyOf(b.city || '');
+      const pl = players[k];
+      if (!pl || pl.banned) return send(res, 403, { error: 'Подключитесь к серверу' });
+      if (!ownerGuard(res, req, pl)) return;
+      const now = Date.now();
+      const nx = Math.round(Number(b.x)), ny = Math.round(Number(b.y));
+      if (!isFinite(nx) || !isFinite(ny) || nx < 0 || ny < 0 || nx >= WORLD_SIZE || ny >= WORLD_SIZE)
+        return send(res, 400, { error: 'Координаты вне карты (0…' + (WORLD_SIZE - 1) + ')' });
+      if (pl.pvpRaid && pl.pvpRaid.end > now) return send(res, 403, { error: 'Войско в походе — перенос невозможен' });
+      if (pl.reinfOut && pl.reinfOut.end > now) return send(res, 403, { error: 'Подкрепление в пути — перенос невозможен' });
+      if (pl.incoming && !pl.incoming.claimed && pl.incoming.end > now)
+        return send(res, 403, { error: 'На ваш город идёт набег — переезд под огнём невозможен' });
+      const cdLeft = MOVE_CD - (now - (pl.moveAt || 0));
+      if (cdLeft > 0) return send(res, 429, { error: 'Перенос доступен раз в ' + (MOVE_CD >= 60000 ? Math.round(MOVE_CD / 60000) + ' мин' : (MOVE_CD / 1000) + ' с') + ' — осталось ' + Math.ceil(cdLeft / 1000) + ' с', cooldown: cdLeft });
+      if (nx === pl.x && ny === pl.y) return send(res, 400, { error: 'Город уже стоит на этой клетке' });
+      const occ = Object.keys(players).find(q => q !== k && !players[q].banned && players[q].x === nx && players[q].y === ny);
+      if (occ) return send(res, 409, { error: 'Клетка (' + nx + ', ' + ny + ') занята городом «' + players[occ].city + '»' });
+      const oldX = pl.x, oldY = pl.y;
+      pl.x = nx; pl.y = ny; pl.moveAt = now;
+      savePlayers();
+      const dc = (pl.alliance ? ' (альянс «' + pl.alliance + '»)' : '');
+      pushChat('', '🏰 «' + pl.city + '» перенёс город с (' + oldX + ', ' + oldY + ') на (' + nx + ', ' + ny + ')' + dc, true);
+      return send(res, 200, { ok: true, x: nx, y: ny, cooldown: MOVE_CD });
+    }
+
     // ---------- альянсы ----------
+    // ---------- альянсы: умения (вложения), заявки, приглашения, права лидера ----------
+    const allyMemberCtx = (b) => {
+      const k = keyOf(b.city || '');
+      const pl = players[k];
+      if (!pl || pl.banned) return { err: [403, 'Подключитесь к серверу'] };
+      if (!pl.alliance) return { err: [400, 'Вы не в альянсе'] };
+      const al = alliances[keyOf(pl.alliance)];
+      if (!al) return { err: [400, 'Альянс не найден'] };
+      return { k, pl, al };
+    };
+    // вложение в умение: 1, 5 или 10 вложений за раз; уровень = 50+10·L вложений
+    if (req.method === 'POST' && p === '/api/alliance/upgrade'){
+      const b = await body(req);
+      const cx = allyMemberCtx(b);
+      if (cx.err) return send(res, cx.err[0], { error: cx.err[1] });
+      const { k, pl, al } = cx;
+      if (!ownerGuard(res, req, pl)) return;
+      const perk = String(b.perk || '');
+      if (!ALLY_PERKS[perk]) return send(res, 400, { error: 'Неизвестное умение' });
+      const pay = (b.pay === 'gems' || b.pay === 'ducats') ? b.pay : 'res';
+      const st = perkState(al, perk);
+      const remaining = allyRemainingContribs(al, perk);
+      if (remaining <= 0) return send(res, 400, { error: 'Умение уже максимального уровня (' + ALLY_PERK_MAX + ')' });
+      let count = clampInt(b.count || 1, 1, 10);
+      if (count > remaining) count = remaining;
+      // цена считается по текущему уровню умения
+      const unit = allyContributionCost(st.lvl, pay);
+      let total;
+      if (pay === 'gems' || pay === 'ducats') total = unit * count;
+      else total = { wood: unit.wood * count, stone: unit.stone * count, food: unit.food * count, gold: unit.gold * count };
+      const now = Date.now();
+      if (pay === 'gems'){
+        if ((pl.gems || 0) < total) return send(res, 400, { error: 'Нужно ' + total + ' 💎 — у вас ' + Math.floor(pl.gems || 0) });
+      } else if (pay === 'ducats'){
+        if ((pl.ducats || 0) < total) return send(res, 400, { error: 'Нужно ' + total + ' 🪙 — у вас ' + (pl.ducats || 0) });
+      } else {
+        const c = cityInit(pl);
+        cityTick(pl, now);
+        for (const r in total) if ((c.res[r] || 0) < total[r])
+          return send(res, 400, { error: 'Не хватает ресурсов на ' + count + ' влож.: нужно ' + total.wood + ' 🪵, ' + total.stone + ' 🪨, ' + total.food + ' 🌾, ' + total.gold + ' 💰' });
+      }
+      if (pay === 'gems') pl.gems = (pl.gems || 0) - total;
+      else if (pay === 'ducats') pl.ducats = (pl.ducats || 0) - total;
+      else {
+        const c = cityInit(pl); cityTick(pl, now);
+        for (const r in total) c.res[r] -= total[r];
+        pl.gold = Math.floor(c.res.gold); pl.food = Math.floor(c.res.food);
+      }
+      // вкладываем count раз с переносом прогресса на следующий уровень
+      const ns = { lvl: st.lvl, prog: Math.min(st.prog, allyPerkNeed(st.lvl)) };
+      let levelUps = 0, applied = 0;
+      for (let i = 0; i < count; i++){
+        if (ns.lvl >= ALLY_PERK_MAX) break;
+        ns.prog += 1; applied++;
+        if (ns.prog >= allyPerkNeed(ns.lvl)){ ns.prog = 0; ns.lvl += 1; levelUps++; }
+      }
+      al.perks = al.perks || {};
+      al.perks[perk] = ns;
+      al.contrib = al.contrib || {};
+      al.contrib[k] = (al.contrib[k] || 0) + applied;
+      saveAlliances(); savePlayers();
+      const P = ALLY_PERKS[perk];
+      if (levelUps > 0)
+        pushChat('', '⚜ Альянс «' + al.name + '» изучил умение «' + P.name + '» до ур.' + ns.lvl + '/' + ALLY_PERK_MAX + ' — вложился город «' + pl.city + '»', true);
+      return send(res, 200, { ok: true, perk: perk, count: applied, levelUps: levelUps,
+        lvl: ns.lvl, prog: ns.prog, need: ns.lvl >= ALLY_PERK_MAX ? 0 : allyPerkNeed(ns.lvl),
+        pay: pay, cost: total, perks: allyPerksOf(al.name), perkProg: allyProgressOf(al.name),
+        gems: pl.gems || 0, ducats: pl.ducats || 0, contrib: al.contrib[k] || 0 });
+    }
     if (req.method === 'POST' && p === '/api/alliance/create'){
       const b = await body(req);
       const k = keyOf(b.city || '');
@@ -1798,12 +1997,14 @@ const server = http.createServer(async (req, res) => {
       if (!name) return send(res, 400, { error: 'Название альянса: 2-20 символов, без разметки' });
       const nk = keyOf(name);
       if (alliances[nk]) return send(res, 409, { error: 'Альянс с таким названием уже есть' });
-      alliances[nk] = { name: name, leader: pl.city, members: [k], created: Date.now() };
+      alliances[nk] = { name: name, leader: pl.city, members: [k], created: Date.now(), perks: {},
+        requests: [], contrib: {}, open: false };
       pl.alliance = name;
       saveAlliances(); savePlayers();
       pushChat('', '⚜ «' + pl.city + '» основал альянс «' + name + '»! Вступить можно в вкладке Карта', true);
       return send(res, 200, { ok: true, alliance: name, leader: pl.city });
     }
+    // вступление: открытый альянс принимает сразу, закрытый — через заявку лидеру
     if (req.method === 'POST' && p === '/api/alliance/join'){
       const b = await body(req);
       const k = keyOf(b.city || '');
@@ -1814,11 +2015,21 @@ const server = http.createServer(async (req, res) => {
       const al = alliances[keyOf(String(b.name || ''))];
       if (!al) return send(res, 404, { error: 'Альянс не найден' });
       if (al.members.length >= 50) return send(res, 400, { error: 'В альянсе уже 50 городов — лимит' });
-      al.members.push(k);
-      pl.alliance = al.name;
-      saveAlliances(); savePlayers();
-      pushChat('', '⚜ «' + pl.city + '» вступил в альянс «' + al.name + '» (' + al.members.length + '/50)', true);
-      return send(res, 200, { ok: true, alliance: al.name, members: al.members.length });
+      al.requests = al.requests || [];
+      if (al.open){
+        al.members.push(k);
+        pl.alliance = al.name;
+        al.requests = al.requests.filter(r => r.key !== k);
+        saveAlliances(); savePlayers();
+        pushChat('', '⚜ «' + pl.city + '» вступил в альянс «' + al.name + '» (' + al.members.length + '/50)', true);
+        return send(res, 200, { ok: true, alliance: al.name, members: al.members.length, joined: true });
+      }
+      if (al.members.indexOf(k) < 0 && !al.requests.some(r => r.key === k)){
+        al.requests.push({ key: k, city: pl.city, ts: Date.now() });
+        saveAlliances();
+        pushChat('', '📜 «' + pl.city + '» просит принять его в альянс «' + al.name + '» — заявка ждёт лидера (' + al.leader + ')', true);
+      }
+      return send(res, 200, { ok: true, pending: true, alliance: al.name });
     }
     if (req.method === 'POST' && p === '/api/alliance/leave'){
       const b = await body(req);
@@ -1830,6 +2041,7 @@ const server = http.createServer(async (req, res) => {
       pl.alliance = null;
       if (al){
         al.members = al.members.filter(m => m !== k);
+        if (al.contrib && al.contrib[k] !== undefined) delete al.contrib[k];
         if (!al.members.length) delete alliances[keyOf(al.name)];
         else if (al.leader === pl.city) al.leader = players[al.members[0]] ? players[al.members[0]].city : al.leader;
         pushChat('', '⚜ «' + pl.city + '» покинул альянс «' + al.name + '»', true);
@@ -1837,20 +2049,120 @@ const server = http.createServer(async (req, res) => {
       saveAlliances(); savePlayers();
       return send(res, 200, { ok: true });
     }
+    if (req.method === 'POST' && p === '/api/alliance/accept'){
+      const b = await body(req);
+      const cx = allyMemberCtx(b); if (cx.err) return send(res, cx.err[0], { error: cx.err[1] });
+      const { pl, al } = cx;
+      if (!ownerGuard(res, req, pl)) return;
+      if (al.leader !== pl.city) return send(res, 403, { error: 'Принимать заявки может только лидер альянса' });
+      const rk = keyOf(b.reqCity || '');
+      al.requests = (al.requests || []).filter(r => r.key !== rk);
+      const np = players[rk];
+      if (!np){ saveAlliances(); return send(res, 404, { error: 'Город заявки не найден' }); }
+      if (np.alliance){ saveAlliances(); return send(res, 400, { error: 'Этот город уже в альянсе «' + np.alliance + '»' }); }
+      if (al.members.length >= 50) return send(res, 400, { error: 'В альянсе уже 50 городов — лимит' });
+      al.members.push(rk); np.alliance = al.name;
+      saveAlliances(); savePlayers();
+      pushChat('', '⚜ «' + np.city + '» принят в альянс «' + al.name + '» (' + al.members.length + '/50)', true);
+      return send(res, 200, { ok: true, city: np.city, members: al.members.length });
+    }
+    if (req.method === 'POST' && p === '/api/alliance/reject'){
+      const b = await body(req);
+      const cx = allyMemberCtx(b); if (cx.err) return send(res, cx.err[0], { error: cx.err[1] });
+      const { pl, al } = cx;
+      if (!ownerGuard(res, req, pl)) return;
+      if (al.leader !== pl.city) return send(res, 403, { error: 'Отклонять заявки может только лидер альянса' });
+      const rk = keyOf(b.reqCity || '');
+      al.requests = (al.requests || []).filter(r => r.key !== rk);
+      saveAlliances();
+      const rp = players[rk];
+      if (rp) pushChat('', '📜 Альянс «' + al.name + '» отклонил заявку «' + rp.city + '»', true);
+      return send(res, 200, { ok: true });
+    }
+    if (req.method === 'POST' && p === '/api/alliance/kick'){
+      const b = await body(req);
+      const cx = allyMemberCtx(b); if (cx.err) return send(res, cx.err[0], { error: cx.err[1] });
+      const { k, pl, al } = cx;
+      if (!ownerGuard(res, req, pl)) return;
+      if (al.leader !== pl.city) return send(res, 403, { error: 'Исключать участников может только лидер альянса' });
+      const tk = keyOf(b.target || '');
+      if (tk === k) return send(res, 400, { error: 'Себя исключить нельзя — используйте «Покинуть альянс»' });
+      const tp = players[tk];
+      if (!tp || al.members.indexOf(tk) < 0) return send(res, 404, { error: 'Такого участника нет в альянсе' });
+      al.members = al.members.filter(m => m !== tk);
+      if (al.contrib) delete al.contrib[tk];
+      tp.alliance = null;
+      saveAlliances(); savePlayers();
+      pushChat('', '⚜ Лидер альянса «' + al.name + '» исключил город «' + tp.city + '»', true);
+      return send(res, 200, { ok: true, city: tp.city });
+    }
+    if (req.method === 'POST' && p === '/api/alliance/invite'){
+      const b = await body(req);
+      const cx = allyMemberCtx(b); if (cx.err) return send(res, cx.err[0], { error: cx.err[1] });
+      const { pl, al } = cx;
+      if (!ownerGuard(res, req, pl)) return;
+      const tk = keyOf(b.target || '');
+      const tp = players[tk];
+      if (!tp || tp.banned) return send(res, 404, { error: 'Город не найден' });
+      if (tk === keyOf(pl.city)) return send(res, 400, { error: 'Это ваш город' });
+      if (tp.alliance) return send(res, 400, { error: 'Город «' + tp.city + '» уже в альянсе «' + tp.alliance + '»' });
+      tp.invites = tp.invites || {};
+      tp.invites[keyOf(al.name)] = { name: al.name, from: pl.city, ts: Date.now() };
+      savePlayers();
+      pushChat('', '✉ «' + pl.city + '» приглашает «' + tp.city + '» в альянс «' + al.name + '»', true);
+      return send(res, 200, { ok: true, city: tp.city });
+    }
+    if (req.method === 'POST' && p === '/api/alliance/accept-invite'){
+      const b = await body(req);
+      const k = keyOf(b.city || '');
+      const pl = players[k];
+      if (!pl || pl.banned) return send(res, 403, { error: 'Подключитесь к серверу' });
+      if (!ownerGuard(res, req, pl)) return;
+      if (pl.alliance) return send(res, 400, { error: 'Вы уже в альянсе «' + pl.alliance + '»' });
+      const al = alliances[keyOf(String(b.name || ''))];
+      if (!al) return send(res, 404, { error: 'Альянс не найден' });
+      if (al.members.length >= 50) return send(res, 400, { error: 'В альянсе уже 50 городов — лимит' });
+      al.members.push(k); al.requests = (al.requests || []).filter(r => r.key !== k);
+      pl.alliance = al.name;
+      pl.invites = {};
+      saveAlliances(); savePlayers();
+      pushChat('', '⚜ «' + pl.city + '» принял приглашение и вступил в альянс «' + al.name + '» (' + al.members.length + '/50)', true);
+      return send(res, 200, { ok: true, alliance: al.name, members: al.members.length });
+    }
+    if (req.method === 'POST' && p === '/api/alliance/set-open'){
+      const b = await body(req);
+      const cx = allyMemberCtx(b); if (cx.err) return send(res, cx.err[0], { error: cx.err[1] });
+      const { pl, al } = cx;
+      if (!ownerGuard(res, req, pl)) return;
+      if (al.leader !== pl.city) return send(res, 403, { error: 'Менять набор может только лидер альянса' });
+      al.open = !!b.open;
+      saveAlliances();
+      pushChat('', '⚜ Альянс «' + al.name + '»: ' + (al.open ? 'набор открыт — вступить можно без заявки' : 'набор по заявке — решает лидер'), true);
+      return send(res, 200, { ok: true, open: !!al.open });
+    }
     if (req.method === 'GET' && p === '/api/alliance/info'){
       const al = alliances[keyOf(url.searchParams.get('name') || '')];
       if (!al) return send(res, 404, { error: 'Альянс не найден' });
+      const vk = keyOf(url.searchParams.get('city') || '');
+      const viewer = vk ? players[vk] : null;
+      const viewerOk = !!(viewer && ownerOk(req, viewer) && viewer.alliance === al.name);
+      const isLeader = viewerOk && al.leader === viewer.city;
+      const contrib = al.contrib || {};
       const members = al.members.map(mk => players[mk]).filter(Boolean)
         .map(x => ({ city: x.city, heroLvl: x.heroLvl, armyPower: x.armyPower || 0,
+                    x: x.x, y: x.y, contrib: contrib[keyOf(x.city)] || 0,
                     shieldUntil: x.shieldUntil || 0, lastSeen: x.lastSeen || 0,
                     leader: x.city === al.leader }));
-      // лидер всегда первый — независимо от того, в сети он или нет
       members.sort((a, b) => (b.leader ? 1 : 0) - (a.leader ? 1 : 0) || (b.armyPower - a.armyPower));
-      return send(res, 200, { name: al.name, leader: al.leader, total: al.members.length,
+      return send(res, 200, { name: al.name, leader: al.leader, total: al.members.length, created: al.created || 0,
+        open: !!al.open, isLeader: isLeader,
+        perks: allyPerksOf(al.name), perkProg: allyProgressOf(al.name),
+        rules: { needBase: 50, needStep: 10, max: ALLY_PERK_MAX },
+        requests: (viewerOk ? (al.requests || []).filter(r => players[r.key]).map(r => ({ city: r.city, heroLvl: players[r.key].heroLvl || 1, armyPower: players[r.key].armyPower || 0, ts: r.ts })) : []),
         power: members.reduce((s, m) => s + m.armyPower, 0), members: members.slice(0, 50) });
     }
     if (req.method === 'GET' && p === '/api/alliance/list'){
-      const arr = Object.values(alliances).map(a => ({ name: a.name, leader: a.leader,
+      const arr = Object.values(alliances).map(a => ({ name: a.name, leader: a.leader, open: !!a.open,
         members: a.members.length, power: a.members.reduce((s, mk) => s + (players[mk] ? (players[mk].armyPower || 0) : 0), 0) }))
         .sort((a, b) => b.power - a.power).slice(0, 30);
       return send(res, 200, { alliances: arr });

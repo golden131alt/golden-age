@@ -18,8 +18,10 @@
   #left { position: relative; }
   #cv { width: 100%; max-width: 1500px; height: auto; display: block; }
   h1 {
-    width: 100%; text-align: center; font-size: 26px; letter-spacing: 3px;
-    color: #f0c96a; text-shadow: 0 2px 6px #000, 0 0 18px rgba(240,201,106,0.35);
+    width: 100%; text-align: center; font-size: 27px; letter-spacing: 3px;
+    background: linear-gradient(180deg, #fff0c0 0%, #f0c96a 45%, #a9772a 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    filter: drop-shadow(0 2px 4px rgba(0,0,0,0.9)) drop-shadow(0 0 14px rgba(240,201,106,0.25));
     margin-bottom: 2px; font-variant: small-caps;
   }
   .sub { width: 100%; text-align: center; color: #9c8657; font-size: 13px; margin-bottom: 10px; }
@@ -57,21 +59,74 @@
   #right.min #pbody { display: none; }
   /* быстрые кнопки поверх карты */
   #quickbar { display: flex; gap: 5px; flex-wrap: wrap; padding: 8px 8px 6px; align-items: center; }
-  #quickbar button { font-size: 15px; padding: 7px 11px; background: rgba(20,14,6,0.88); margin: 0; }
-  #quickbar button.active { background: linear-gradient(180deg, #a07c2c, #6d4f12); }
+  #quickbar button { font-size: 15px; padding: 7px 12px; margin: 0;
+    background: linear-gradient(180deg, #33230f, #22160a); border: 1px solid #6b4f26;
+    box-shadow: inset 0 1px 0 rgba(255,222,160,0.12), 0 2px 4px rgba(0,0,0,0.4); }
+  #quickbar button:hover { background: linear-gradient(180deg, #46311a, #2b1c0d); }
+  #quickbar button.active { background: linear-gradient(180deg, #c19333, #7c5a16); border-color: #d9b25f; color: #fff6dc;
+    box-shadow: inset 0 1px 0 rgba(255,240,200,0.35), 0 0 10px rgba(200,150,60,0.35); }
   #topbar {
     display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;
-    background: linear-gradient(180deg, #3a2a15, #2a1c0e);
-    border: 2px solid #6b4f26; border-radius: 8px; padding: 7px 10px; margin-bottom: 10px;
+    background: linear-gradient(180deg, #46321a 0%, #2d1f10 55%, #22160b 100%);
+    border: 2px solid #7d5c29; border-radius: 10px; padding: 7px 10px; margin-bottom: 10px;
+    box-shadow: inset 0 1px 0 rgba(255,222,160,0.14), inset 0 -6px 12px rgba(0,0,0,0.35), 0 3px 10px rgba(0,0,0,0.5);
   }
   .res {
     display: flex; align-items: center; gap: 5px;
-    background: rgba(0,0,0,0.35); border: 1px solid #57431f; border-radius: 6px;
-    padding: 3px 9px; font-size: 13.5px; justify-content: center;
+    background: linear-gradient(180deg, rgba(12,8,3,0.55), rgba(0,0,0,0.45));
+    border: 1px solid #5e4820; border-radius: 999px;
+    padding: 3px 11px; font-size: 13.5px; justify-content: center;
+    box-shadow: inset 0 1px 0 rgba(255,226,170,0.10);
   }
   .res b { color: #ffe9a8; }
   .res .rate { color: #8fae6b; font-size: 11px; }
   #boardwrap { position: relative; border: 3px solid #6b4f26; border-radius: 10px; overflow-x: auto; overflow-y: hidden; box-shadow: 0 6px 24px rgba(0,0,0,0.65); }
+  #boardwrap::after { content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: 6px; box-shadow: inset 0 0 90px 8px rgba(10,6,2,0.42), inset 0 0 22px 2px rgba(10,6,2,0.25); }
+  #pmedal { position: absolute; left: 12px; top: 12px; width: 9.6%; min-width: 82px; max-width: 152px; aspect-ratio: 1 / 1; z-index: 4;
+            cursor: pointer; border-radius: 50%; filter: drop-shadow(0 5px 12px rgba(0,0,0,0.6)); transition: filter 0.15s ease; }
+  #pmedal:hover { filter: drop-shadow(0 5px 14px rgba(0,0,0,0.7)) drop-shadow(0 0 9px rgba(240,201,106,0.5)); }
+  #pmedal.active { filter: drop-shadow(0 5px 14px rgba(0,0,0,0.7)) drop-shadow(0 0 12px rgba(255,222,140,0.75)); }
+  #pmedal canvas { display: block; width: 100%; height: 100%; border-radius: 50%; }
+  /* Большие оверлеи: карта мира и меню альянса */
+  .bigov { display: none; position: fixed; inset: 0; z-index: 55; background: rgba(6,4,1,0.74); align-items: center; justify-content: center; padding: 14px; }
+  .bigov.open { display: flex; }
+  .bigov-card { width: min(97vw, 1200px); max-height: 95vh; display: flex; flex-direction: column;
+    background: linear-gradient(180deg, #241808, #150d05); border: 2px solid #93712f; border-radius: 12px;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.72), inset 0 0 0 1px rgba(255,220,140,0.08); color: #e8d9b5; overflow: hidden; }
+  .bigov-head { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-bottom: 1px solid #5b4420;
+    background: linear-gradient(180deg, #3d2c16, #241808); flex: 0 0 auto; }
+  .bigov-head .bt { font-size: 18px; color: #f0c96a; font-variant: small-caps; letter-spacing: 1px; }
+  .bigov-head .bsub { flex: 1; font-size: 12px; color: #b9a678; }
+  .bigov-head button { margin: 0; }
+  .bigov-body { display: flex; gap: 12px; padding: 12px; overflow: auto; min-height: 0; flex: 1 1 auto; align-items: flex-start; }
+  #wmc { display: block; width: min(78vh, 62vw, 800px); height: auto; max-width: 100%; border: 2px solid #5b4420;
+    border-radius: 8px; background: #16200f; cursor: pointer; box-shadow: 0 6px 22px rgba(0,0,0,0.55); }
+  #wm-side { flex: 1 1 300px; min-width: 250px; max-width: 420px; display: flex; flex-direction: column; gap: 8px; }
+  .wm-card { background: rgba(0,0,0,0.28); border: 1px solid #5b4420; border-radius: 8px; padding: 10px; font-size: 12.5px; line-height: 1.5; }
+  .wm-card h4 { margin: 0 0 6px; color: #f0c96a; font-size: 14px; font-variant: small-caps; }
+  .wm-card .rowb { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 8px; }
+  .wm-legend { font-size: 11.5px; color: #b9a678; line-height: 1.6; }
+  #alov-main { flex: 1 1 420px; min-width: 320px; display: flex; flex-direction: column; gap: 8px; }
+  #alov-side { flex: 0 1 320px; min-width: 250px; display: flex; flex-direction: column; gap: 8px; }
+  .perk-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid #4a3819; border-radius: 8px;
+    background: rgba(0,0,0,0.26); margin-bottom: 5px; flex-wrap: wrap; }
+  .perk-row .pname { flex: 1 1 140px; font-size: 13px; color: #ffe4a8; }
+  .perk-row .pdesc { flex: 1 1 170px; font-size: 11.5px; color: #b9a678; }
+  .perk-pips { display: inline-flex; gap: 2px; }
+  .perk-pips i { width: 6px; height: 11px; border-radius: 2px; background: #33270f; border: 1px solid #55411c; display: inline-block; }
+  .perk-pips i.on { background: linear-gradient(180deg, #f4d27a, #a9762a); border-color: #d9b25f; }
+  .perk-bar { position: relative; height: 15px; border-radius: 8px; background: #1b1309; border: 1px solid #4a3819; overflow: hidden; margin: 2px 0 4px; }
+  .perk-bar > div { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg, #8a6420, #e7c271); }
+  .perk-bar > span { position: absolute; left: 0; right: 0; top: 0; bottom: 0; display: flex; align-items: center; justify-content: center;
+    font-size: 10.5px; color: #fff3d0; text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+  .perk-btns { display: flex; gap: 4px; flex-wrap: wrap; width: 100%; }
+  .perk-btns button { font-size: 11.5px; padding: 3px 7px; margin: 0; }
+  .perk-btns button[disabled] { opacity: 0.42; cursor: not-allowed; }
+  .mem-row { display: flex; align-items: center; gap: 6px; padding: 4px 2px; border-bottom: 1px solid rgba(147,113,47,0.22); font-size: 12.5px; }
+  .mem-row .mname { flex: 1 1 auto; color: #ffe4a8; }
+  .mem-row .mmeta { color: #b9a678; font-size: 11.5px; }
+  @media (max-width: 900px) { .bigov-body { flex-direction: column; } #wmc { width: 100%; } #wm-side, #alov-side { max-width: none; flex: 1 1 auto; min-width: 0; } }
+  @media (max-width: 760px) { #pmedal { width: 62px; min-width: 0; left: 8px; top: 8px; } }
   canvas { display: block; width: 100%; height: auto; cursor: pointer; }
   .panel {
     background: linear-gradient(180deg, rgba(58,42,21,0.95), rgba(38,26,13,0.95));
@@ -264,6 +319,7 @@
     </div>
     <div id="boardwrap">
       <canvas id="cv" width="1500" height="860"></canvas>
+      <div id="pmedal" data-tab="hero" title="Герой — открыть вкладку"><canvas width="168" height="168"></canvas></div>
       <div class="toast" id="toast"></div>
       <div id="right">
         <div id="pcap"><span id="ptitle">📜 Панель города</span><button id="pmin">⌄</button><button id="pclose">✕</button></div>
@@ -395,6 +451,29 @@
     <div style="display:flex; gap:8px; margin-top:12px">
       <button id="atk-modal-go" class="gold" style="flex:1">⚔ В поход</button>
       <button id="atk-modal-cancel" class="small" style="flex:0 0 auto; opacity:0.75">✕ Отмена</button>
+    </div>
+  </div>
+</div>
+<!-- Мировая карта 40×40 -->
+<div id="wmov" class="bigov">
+  <div class="bigov-card">
+    <div class="bigov-head"><span class="bt">🗺 Карта мира</span><span class="bsub" id="wm-sub"></span>
+      <button id="wm-list" class="small" title="Показать список городов в панели">📋 Список</button>
+      <button id="wm-close" class="small">✕</button></div>
+    <div class="bigov-body">
+      <canvas id="wmc" width="800" height="800"></canvas>
+      <div id="wm-side"></div>
+    </div>
+  </div>
+</div>
+<!-- Меню альянса -->
+<div id="alov" class="bigov">
+  <div class="bigov-card">
+    <div class="bigov-head"><span class="bt" id="alov-title">⚜ Альянс</span><span class="bsub" id="alov-sub"></span>
+      <button id="alov-close" class="small">✕</button></div>
+    <div class="bigov-body">
+      <div id="alov-main"></div>
+      <div id="alov-side"></div>
     </div>
   </div>
 </div>
@@ -615,9 +694,12 @@ function slotsSummary(){
 }
 var wallCells = (function(){ var a=[]; for (var r=0;r<GRID;r++) for (var c=0;c<GRID;c++) if (c===0||r===0||c===GRID-1||r===GRID-1) a.push({c:c,r:r}); return a; })();
 var DECOR = [
-  {c:-1,r:-1,s:0.62},{c:0,r:-2,s:0.6},{c:-3,r:1,s:0.62},{c:2,r:-4,s:0.6},{c:-4,r:2,s:0.6},
-  {c:16,r:15,s:0.9},{c:14,r:17,s:0.85},{c:18,r:13,s:0.95},{c:12,r:19,s:0.85},{c:15,r:16,s:0.9},
-  {c:-1,r:13,s:0.9},{c:-1,r:9,s:0.85},{c:16,r:2,s:0.9},{c:15,r:7,s:0.85}
+  // лес по дальним гребням (СЗ) и левому краю
+  {c:-6.67,r:7.08,s:1.0},{c:-6.88,r:5.62,s:0.92},{c:-5.1,r:9.27,s:1.13},{c:-4.79,r:6.46,s:0.85},{c:-5.36,r:4.53,s:1.12},{c:-3.23,r:5.31,s:0.95},{c:-3.44,r:9.69,s:0.97},{c:-3.33,r:3.33,s:1.1},{c:-3.44,r:1.77,s:0.85},{c:-2.6,r:0.52,s:1.14},{c:-6.98,r:4.9,s:0.9},{c:-1.77,r:-0.73,s:1.02},{c:-4.9,r:2.81,s:1.06},{c:-0.94,r:1.35,s:0.88},
+  // лес по правому гребню (СВ)
+  {c:0.1,r:-2.19,s:1.15},{c:1.77,r:-2.19,s:0.87},{c:2.08,r:-3.75,s:1.07},{c:4.06,r:-3.65,s:1.01},{c:4.38,r:-5.21,s:0.91},{c:6.56,r:-4.9,s:1.14},{c:8.44,r:-4.69,s:0.85},{c:3.02,r:-0.1,s:1.11},{c:11.15,r:-3.23,s:1.11},{c:9.17,r:-2.92,s:0.85},{c:6.67,r:-3.75,s:1.14},{c:0.94,r:-0.94,s:0.91},
+  // деревья у пруда (ЮВ) и у просёлка (ЮЗ)
+  {c:15.94,r:2.81,s:1.01},{c:18.23,r:3.85,s:1.07},{c:16.35,r:9.9,s:0.87},{c:20.73,r:9.27,s:1.15},{c:16.15,r:13.02,s:0.88},{c:14.79,r:0.62,s:1.06},{c:8.65,r:20.1,s:1.02},{c:6.67,r:20.42,s:0.9},{c:8.96,r:21.46,s:1.14},{c:5.1,r:19.48,s:0.85},{c:10.31,r:19.27,s:1.1}
 ];
 function migrateSlots(st){
   if (!st || !st.cells) return;
@@ -658,6 +740,10 @@ function freshState(faction){
     shields: {h8: 0, h12: 0, h24: 0},
     shieldUntil: 0,
     alliance: null,
+    allyPerks: null,
+    allyProg: null,
+    invites: null,
+    myX: null, myY: null,
     quests: [], questLog: [], questStep: 0, brewed: 0, drank: 0, trades: 0, caravansSent: 0, raidsWon: 0, wavesRepelled: 0,
     potionsInv: {},
     explored: {},
@@ -724,6 +810,9 @@ function load(){
         if (S.shieldType === undefined) S.shieldType = null;
         if (S.adminUnlocked === undefined) S.adminUnlocked = false;
         if (S.alliance === undefined) S.alliance = null;
+        if (!S.allyPerks || typeof S.allyPerks !== 'object') S.allyPerks = {};
+        if (!S.allyProg || typeof S.allyProg !== 'object') S.allyProg = {};
+        if (!Array.isArray(S.invites)) S.invites = [];
         if (!S.queues) S.queues = S.queue? [S.queue] : [];
         if (S.queue) delete S.queue;
         if (S.buildSlots === undefined) S.buildSlots = 1;
@@ -778,6 +867,7 @@ function armyPower(){
   if (ring && ring.army) p *= (1+ring.army);
   p = p * FACTIONS[S.faction].armyMul * repMul();
   if (tal('army') > 0) p *= (1 + 0.02 * tal('army'));   // талант «Воевода»
+  p *= (1 + allyBonus('atk'));                            // умение альянса «Атака армии»
   return Math.round(p);
 }
 // Разбор силы армии: из чего складывается число. Показывается в подсказке при
@@ -803,6 +893,7 @@ function armyBreak(){
   var rep = clampRep(S.rep || 0);
   if (rep !== 0){ p *= repMul(); b.steps.push({ icon: '⚖', name: 'Репутация (' + (rep > 0 ? '+' : '') + rep + ')', pct: Math.round(rep / 5), val: Math.round(p) }); }
   if (tal('army') > 0){ p *= (1 + 0.02 * tal('army')); b.steps.push({ icon: '⚔️', name: 'Талант «Воевода»', pct: 2 * tal('army'), val: Math.round(p) }); }
+  if (allyPerk('atk') > 0){ p *= (1 + allyBonus('atk')); b.steps.push({ icon: '⚜', name: 'Альянс «' + (S.alliance || '') + '»', pct: Math.round(allyBonus('atk') * 100), val: Math.round(p) }); }
   b.rep = rep; b.total = Math.round(p);
   return b;
 }
@@ -841,6 +932,36 @@ function armyBreakHtml(){
   }
   return h;
 }
+// ==================== УМЕНИЯ АЛЬЯНСА (зеркало серверных ALLY_PERKS) ====================
+var ALLY_PERKS = {
+  march:   { name: '⚡ Скорость похода',   per: 0.03, desc: '−3% времени похода армии за уровень' },
+  build:   { name: '🏗 Скорость стройки',  per: 0.03, desc: '−3% времени стройки за уровень' },
+  atk:     { name: '⚔ Атака армии',        per: 0.02, desc: '+2% силы армии в бою за уровень' },
+  def:     { name: '🛡 Защита армии',       per: 0.02, desc: '+2% обороны города в бою за уровень' },
+  heroAtk: { name: '🗡 Атака героя',        per: 0.03, desc: '+3% атаки героя за уровень' },
+  heroDef: { name: '❤ Стойкость героя',     per: 0.03, desc: '+3% здоровья героя за уровень' },
+  prod:    { name: '🌾 Добыча города',      per: 0.02, desc: '+2% добычи ресурсов за уровень' },
+  cap:     { name: '📦 Просторные склады',  per: 0.02, desc: '+2% вместимости складов и амбаров за уровень' }
+};
+var ALLY_PERK_MAX = 10;
+function allyPerk(id){ return Math.min(ALLY_PERK_MAX, Math.max(0, ((S.allyPerks && S.allyPerks[id]) | 0))); }
+function allyBonus(id){ return allyPerk(id) * ((ALLY_PERKS[id] && ALLY_PERKS[id].per) || 0); }
+// Уровень дробится на вложения: need(lvl) = 50 + 10·lvl (50, 60, …, 140; всего 950 на ур.10).
+// Цена ОДНОГО вложения растёт с уровнем — зеркало серверных allyPerkNeed / allyContributionCost.
+function allyPerkNeed(lvl){ return 50 + 10 * Math.max(0, Math.min(ALLY_PERK_MAX - 1, lvl | 0)); }
+function allyContribCost(lvl, pay){
+  var L = Math.max(0, Math.min(ALLY_PERK_MAX - 1, lvl | 0));
+  if (pay === 'gems') return 1 + Math.floor(L / 3);
+  if (pay === 'ducats') return 1 + (L >= 5 ? 1 : 0);
+  return { wood: 12 + 2*L, stone: 12 + 2*L, food: 8 + L, gold: 6 + L };
+}
+// прогресс умения: { lvl, prog, need } — с сервера (S.allyProg), иначе по уровням
+function allyProg(pid){
+  var pr = S.allyProg && S.allyProg[pid];
+  var lvl = allyPerk(pid);
+  if (pr && pr.lvl === lvl) return { lvl: lvl, prog: pr.prog || 0, need: lvl >= ALLY_PERK_MAX ? 0 : (pr.need || allyPerkNeed(lvl)) };
+  return { lvl: lvl, prog: 0, need: lvl >= ALLY_PERK_MAX ? 0 : allyPerkNeed(lvl) };
+}
 function prodMul(k){
   var f = FACTIONS[S.faction];
   var m = 1;
@@ -852,6 +973,8 @@ function prodMul(k){
   if (comp && comp.prod) m *= (1+comp.prod);
   // таланты ресурсов + наследие (те же доли уходят на сервер в talProd)
   m *= (1 + talProdAll()[k]);
+  // умение альянса «Добыча города»
+  m *= (1 + allyBonus('prod'));
   return m;
 }
 function canAfford(cost){
@@ -944,7 +1067,8 @@ function typeLevelSum(t){
   return s;
 }
 function resCap(k){
-  return k==='food'? 800 + typeLevelSum('granary')*600 : 1200 + typeLevelSum('storehouse')*2000;
+  var base = k==='food' ? 800 + typeLevelSum('granary')*600 : 1200 + typeLevelSum('storehouse')*2000;
+  return Math.round(base * (1 + allyBonus('cap')));       // умение альянса «Просторные склады»
 }
 // начисление с потолком: уже накопленное сверх лимита не отбирается, но сверх лимита не растёт
 function gain(k, n){
@@ -992,7 +1116,7 @@ function buildTimeSec(level){
   // ур.1-5: 1..5 минут; с ур.6 — дольше 5 минут; ур.30 — 6.3 суток
   // талант «Зодчий» сокращает время (те же −4% за уровень учитывает и сервер)
   var base = level <= 5 ? level*60 : Math.min(604800, Math.round(300 * Math.pow(1.35, level-5)));
-  return Math.max(5, Math.round(base * (1 - talBuild())));
+  return Math.max(5, Math.round(base * (1 - talBuild()) * (1 - allyBonus('build'))));
 }
 function fmtBuildDur(secs){
   if (secs < 60) return secs + ' с';
@@ -1502,6 +1626,47 @@ function fetchTO(u, opt, ms){
   }
   return fetch(u, opt);
 }
+// ==================== МИРОВАЯ КАРТА: расстояния и время похода ====================
+// 40×40 клеток; поход — 20 с за клетку (в тестовом режиме 1 с), умение альянса
+// «Скорость похода» сокращает время. Формулы совпадают с серверными marchInfo().
+var WORLD_DEFAULT = { size: 40, secPerCell: 20 };
+function worldCfg(){ return (mapCache.world && mapCache.world.size) ? mapCache.world : WORLD_DEFAULT; }
+function cityPos(name){
+  var n = String(name || '').toLowerCase().trim();
+  var arr = mapCache.cities || [];
+  for (var i = 0; i < arr.length; i++) if (String(arr[i].city || '').toLowerCase().trim() === n) return arr[i];
+  return null;
+}
+function myPos(){
+  var w = cityPos(S.cityName || '');
+  if (w) return { x: w.x, y: w.y };
+  if (S.myX != null && S.myY != null) return { x: S.myX, y: S.myY };
+  return null;
+}
+function distCells(a, b){
+  if (!a || !b) return null;
+  var dx = (a.x || 0) - (b.x || 0), dy = (a.y || 0) - (b.y || 0);
+  return Math.max(1, Math.round(Math.sqrt(dx * dx + dy * dy)));
+}
+function marchMsByCells(cells){
+  var per = worldCfg().secPerCell || 20;
+  var cut = Math.min(0.6, allyBonus('march'));
+  return Math.max(300, Math.round(cells * per * 1000 * (1 - cut)));
+}
+function marchText(city){
+  // строка «5 кл. • ~1.7 мин» для города-цели
+  var a = myPos(), b = cityPos(city);
+  if (!a || !b) return '';
+  var cells = distCells(a, b);
+  var ms = marchMsByCells(cells);
+  return cells + ' кл. • ~' + fmtMins(ms);
+}
+function fmtMins(ms){
+  var s = Math.max(1, Math.round(ms / 1000));
+  if (s < 60) return s + ' с';
+  if (s < 3600) return (Math.round(s / 6) / 10) + ' мин';
+  return Math.floor(s / 3600) + ' ч ' + Math.round((s % 3600) / 60) + ' мин';
+}
 // Разведка чужого города (серверная): удаётся, если лагерь разведчиков не ниже, чем у цели
 function netScout(city){
   if (!(S.net && S.net.url)) return;
@@ -1528,7 +1693,8 @@ function netAttack(city, coop){
   if (armyCount() === 0){ toast('Нет войска для набега'); return; }
   if (S.marches.length){ toast('Войско уже в походе'); return; }
   var ap = armyPower();
-  var atxt = (coop ? '⚔ Групповой штурм на «' : '⚔ Набег на «') + city + '»? Войско выйдет в путь — до цели идти ~1 минута. Цель получит оповещение и успеет подготовиться.<br>' + (coop ? 'До прибытия к штурму смогут присоединиться до 4 городов — на Карте появится кнопка «Присоединиться». Лут делится по вкладу войск.<br>' : 'Прибыв, войско откроет штурм (сила ' + ap + ').<br>');
+  var mTxt = marchText(city);
+  var atxt = (coop ? '⚔ Групповой штурм на «' : '⚔ Набег на «') + city + '»? Войско выйдет в путь — до цели ' + (mTxt ? 'идти ' + mTxt : 'идти ~1 минута') + ' (20 с за клетку, умение альянса «Скорость похода» ускоряет). Цель получит оповещение и успеет подготовиться.<br>' + (coop ? 'До прибытия к штурму смогут присоединиться до 4 городов — на Карте появится кнопка «Присоединиться». Лут делится по вкладу войск.<br>' : 'Прибыв, войско откроет штурм (сила ' + ap + ').<br>');
   var tgt = null;
   (mapCache.cities || []).forEach(function(c){ if (c.city === city) tgt = c; });
   if (tgt && tgt.armyShare){
@@ -1559,15 +1725,17 @@ function netAttackGo(city, coop, ap){
     body: JSON.stringify({ city: S.cityName || 'Город безымянный', target: city, power: ap, coop: !!coop, armyP: armyComp() })
   }, 90000).then(function(r){ return r.json(); }).then(function(j){
     if (j.error){ toast(j.error); netStatus('❌ ' + j.error); return; }
-    S.marches.push({ city: city, end: Date.now() + (j.eta || 60000), ap: ap, pvp: true, coop: !!coop });
+    var etaMs = j.eta || 60000;
+    S.marches.push({ city: city, end: Date.now() + etaMs, ap: ap, pvp: true, coop: !!coop });
     var repBefore = S.rep || 0;
     S.rep = clampRep(repBefore - (coop ? 8 : 5));
     log('⚖ Набег на «' + city + '»: репутация ' + repBefore + ' → ' + S.rep + (S.rep < 0 ? ' (дурная слава!)' : ''), 'lwarn');
+    var etaTxt = j.cells ? (j.cells + ' кл. • ~' + fmtMins(etaMs)) : ('~' + fmtMins(etaMs));
     log(coop
-      ? '⚔ Групповой штурм объявлен: «' + city + '». Участников пока 1/5 — союзники могут присоединиться на Карте до прибытия войска'
-      : '⚔ Войско вышло на «' + city + '» — прибытие через ~1 минуту. Цель оповещена!', 'lgold');
+      ? '⚔ Групповой штурм объявлен: «' + city + '» (' + etaTxt + '). Участников пока 1/5 — союзники могут присоединиться на Карте до прибытия войска'
+      : '⚔ Войско вышло на «' + city + '» — идти ' + etaTxt + '. Цель оповещена!', 'lgold');
     toast(coop ? 'Штурм объявлен — приглашайте союзников на Карте!' : 'Набег отправлен — войско в пути');
-    netStatus('✅ ' + (coop ? 'Штурм' : 'Набег') + ' отправлен: войско идёт до «' + city + '» (~1 мин)', true);
+    netStatus('✅ ' + (coop ? 'Штурм' : 'Набег') + ' отправлен: войско идёт до «' + city + '» (' + etaTxt + ')', true);
     refreshUI(); save();
   }).catch(function(){ toast('Сервер недоступен'); netStatus('❌ Сервер не отвечает'); });
 }
@@ -1723,7 +1891,7 @@ function adoptServerCity(city){
 }
 var __syncBusy = false, __syncFail = 0, __syncNextAt = 0, __syncHiddenNext = 0;
 function netSyncNow(cb){
-  if (!S.net || !S.net.url || !S.cityName){ if (cb) cb(null); return; }
+  if (!S || !S.net || !S.net.url || !S.cityName){ if (cb) cb(null); return; }
   // Не копим запросы: если предыдущий ещё в пути (бесплатный Render просыпается до минуты)
   // или включён запас после сбоя — пропускаем этот тик, иначе очередь запросов
   // «душит» и клиент, и только что проснувшийся сервер.
@@ -1741,6 +1909,10 @@ function netSyncNow(cb){
         save();
       }
       applyRestore(j.saved);
+      S.allyPerks = (j.ally && j.ally.perks) ? j.ally.perks : {};
+      S.allyProg = (j.ally && j.ally.perkProg) ? j.ally.perkProg : {};
+      if (j.ally && j.ally.name) S.alliance = j.ally.name;
+      if (j.invites !== undefined) S.invites = j.invites || [];
       if (cb) cb(j);
       return;
     }
@@ -1752,6 +1924,11 @@ function netSyncNow(cb){
       if (cb) cb(j); return;
     }
     applyRestore(j.saved);
+    // умения альянса — с сервера (авторитет): {march, build, atk, def, heroAtk, heroDef, prod, cap}
+    S.allyPerks = (j.ally && j.ally.perks) ? j.ally.perks : {};
+    S.allyProg = (j.ally && j.ally.perkProg) ? j.ally.perkProg : {};
+    if (j.ally && j.ally.name) S.alliance = j.ally.name;
+    if (j.invites !== undefined) S.invites = j.invites || [];
     if (j.city) adoptServerCity(j.city);
     // потери в PvP сервер списывает сам — подгоняем отряды под серверную силу
     if (j.saved && typeof j.saved.armyPower === 'number') applyArmyPowerCap(j.saved.armyPower);
@@ -2803,6 +2980,7 @@ function heroMaxHp(){
   if (cls) hp = Math.round(hp * cls.hp);
   var st = S.hero.stats;
   if (st && st.hp) hp = Math.round(hp * (1 + 0.06*st.hp));
+  hp = Math.round(hp * (1 + allyBonus('heroDef')));       // умение альянса «Стойкость героя»
   return hp;
 }
 // Итоговый множитель входящего урона: класс × щит × сапоги × шлем
@@ -4257,6 +4435,7 @@ function heroAtk(){
   if (D && D.atkMul) a *= D.atkMul;
   var st = S.hero.stats;
   if (st && st.atk) a *= (1 + 0.06*st.atk);
+  a *= (1 + allyBonus('heroAtk'));                        // умение альянса «Атака героя»
   return Math.round(a);
 }
 function dAttack(cid){
@@ -4741,7 +4920,7 @@ function buildTerrain(){
   for (var r=0;r<GRID;r++) for (var c=0;c<GRID;c++){
     if (!island(c,r)) continue;
     var v = Math.sin(c*7.3+r*3.1);
-    terrainMap[c+'_'+r] = v>0.5? 'grass2' : (v<-0.6? 'dirt':'grass');
+    terrainMap[c+'_'+r] = v>0.78? 'grass2' : (v<-0.9? 'dirt':'grass');
   }
 }
 buildTerrain();
@@ -4787,9 +4966,9 @@ function drawTile(c,r){
   var x = isoX(c,r), y = isoY(c,r);
   var kind = terrainMap[c+'_'+r];
   var top;
-  if (kind==='grass'){ top='#6c8b4a'; }
-  else if (kind==='grass2'){ top='#6f8e4d'; }
-  else { top='#7c6a40'; }
+  if (kind==='grass'){ top='#6b8a49'; }
+  else if (kind==='grass2'){ top='#71904e'; }
+  else { top='#7e6d45'; }
   ctx.beginPath();
   ctx.moveTo(x, y);
   ctx.lineTo(x+TW/2, y+TH/2);
@@ -5473,61 +5652,183 @@ function drawStall(x, y, c1, c2){
 }
 
 // Задняя часть облика (до спрайта): стены и башни за зданием, мельницы, навесы
+// Маленькая изометрическая пристройка: ромб основания (полуширина w, полуглубина wd),
+// стены высотой h и двускатная крыша с коньком вдоль оси «север–юг».
+// (x, y) — передний (нижний) угол основания.
+function isoShed(x, y, w, h, top, left, right, r1, r2, wd){
+  wd = wd || Math.round(w * 0.85);
+  var F = [x, y], L = [x - w, y - wd], R = [x + w, y - wd], B = [x, y - 2*wd];
+  function poly(pts, fill, stroke){
+    ctx.beginPath();
+    for (var i = 0; i < pts.length; i++){ if (i === 0) ctx.moveTo(pts[i][0], pts[i][1]); else ctx.lineTo(pts[i][0], pts[i][1]); }
+    ctx.closePath();
+    ctx.fillStyle = fill; ctx.fill();
+    if (stroke){ ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.stroke(); }
+  }
+  // тень
+  ctx.fillStyle = 'rgba(20,14,6,0.24)';
+  ctx.beginPath(); ctx.ellipse(x + w*0.25, y - wd*0.25, w*1.25, wd*0.85, 0, 0, Math.PI*2); ctx.fill();
+  var leftC = left || '#7f6a4a', rightC = right || '#8f7a58';
+  // стены: левая (свет), правая (тень)
+  poly([L, F, [F[0], F[1] - h], [L[0], L[1] - h]], shade(leftC, 4), 'rgba(46,32,16,0.40)');
+  poly([F, R, [R[0], R[1] - h], [F[0], F[1] - h]], shade(rightC, -16), 'rgba(46,32,16,0.40)');
+  // крыша
+  var Lp = [L[0], L[1] - h], Rp = [R[0], R[1] - h], Fp = [F[0], F[1] - h], Bp = [B[0], B[1] - h];
+  var rh = wd * 0.95;
+  var RB = [B[0], B[1] - h - rh], RF = [F[0], F[1] - h - rh];
+  poly([Lp, Bp, RB, RF], shade(r1 || '#8c4a34', 10), 'rgba(40,24,10,0.42)');
+  poly([Bp, Rp, RF, RB], (r2 || '#6d3626'), 'rgba(40,24,10,0.42)');
+  // фронтон
+  poly([Lp, Fp, Rp, RF], shade(rightC, -2), 'rgba(40,24,10,0.42)');
+  // ряды черепицы
+  ctx.strokeStyle = 'rgba(30,18,8,0.18)'; ctx.lineWidth = 1;
+  for (var st = 1; st <= 2; st++){
+    var f = st/3;
+    ctx.beginPath();
+    ctx.moveTo(Lp[0] + (RF[0]-Lp[0])*f, Lp[1] + (RF[1]-Lp[1])*f);
+    ctx.lineTo(Bp[0] + (RB[0]-Bp[0])*f, Bp[1] + (RB[1]-Bp[1])*f);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(Rp[0] + (RF[0]-Rp[0])*f, Rp[1] + (RF[1]-Rp[1])*f);
+    ctx.lineTo(Bp[0] + (RB[0]-Bp[0])*f, Bp[1] + (RB[1]-Bp[1])*f);
+    ctx.stroke();
+  }
+}
+// навес для брёвен с односкатной крышей и штабелем
+function logShed(x, y, w, h){
+  ctx.fillStyle = 'rgba(20,14,6,0.22)';
+  ctx.beginPath(); ctx.ellipse(x + 2, y - 4, w + 4, 6, 0, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#5a4020';
+  ctx.fillRect(x - w + 2, y - h + 4, 2.4, h - 6);
+  ctx.fillRect(x + w - 4, y - h + 2, 2.4, h - 6);
+  ctx.fillStyle = '#8a6a3c';
+  ctx.beginPath(); ctx.moveTo(x - w - 3, y - h + 4); ctx.lineTo(x + w + 3, y - h - 1); ctx.lineTo(x + w + 1, y - h + 4); ctx.lineTo(x - w - 1, y - h + 9); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#6f552c';
+  ctx.fillRect(x - w - 1, y - h + 9, 2*w + 2, 2);
+  // брёвна в штабеле
+  for (var i = 0; i < 3; i++){
+    ctx.fillStyle = (i % 2) ? '#a8824e' : '#8f6d3c';
+    ctx.beginPath(); ctx.ellipse(x - w + 5, y - 7 - i*4.4, w - 5, 2.3, 0, 0, Math.PI*2); ctx.fill();
+  }
+}
+function chimneyAt(x, topY, w, h){
+  ctx.fillStyle = '#7d664c'; ctx.fillRect(x - w/2, topY, w, h);
+  ctx.fillStyle = '#93785a'; ctx.fillRect(x - w/2 - 1.2, topY - 2, w + 2.4, 3);
+  ctx.fillStyle = 'rgba(40,26,12,0.35)'; ctx.fillRect(x + w/2 - 1.6, topY, 1.6, h);
+}
+function smokeAt(x, y){
+  ctx.fillStyle = 'rgba(228,224,212,0.28)';
+  ctx.beginPath(); ctx.arc(x, y, 3.2, 0, Math.PI*2); ctx.arc(x + 3.5, y - 6, 4.4, 0, Math.PI*2); ctx.arc(x + 8, y - 11, 5, 0, Math.PI*2); ctx.fill();
+}
+// круглая башенка-силос: цилиндр с конической кровлей
+function siloAt(x, y, r, h, roofC1, roofC2, body1, body2){
+  roundTower(x, y, r, h, body1 || '#b8ab86', body2 || '#93865f');
+  conicRoof(x, y - h, r + 2.4, 13, roofC1 || '#8c4a34', roofC2 || '#6d3626');
+}
+
+// Облик по уровню — пристройки ПОЗАДИ здания (рисуются до спрайта).
+// Точка опоры пристройки на земле смещается влево-вверх по изометрии (dy = dx/2).
 function drawTierBack(type, tier, bx, gy){
-  if (tier < 2) return;
+  if (tier < 1) return;
   var fcol = (typeof guardColor === 'function') ? guardColor() : '#c94a3a';
+  var R1 = '#8c4a34', R2 = '#6d3626';
   if (type === 'townhall'){
-    var wc = '#b3a67f';
+    if (tier < 2) return;
     if (tier === 3){
-      drawCastleWall(bx, gy - 16, bx - 30, gy - 3, 11, wc);
-      drawCastleWall(bx, gy - 16, bx + 30, gy - 3, 11, shade(wc, -10));
+      drawCastleWall(bx, gy - 16, bx - 30, gy - 3, 11, '#b3a67f');
+      drawCastleWall(bx, gy - 16, bx + 30, gy - 3, 11, shade('#b3a67f', -10));
     } else if (tier >= 4){
       var wh = tier >= 5 ? 17 : 14;
-      drawCastleWall(bx, gy - 19, bx - 32, gy - 3, wh, wc);
-      drawCastleWall(bx, gy - 19, bx + 32, gy - 3, wh, shade(wc, -10));
+      drawCastleWall(bx, gy - 19, bx - 32, gy - 3, wh, '#b3a67f');
+      drawCastleWall(bx, gy - 19, bx + 32, gy - 3, wh, shade('#b3a67f', -10));
       var bh = tier >= 5 ? 26 : 21;
       roundTower(bx, gy - 18, tier >= 5 ? 8.5 : 7.5, bh, '#b8ab86', '#93865f');
-      conicRoof(bx, gy - 18 - bh, tier >= 5 ? 10 : 9, 14, '#8c4a34', '#6d3626');
+      conicRoof(bx, gy - 18 - bh, tier >= 5 ? 10 : 9, 14, R1, R2);
       drawBanner(bx, gy - 18 - bh - 14 - 1, fcol, 14);
     }
   } else if (type === 'farm'){
-    if (tier >= 4) drawWindmill(bx - 30, gy - 4, 30);
-    else if (tier === 3) drawHaystack(bx - 28, gy - 2, 0.9);
+    if (tier >= 4) drawWindmill(bx - 104, gy - 52, 40);           // мельница слева-позади
+    else isoShed(bx - 102, gy - 51, 14, 15, '#b8a07a', '#7f6a4a', '#8f7a58');  // овин
+    if (tier >= 3) drawHaystack(bx - 64, gy - 26, 1.05);
   } else if (type === 'market'){
-    if (tier >= 3) drawStall(bx - 28, gy - 2, '#b84a3a', '#e8dcc0');
+    if (tier >= 3) drawStall(bx - 100, gy - 50, '#b84a3a', '#e8dcc0');
   } else if (type === 'sawmill'){
-    if (tier >= 3){
-      var x0 = bx + 26, y0 = gy - 4;
-      ctx.strokeStyle = '#5a4020'; ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(x0 - 9, y0); ctx.lineTo(x0 - 9, y0 - 12);
-      ctx.moveTo(x0 + 9, y0); ctx.lineTo(x0 + 9, y0 - 12);
-      ctx.stroke();
-      ctx.fillStyle = '#7a5a2e';
-      ctx.beginPath();
-      ctx.moveTo(x0 - 12, y0 - 12); ctx.lineTo(x0 + 12, y0 - 12);
-      ctx.lineTo(x0 + 8, y0 - 18); ctx.lineTo(x0 - 8, y0 - 18);
-      ctx.closePath(); ctx.fill();
-      ctx.fillStyle = '#a8824e'; ctx.fillRect(x0 - 10, y0 - 17, 20, 2);
-    }
+    if (tier >= 2) logShed(bx - 98, gy - 49, 13, 17);
   } else if (type === 'barracks'){
-    if (tier >= 4){
-      roundTower(bx - 27, gy - 3, 7.5, 25, '#a9a390', '#857f6c');
-      conicRoof(bx - 27, gy - 3 - 25, 9.5, 13, '#5a5a66', '#41414c');
-      drawBanner(bx - 27, gy - 3 - 25 - 13 - 1, fcol, 14);
-    } else if (tier === 3){
-      roundTower(bx - 27, gy - 3, 6.5, 19, '#a9a390', '#857f6c');
+    if (tier >= 3){
+      roundTower(bx - 106, gy - 53, 8, tier >= 4 ? 34 : 28, '#a9a390', '#857f6c');
+      conicRoof(bx - 106, gy - 53 - (tier >= 4 ? 34 : 28), 10, 14, '#5a5a66', '#41414c');
+      drawBanner(bx - 106, gy - 53 - (tier >= 4 ? 34 : 28) - 14 - 1, fcol, 14);
+    } else if (tier === 2){
+      drawFence(bx - 94, gy - 38, bx - 72, gy - 48, 10);
     }
   } else if (type === 'house'){
+    if (tier >= 2){
+      chimneyAt(bx - 19, gy - 92, 6, 18);
+      smokeAt(bx - 16, gy - 100);
+      isoShed(bx - 84, gy - 42, 10, 12, '#b8a07a', '#7f6a4a', '#8f7a58');   // пристройка-крыло
+    }
     if (tier >= 4){
-      // пристройка-флигель
-      isoBox(bx + 20, gy - 6, 8, 8, 11, '#b8a07a', '#7f6a4a', '#8f7a58');
-      gableRoof(bx + 20, gy - 6 - 11, 8, 8, '#8c4a34', '#6d3626', '#8f7a58');
+      chimneyAt(bx + 15, gy - 98, 6, 20);
+      smokeAt(bx + 18, gy - 107);
+    }
+    if (tier >= 5){
+      roundTower(bx - 96, gy - 48, 7, 26, '#b8ab86', '#93865f');            // голубятня-башенка
+      conicRoof(bx - 96, gy - 74, 9.2, 13, R1, R2);
+      drawBanner(bx - 96, gy - 88, fcol, 12);
     }
   } else if (type === 'storehouse'){
-    if (tier >= 4) drawBanner(bx - 24, gy - 2, fcol, 24);
+    if (tier === 2){
+      isoShed(bx - 104, gy - 52, 11, 12, '#b09a74', '#7c6847', '#8a7653');
+    } else if (tier === 3){
+      roundTower(bx - 110, gy - 55, 8, 32, '#b8ab86', '#93865f');          // дозорная башенка
+      conicRoof(bx - 110, gy - 87, 10, 14, R1, R2);
+    } else if (tier >= 4){
+      siloAt(bx - 110, gy - 55, 8, 34, R1, R2);
+    }
   } else if (type === 'granary'){
-    if (tier >= 3) drawHaystack(bx + 27, gy - 2, 0.9);
+    if (tier >= 2) siloAt(bx - 104, gy - 52, 8, tier >= 4 ? 34 : 28, '#b0903f', '#8a6f2e');
+  }
+}
+
+// Пристройки ПЕРЕД зданием (рисуются после спрайта): крылья справа, башни, прилавки.
+function drawTierFrontExtras(type, tier, bx, gy, fcol){
+  if (tier < 2) return;
+  var R1 = '#8c4a34', R2 = '#6d3626';
+  if (type === 'farm'){
+    if (tier >= 4) isoShed(bx + 90, gy + 50, 14, 15, '#b8a07a', '#7f6a4a', '#8f7a58', '#7a5a2e', '#614420');  // овин справа
+    if (tier >= 5) siloAt(bx + 104, gy + 56, 8, 32, '#b0903f', '#8a6f2e');
+  } else if (type === 'house'){
+    if (tier === 3) isoShed(bx + 76, gy + 42, 10, 12, '#b09a74', '#7c6847', '#8a7653');
+    if (tier >= 4) isoShed(bx + 74, gy + 41, 10, 12, '#b8a07a', '#7f6a4a', '#8f7a58');   // флигель у входа
+  } else if (type === 'storehouse'){
+    if (tier >= 3){
+      isoShed(bx + 92, gy + 49, 11, 13, '#b09a74', '#7c6847', '#8a7653');
+      drawBanner(bx + 92, gy + 32, fcol, 22);
+    }
+  } else if (type === 'granary'){
+    if (tier >= 3) siloAt(bx + 88, gy + 46, 8, tier >= 5 ? 36 : 30, '#b0903f', '#8a6f2e');
+    if (tier >= 4) drawBanner(bx + 88, gy + 14, fcol, 12);
+  } else if (type === 'barracks'){
+    if (tier >= 4){
+      roundTower(bx + 90, gy + 45, 8.5, 32, '#a9a390', '#857f6c');
+      conicRoof(bx + 90, gy + 13, 10.5, 14, '#5a5a66', '#41414c');
+      drawBanner(bx + 90, gy - 1, fcol, 14);
+    }
+  } else if (type === 'sawmill'){
+    if (tier >= 3) logShed(bx + 88, gy + 48, 13, 18);
+    if (tier >= 5){
+      // ворот с подвешенным бревном
+      var cx = bx + 88, cy0 = gy + 48;
+      ctx.strokeStyle = '#4a3418'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(cx - 14, cy0 - 40); ctx.lineTo(cx - 14, cy0); ctx.moveTo(cx - 18, cy0 - 38); ctx.lineTo(cx - 2, cy0 - 42); ctx.stroke();
+      ctx.strokeStyle = '#c9b38a'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(cx - 4, cy0 - 41); ctx.lineTo(cx - 4, cy0 - 24); ctx.stroke();
+      ctx.fillStyle = '#7a5a2e'; ctx.fillRect(cx - 13, cy0 - 24, 18, 5);
+    }
+  } else if (type === 'market'){
+    if (tier >= 3) drawStall(bx + 90, gy + 44, '#3f6a8a', '#e8dcc0');
+    if (tier >= 4) drawStall(bx + 66, gy + 52, '#b84a3a', '#e8dcc0');
   }
 }
 
@@ -5577,9 +5878,9 @@ function drawTierFront(type, tier, bx, gy){
       drawBanner(bx + 21, gy + 5, '#c94a3a', 20);
     }
     if (tier >= 4){
-      roundTower(bx + 27, gy - 1, 7.5, 25, '#a9a390', '#857f6c');
-      conicRoof(bx + 27, gy - 1 - 25, 9.5, 13, '#5a5a66', '#41414c');
-      drawBanner(bx + 27, gy - 1 - 25 - 13 - 1, fcol, 14);
+      // палисад и флажок у входа
+      drawFence(bx - 46, gy + 4, bx - 28, gy + 11, 8);
+      drawBanner(bx + 40, gy + 2, fcol, 22);
     }
   } else if (type === 'farm'){
     if (tier >= 2){
@@ -5600,7 +5901,7 @@ function drawTierFront(type, tier, bx, gy){
     }
     if (tier >= 4){
       // водяное колесо у плотины — видно издалека
-      var wheel = Date.now()/600, wx = bx - 30, wy = gy - 1, rw = 10;
+      var wheel = Date.now()/600, wx = bx - 66, wy = gy - 2, rw = 13;
       ctx.strokeStyle = '#4a3418'; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.arc(wx, wy, rw, 0, Math.PI*2); ctx.stroke();
       ctx.strokeStyle = '#6f5227'; ctx.lineWidth = 2;
@@ -5637,6 +5938,7 @@ function drawTierFront(type, tier, bx, gy){
     }
     if (tier >= 5) drawBanner(bx + 20, gy + 3, fcol, 18);
   }
+  drawTierFrontExtras(type, tier, bx, gy, fcol);
 }
 
 function drawBuilding(c, r, type, level, underConstruction, prog, targetLevel){
@@ -6545,14 +6847,8 @@ function initTrees(){
   trees = [];
 }
 function drawTree(c,r,s){
-  var x = isoX(c,r), y = isoY(c,r);
-  var tkey = KSPR_TREES[Math.floor(hash2(c, r, 11) * 3)];
-  var timg = KSPR_IMG[tkey];
-  if (timg && timg.complete){
-    var tsc = KSPR_TTH[tkey] * s / timg.height;
-    ctx.drawImage(timg, x - timg.width*tsc/2, y + 4 - timg.height*tsc);
-    return;
-  }
+  var x = isoX(c,r), y = isoY(c,r) + 10;
+  // процедурные деревья (спрайты-пальмы из набора не подходят к северному сеттингу)
   var conifer = hash2(c,r,99) > 0.45;
   // мягкая тень
   ctx.fillStyle = radialCached(x+1, y+2, 1, x+1, y+2, 9*s, 'rgba(20,12,4,0.26)', 'rgba(20,12,4,0)');
@@ -6598,20 +6894,232 @@ function drawTree(c,r,s){
 }
 
 function drawGround(t){
-  var g = ctx.createLinearGradient(0,0,0,H);
-  g.addColorStop(0,'#5a7740'); g.addColorStop(0.55,'#6c8b4a'); g.addColorStop(1,'#5c7a3e');
-  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
-  for (var i=0;i<8;i++){
-    var px = hash2(i,3,5)*W, py = hash2(i,7,9)*H;
-    var gr = ctx.createRadialGradient(px,py,8,px,py,95);
-    gr.addColorStop(0,'rgba(205,225,135,0.10)'); gr.addColorStop(1,'rgba(205,225,135,0)');
-    ctx.fillStyle=gr; ctx.beginPath(); ctx.ellipse(px,py,95,30,0,0,Math.PI*2); ctx.fill();
+  var WT = wallCorners();
+  var CEN = { x: (WT.N.x + WT.S.x)/2, y: (WT.N.y + WT.S.y)/2 };
+  function outP(P, d){ var dx = P.x - CEN.x, dy = P.y - CEN.y, l = Math.sqrt(dx*dx + dy*dy) || 1; return { x: P.x + dx/l*d, y: P.y + dy/l*d }; }
+  // ——— луг: тёплый к свету, прохладный в тени ———
+  var g = ctx.createLinearGradient(0,0,W*0.35,H);
+  g.addColorStop(0,'#4e6d38'); g.addColorStop(0.3,'#66894a'); g.addColorStop(0.62,'#5f8143'); g.addColorStop(1,'#48642f');
+  ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+  // крупные светлые поляны и тёмные западины
+  for (var i=0;i<30;i++){
+    var px = hash2(i,3,5)*W, py = hash2(i,7,9)*H, rr = 70 + hash2(i,11,2)*170;
+    var light = hash2(i,13,4) < 0.55;
+    ctx.fillStyle = radialCached(px, py, rr*0.1, px, py, rr,
+      light ? 'rgba(208,226,132,0.17)' : 'rgba(28,50,20,0.22)',
+      light ? 'rgba(208,226,132,0)' : 'rgba(28,50,20,0)');
+    ctx.beginPath(); ctx.ellipse(px, py, rr, rr*0.42, 0, 0, Math.PI*2); ctx.fill();
   }
+
+  // ——— пруд в правом нижнем углу (за стеной) ———
+  (function(){
+    var px = 1175, py = 742, rw = 165, rh = 66;
+    for (var k=0;k<5;k++){ // песчаный берег
+      var kk = 1 + k*0.06;
+      ctx.fillStyle = k===0 ? 'rgba(96,86,54,0.55)' : (k===1 ? 'rgba(142,128,84,0.85)' : (k===2 ? '#b3a173' : 'rgba(206,191,144,0.55)'));
+      ctx.beginPath(); ctx.ellipse(px - k*2, py + 2 - k*1.5, rw*(kk + 0.10 - k*0.03), rh*(kk + 0.12 - k*0.035), 0, 0, Math.PI*2); ctx.fill();
+    }
+    var wg = ctx.createLinearGradient(px, py - rh, px, py + rh);
+    wg.addColorStop(0,'#6f96a0'); wg.addColorStop(0.45,'#3f6b78'); wg.addColorStop(1,'#2c4f5c');
+    ctx.fillStyle = wg;
+    ctx.beginPath(); ctx.ellipse(px, py, rw*0.94, rh*0.86, 0, 0, Math.PI*2); ctx.fill();
+    // блики на воде
+    ctx.strokeStyle = 'rgba(210,240,245,0.22)'; ctx.lineWidth = 2;
+    for (var b=0;b<7;b++){
+      var bx = px - rw*0.55 + hash2(b,31,7)*rw*1.1, by = py - rh*0.55 + hash2(b,37,3)*rh*1.0;
+      ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + 16 + hash2(b,41,2)*22, by); ctx.stroke();
+    }
+    // камыши по берегу
+    ctx.strokeStyle = '#3d6136'; ctx.lineWidth = 2;
+    for (var r=0;r<26;r++){
+      var a = Math.PI*1.05 + hash2(r,43,5)*Math.PI*0.9;
+      var ax = px + Math.cos(a)*rw*1.0, ay = py + Math.sin(a)*rh*0.95;
+      var ah = 10 + hash2(r,47,3)*12;
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.quadraticCurveTo(ax + 2, ay - ah*0.6, ax + (hash2(r,51,2)-0.4)*7, ay - ah); ctx.stroke();
+    }
+  })();
+
+  // ——— просёлок от ворот: вьётся от главных ворот в левый нижний угол ———
+  (function(){
+    var gm = { x: (WT.S.x + WT.W.x)/2, y: (WT.S.y + WT.W.y)/2 };
+    var g0 = outP(gm, 8);
+    var dx = (gm.x - CEN.x), dy = (gm.y - CEN.y), dl = Math.sqrt(dx*dx + dy*dy) || 1;
+    dx /= dl; dy /= dl;                                  // наружу от ворот
+    var pts = [];
+    for (var k=0;k<=26;k++){
+      var u = k/26, d = 10 + u*430;
+      var bend = Math.sin(u*3.1)*26*u - 34*u*u;
+      pts.push({ x: g0.x + dx*d - dy*bend, y: g0.y + dy*d + dx*bend + 52*u*u });
+    }
+    function road(width, color){
+      ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
+      for (var k=1;k<pts.length;k++){ var m = pts[k-1], n = pts[k]; ctx.quadraticCurveTo(m.x, m.y, (m.x+n.x)/2, (m.y+n.y)/2); }
+      ctx.stroke();
+    }
+    road(42, 'rgba(70,58,34,0.30)');
+    road(32, '#8d7a52');
+    road(24, '#a89368');
+    // колеи и камешки
+    ctx.lineCap = 'butt';
+    for (var q=0;q<pts.length-1;q++){
+      var p1 = pts[q], p2 = pts[q+1];
+      var nx = -(p2.y - p1.y), ny = (p2.x - p1.x), nl = Math.sqrt(nx*nx + ny*ny) || 1;
+      nx /= nl; ny /= nl;
+      if (q % 2 === 0){
+        ctx.strokeStyle = 'rgba(96,78,46,0.35)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(p1.x + nx*6, p1.y + ny*6); ctx.lineTo(p2.x + nx*6, p2.y + ny*6); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(p1.x - nx*6, p1.y - ny*6); ctx.lineTo(p2.x - nx*6, p2.y - ny*6); ctx.stroke();
+      }
+      if (hash2(q, 61, 9) < 0.7){
+        ctx.fillStyle = hash2(q, 67, 3) < 0.5 ? 'rgba(206,190,150,0.55)' : 'rgba(92,74,44,0.45)';
+        ctx.beginPath(); ctx.ellipse(p1.x + nx*(hash2(q,71,2)-0.5)*22, p1.y + ny*(hash2(q,73,5)-0.5)*22, 3 + hash2(q,79,1)*3, 1.8, 0, 0, Math.PI*2); ctx.fill();
+      }
+    }
+  })();
+
+  // ——— скальные останцы за дальними стенами (СЗ и СВ) и тёмный лес вдали ———
+  (function(){
+    var A = outP(WT.W, 28), N1 = outP(WT.N, 28), E1 = outP(WT.E, 28);
+    function lerp2(p, q, t){ return { x: p.x + (q.x-p.x)*t, y: p.y + (q.y-p.y)*t }; }
+    function farPt(u, jit){
+      var P = u < 0.5 ? lerp2(A, N1, u*2) : lerp2(N1, E1, (u-0.5)*2);
+      var edge = Math.sin(Math.min(1, u*1.02)*Math.PI);
+      var e = Math.pow(Math.max(0, edge), 0.65);
+      var dx = P.x - CEN.x, dy = P.y - CEN.y, l = Math.sqrt(dx*dx + dy*dy) || 1;
+      var off = 24 + 46*e + jit;
+      return { x: P.x + dx/l*off, y: P.y + dy/l*off, e: e };
+    }
+    // тёмный хвойный лес вдали (силуэты)
+    for (var f=0; f<110; f++){
+      var uf = 0.02 + 0.96*hash2(f, 311, 5);
+      var qf = farPt(uf, 66 + 46*hash2(f, 313, 7));
+      if (qf.e < 0.22) continue;
+      var fh = (22 + 26*hash2(f, 317, 3)) * (0.55 + 0.45*qf.e), fw = 8 + 5*hash2(f, 331, 2);
+      ctx.fillStyle = 'rgba(30,52,34,' + (0.32 + 0.38*qf.e) + ')';
+      ctx.beginPath(); ctx.moveTo(qf.x, qf.y - fh); ctx.lineTo(qf.x + fw, qf.y + 5); ctx.lineTo(qf.x - fw, qf.y + 5); ctx.closePath(); ctx.fill();
+    }
+    function pineAt(tx, ty, sc){
+      ctx.fillStyle = 'rgba(16,24,10,0.24)';
+      ctx.beginPath(); ctx.ellipse(tx + 1, ty + 1, 10*sc, 3.2*sc, 0, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#46321e'; ctx.fillRect(tx - 1.7*sc, ty - 5*sc, 3.4*sc, 6*sc);
+      var cols = ['#245028','#2f6030','#3c7338','#4a8343'];
+      for (var tr=0; tr<4; tr++){
+        var hh = (15 - tr*2.6)*sc, ww = (9.6 - tr*1.9)*sc, yy = ty - 4*sc - tr*8.6*sc;
+        ctx.fillStyle = cols[tr];
+        ctx.beginPath(); ctx.moveTo(tx, yy - hh); ctx.lineTo(tx + ww, yy + 2*sc); ctx.lineTo(tx - ww, yy + 2*sc); ctx.closePath(); ctx.fill();
+      }
+    }
+    // группы скальных останцев
+    var rocks = [];
+    for (var k=0; k<12; k++){
+      var uk = 0.03 + 0.94*(k + 0.5 + 0.45*(hash2(k, 211, 3)-0.5))/12;
+      var q0 = farPt(uk, 4 + 30*hash2(k, 223, 5));
+      if (q0.e < 0.14) continue;
+      var n = 2 + Math.floor(hash2(k, 227, 1)*3);
+      for (var m=0; m<n; m++){
+        var jx = (m - (n-1)/2) * (26 + 12*hash2(k, 229, 2)) + (hash2(k, m+233, 3)-0.5)*10;
+        var w = 15 + 15*hash2(k, m+239, 5);
+        var h = (16 + 44*hash2(k, m+241, 7)) * (0.5 + 0.5*q0.e);
+        rocks.push({ x: q0.x + jx, y: q0.y + 6 + m*4, w: w, h: h, seed: k*13 + m*7 + 3, pine: hash2(k, m+251, 3) < 0.3 });
+      }
+    }
+    rocks.sort(function(a, b){ return a.y - b.y; });
+    for (var ri=0; ri<rocks.length; ri++){
+      var rk = rocks[ri], x = rk.x, y = rk.y, w = rk.w, h = rk.h, s = rk.seed;
+      // тень у подножия
+      ctx.fillStyle = 'rgba(14,12,5,0.30)';
+      ctx.beginPath(); ctx.ellipse(x + w*0.30, y + 2, w*0.95, 6, 0, 0, Math.PI*2); ctx.fill();
+      // каменная толща
+      var g2 = ctx.createLinearGradient(0, y - h, 0, y);
+      g2.addColorStop(0, '#9a9175'); g2.addColorStop(0.42, '#746c53'); g2.addColorStop(1, '#3a3629');
+      ctx.fillStyle = g2;
+      ctx.beginPath();
+      ctx.moveTo(x - w, y);
+      ctx.lineTo(x - w*0.96, y - h*0.52);
+      ctx.lineTo(x - w*0.62, y - h*0.82 - 3*hash2(s, 1, 1));
+      ctx.lineTo(x - w*0.28, y - h*0.94);
+      ctx.lineTo(x + w*0.05, y - h*(0.80 + 0.15*hash2(s, 2, 3)));
+      ctx.lineTo(x + w*0.42, y - h*0.90);
+      ctx.lineTo(x + w*0.74, y - h*0.66);
+      ctx.lineTo(x + w, y - h*0.58);
+      ctx.lineTo(x + w, y);
+      ctx.closePath(); ctx.fill();
+      // освещённая левая грань
+      ctx.fillStyle = 'rgba(236,224,184,0.16)';
+      ctx.beginPath();
+      ctx.moveTo(x - w, y);
+      ctx.lineTo(x - w*0.96, y - h*0.52);
+      ctx.lineTo(x - w*0.62, y - h*0.82 - 3*hash2(s, 1, 1));
+      ctx.lineTo(x - w*0.28, y - h*0.94);
+      ctx.lineTo(x - w*0.16, y - h*0.52);
+      ctx.lineTo(x - w*0.44, y);
+      ctx.closePath(); ctx.fill();
+      // теневая правая грань
+      ctx.fillStyle = 'rgba(16,12,6,0.22)';
+      ctx.beginPath();
+      ctx.moveTo(x + w*0.42, y - h*0.90);
+      ctx.lineTo(x + w*0.74, y - h*0.66);
+      ctx.lineTo(x + w, y - h*0.58);
+      ctx.lineTo(x + w, y);
+      ctx.lineTo(x + w*0.26, y);
+      ctx.lineTo(x + w*0.30, y - h*0.55);
+      ctx.closePath(); ctx.fill();
+      // слои и трещины
+      ctx.strokeStyle = 'rgba(24,20,12,0.26)'; ctx.lineWidth = 1.2;
+      for (var cr=0; cr<3; cr++){
+        var cx2 = x + (hash2(s, cr+11, 5) - 0.5)*w*1.3;
+        ctx.beginPath();
+        ctx.moveTo(cx2, y - h*(0.14 + 0.2*cr));
+        ctx.lineTo(cx2 + (hash2(s, cr+21, 2) - 0.5)*6, y - h*(0.34 + 0.2*cr));
+        ctx.stroke();
+      }
+      // замшелая макушка
+      ctx.fillStyle = 'rgba(84,116,56,0.88)';
+      ctx.beginPath(); ctx.ellipse(x - w*0.10, y - h*0.93, w*0.46, 3.6, 0, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = 'rgba(142,174,98,0.55)';
+      ctx.beginPath(); ctx.ellipse(x - w*0.22, y - h*0.96, w*0.24, 1.8, 0, 0, Math.PI*2); ctx.fill();
+      // трава у подножия
+      ctx.strokeStyle = 'rgba(74,108,46,0.72)'; ctx.lineWidth = 1.4;
+      for (var bw=0; bw<4; bw++){
+        var bx = x - w + hash2(s, bw+41, 3)*2*w;
+        ctx.beginPath(); ctx.moveTo(bx, y + 1); ctx.lineTo(bx + (hash2(s, bw+51, 2) - 0.5)*4, y - 6 - 4*hash2(s, bw+57, 1)); ctx.stroke();
+      }
+      if (rk.pine && h > 26) pineAt(x - w*0.06, y - h*0.93, 0.75 + 0.22*hash2(s, 33, 3));
+    }
+  })();
+
+  // ——— крупные валуны и кусты по лугу за стенами ———
+  for (var d=0; d<34; d++){
+    var rx = hash2(d, 101, 3)*W, ry = hash2(d, 103, 7)*H;
+    // не внутри стен: точка должна быть снаружи ромба
+    var cc = ((rx - OX)/(TW/2) + (ry - OY)/(TH/2))/2, rrr = ((ry - OY)/(TH/2) - (rx - OX)/(TW/2))/2;
+    if (cc > -0.4 && rrr > -0.4 && cc < GRID-0.6 && rrr < GRID-0.6) continue;
+    if (hash2(d, 107, 5) < 0.45){
+      // куст: три шарика
+      var bs = 0.7 + hash2(d, 109, 2)*0.6, bx3 = rx, by3 = ry;
+      ctx.fillStyle = 'rgba(18,28,12,0.25)';
+      ctx.beginPath(); ctx.ellipse(bx3, by3 + 2, 10*bs, 3.4*bs, 0, 0, Math.PI*2); ctx.fill();
+      var bc = ['#3a6b2e','#457a36','#2f5d27'][d % 3];
+      ctx.fillStyle = radialCached(bx3-3*bs, by3-5*bs, 1, bx3, by3-3*bs, 9*bs, shade(bc, 24), shade(bc, -22));
+      ctx.beginPath(); ctx.arc(bx3-4*bs, by3-2*bs, 6*bs, 0, Math.PI*2); ctx.arc(bx3+4*bs, by3-2.5*bs, 5.4*bs, 0, Math.PI*2); ctx.arc(bx3, by3-6*bs, 6.4*bs, 0, Math.PI*2); ctx.fill();
+    } else {
+      // валун
+      var rs = 1.4 + hash2(d, 113, 2)*2.2;
+      ctx.fillStyle = 'rgba(18,14,8,0.25)';
+      ctx.beginPath(); ctx.ellipse(rx + 2, ry + 3, 9*rs, 3.2*rs, 0, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#8b8574';
+      ctx.beginPath(); ctx.ellipse(rx, ry, 8*rs, 5*rs, 0.1, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = 'rgba(232,226,200,0.35)';
+      ctx.beginPath(); ctx.ellipse(rx - 2.5*rs, ry - 1.8*rs, 4.4*rs, 2.2*rs, 0.1, 0, Math.PI*2); ctx.fill();
+    }
+  }
+
   // луговые травинки — живой покров за стеной
-  ctx.strokeStyle='rgba(90,130,60,0.35)'; ctx.lineWidth=1.4;
-  for (var k=0;k<70;k++){
-    var gx = hash2(k,17,3)*W, gy = hash2(k,19,7)*H;
-    ctx.beginPath(); ctx.moveTo(gx, gy); ctx.lineTo(gx + (hash2(k,23,2)-0.5)*3, gy - 4 - hash2(k,29,5)*5); ctx.stroke();
+  ctx.strokeStyle='rgba(90,130,60,0.40)'; ctx.lineWidth=1.4;
+  for (var kk=0;kk<150;kk++){
+    var gx = hash2(kk,17,3)*W, gy = hash2(kk,19,7)*H;
+    ctx.beginPath(); ctx.moveTo(gx, gy); ctx.lineTo(gx + (hash2(kk,23,2)-0.5)*3, gy - 4 - hash2(kk,29,5)*5); ctx.stroke();
   }
 }
 var SLOT_SHORT = { sawmill:'Лесопилка', quarry:'Каменоломня', farm:'Ферма', market:'Рынок', storehouse:'Склад', granary:'Амбар', healer:'Целитель', barracks:'Казармы', scouts:'Разведчики', house:'Дом', wall:'Башня' };
@@ -6630,21 +7138,44 @@ function drawSlotMarker(c,r,t){
   ctx.strokeStyle = 'rgba(255,225,130,0.9)'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(x, y+TH/2-4); ctx.lineTo(x, y+TH/2-16); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(x-4, y+TH/2-12); ctx.lineTo(x+4, y+TH/2-12); ctx.stroke();
-  // подпись: что здесь строится — постоянная, без пульсации
+  // подпись: что здесь строится — табличка-пергамент над участком, без пульсации
   if (t){
     var label = SLOT_SHORT[t];
     if (label){
-      ctx.globalAlpha = 0.95;
-      ctx.font = 'bold 12px Georgia, serif';
+      ctx.font = 'bold 11px Georgia, serif';
+      var lw = ctx.measureText(label).width + 14, lx = x, ly = y + TH/2 - 24;
+      ctx.globalAlpha = 0.9;
+      ctx.fillStyle = 'rgba(30,21,10,0.72)';
+      ctx.beginPath();
+      if (ctx.roundRect) { ctx.roundRect(lx - lw/2, ly - 10, lw, 15, 4); } else { ctx.rect(lx - lw/2, ly - 10, lw, 15); }
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(214,178,96,0.55)'; ctx.lineWidth = 1; ctx.stroke();
       ctx.textAlign = 'center';
-      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(20,10,0,0.9)';
-      ctx.strokeText(label, x, y + TH/2 - 26);
-      ctx.fillStyle = '#ffd780';
-      ctx.fillText(label, x, y + TH/2 - 26);
+      ctx.fillStyle = '#f3d691';
+      ctx.fillText(label, lx, ly + 1.5);
       ctx.textAlign = 'left';
     }
   }
   ctx.globalAlpha = 1;
+}
+// Табличка уровня у подошвы постройки — как номерные метки на картах городов.
+function drawLevelBadge(x, y, lvl){
+  var txt = String(lvl || 1);
+  var w = txt.length > 1 ? 22 : 17, h = 15;
+  var rx = x - w/2, ry = y - h/2;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(rx+3, ry); ctx.lineTo(rx+w-3, ry); ctx.quadraticCurveTo(rx+w, ry, rx+w, ry+3);
+  ctx.lineTo(rx+w, ry+h-3); ctx.quadraticCurveTo(rx+w, ry+h, rx+w-3, ry+h);
+  ctx.lineTo(rx+3, ry+h); ctx.quadraticCurveTo(rx, ry+h, rx, ry+h-3);
+  ctx.lineTo(rx, ry+3); ctx.quadraticCurveTo(rx, ry, rx+3, ry);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(26,18,9,0.86)'; ctx.fill();
+  ctx.lineWidth = 1.2; ctx.strokeStyle = '#cfa757'; ctx.stroke();
+  ctx.fillStyle = '#ffe4a8';
+  ctx.font = 'bold 11px Georgia, serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(txt, x, y + 0.5);
+  ctx.restore();
 }
 // ==================== КРЕПОСТНАЯ СТЕНА ====================
 // Стена рисуется процедурно: сплошной пояс по периметру, кладка в палитре
@@ -6691,7 +7222,7 @@ function wallCrest(p, q, step, h){
     var mx = p.x + dx*t, my = p.y + dy*t;
     var ax = mx - ux*4.5, ay = my - uy*4.5;
     var bx = mx + ux*4.5, by = my + uy*4.5;
-    ctx.fillStyle = (ux > 0) ? '#a4976f' : '#c3b492';
+    ctx.fillStyle = (ux > 0) ? '#978b6c' : '#b3a788';
     ctx.beginPath();
     ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
     ctx.lineTo(bx, by - h); ctx.lineTo(ax, ay - h);
@@ -6726,14 +7257,14 @@ function drawWallSide(p, q, withStairs){
   ctx.closePath(); ctx.fill();
 
   // дальняя грань
-  ctx.fillStyle = '#7a7059';
+  ctx.fillStyle = '#5e5845';
   ctx.beginPath();
   ctx.moveTo(far[0].x, far[0].y); ctx.lineTo(far[1].x, far[1].y);
   ctx.lineTo(far[1].x, far[1].y - WALL_H); ctx.lineTo(far[0].x, far[0].y - WALL_H);
   ctx.closePath(); ctx.fill();
 
   // гульбище
-  ctx.fillStyle = '#c6b795';
+  ctx.fillStyle = '#b4a98a';
   ctx.beginPath();
   ctx.moveTo(p.x, p.y - WALL_H); ctx.lineTo(q.x, q.y - WALL_H);
   ctx.lineTo(q2.x, q2.y - WALL_H); ctx.lineTo(p2.x, p2.y - WALL_H);
@@ -6742,7 +7273,7 @@ function drawWallSide(p, q, withStairs){
   ctx.beginPath(); ctx.moveTo(p.x, p.y - WALL_H); ctx.lineTo(q.x, q.y - WALL_H); ctx.stroke();
 
   // ближняя грань
-  ctx.fillStyle = outerLower ? '#8d8064' : '#a4976f';
+  ctx.fillStyle = outerLower ? '#7c715a' : '#978b6c';
   ctx.beginPath();
   ctx.moveTo(near[0].x, near[0].y); ctx.lineTo(near[1].x, near[1].y);
   ctx.lineTo(near[1].x, near[1].y - WALL_H); ctx.lineTo(near[0].x, near[0].y - WALL_H);
@@ -6799,13 +7330,13 @@ function drawWallTower(cx, cy, w, h){
   ctx.fillStyle = 'rgba(28,20,8,0.20)';
   ctx.beginPath(); ctx.ellipse(cx + 2, cy + 4, w*1.3, hh*1.1, 0, 0, Math.PI*2); ctx.fill();
 
-  ctx.fillStyle = '#ad9f7c';
+  ctx.fillStyle = '#a0947a';
   ctx.beginPath();
   ctx.moveTo(cx - w, top); ctx.lineTo(cx, top + hh);
   ctx.lineTo(cx, cy + hh); ctx.lineTo(cx - w, cy);
   ctx.closePath(); ctx.fill();
 
-  ctx.fillStyle = '#8b7f63';
+  ctx.fillStyle = '#7d735c';
   ctx.beginPath();
   ctx.moveTo(cx, top + hh); ctx.lineTo(cx + w, top);
   ctx.lineTo(cx + w, cy); ctx.lineTo(cx, cy + hh);
@@ -6819,7 +7350,7 @@ function drawWallTower(cx, cy, w, h){
     ctx.stroke();
   }
 
-  ctx.fillStyle = '#c9ba97';
+  ctx.fillStyle = '#b8ac8c';
   ctx.beginPath();
   ctx.moveTo(cx, top - hh); ctx.lineTo(cx + w, top);
   ctx.lineTo(cx, top + hh); ctx.lineTo(cx - w, top);
@@ -6831,7 +7362,7 @@ function drawWallTower(cx, cy, w, h){
     for (var j = 0; j < 3; j++){
       var t = (j + 0.5)/3;
       var mx = a[0] + (b[0]-a[0])*t, my = a[1] + (b[1]-a[1])*t;
-      ctx.fillStyle = (k % 2) ? '#b0a07c' : '#c8b995';
+      ctx.fillStyle = (k % 2) ? '#a0947a' : '#b8ac8c';
       ctx.fillRect(mx - 3.2, my - 8, 6.4, 8);
       ctx.strokeStyle = 'rgba(60,48,30,0.22)';
       ctx.strokeRect(mx - 3.2, my - 8, 6.4, 8);
@@ -7281,16 +7812,41 @@ function sceneBuild(){
     var dx = P.x - CENX, dy = P.y - CENY, l = Math.sqrt(dx*dx + dy*dy) || 1;
     return { x: P.x + dx/l*dist, y: P.y + dy/l*dist };
   }
+  // Промежуточные (декоративные) башни вдоль прясел стены: круглая башня с шатровой
+  // черепичной крышей — как на средневековых панорамах. Геймплей не меняют.
+  function midTowers(P, Q, frs){
+    for (var i = 0; i < frs.length; i++){
+      var f = frs[i];
+      var x = P.x + (Q.x - P.x)*f, y = P.y + (Q.y - P.y)*f;
+      var dx = x - CENX, dy = y - CENY, l = Math.sqrt(dx*dx + dy*dy) || 1;
+      var tx = x + dx/l*5, ty = y + dy/l*5;          // чуть наружу — в толщу стены
+      var h = 26 + wtL*4, r = 11;
+      ctx.fillStyle = 'rgba(20,14,6,0.25)';
+      ctx.beginPath(); ctx.ellipse(tx + 2, ty + 3, r*1.5, r*0.7, 0, 0, Math.PI*2); ctx.fill();
+      roundTower(tx, ty, r, h, '#a0947a', '#7d735c');
+      conicRoof(tx, ty - h, r + 2.5, 15, '#8c4a34', '#6d3626');
+      // бойницы
+      ctx.fillStyle = 'rgba(30,22,12,0.7)';
+      ctx.fillRect(tx - 2.5, ty - h*0.60, 2.6, 7);
+      ctx.fillRect(tx + 4, ty - h*0.52, 2.4, 6);
+      // флажок на каждой второй башне
+      if (i % 2 === 1) drawBanner(tx, ty - h - 15 - 1, (typeof guardColor === 'function') ? guardColor() : '#c94a3a', 12);
+    }
+  }
   var T_N = wallOut2(WT.N, WALL_T), T_E = wallOut2(WT.E, WALL_T);
   var T_S = wallOut2(WT.S, WALL_T), T_W = wallOut2(WT.W, WALL_T);
   items.push({ d: -1e6, s: seq++, fn: function(){
     drawWallSide(WT.N, WT.E, true);
     drawWallSide(WT.W, WT.N, true);
+    midTowers(WT.N, WT.E, [0.34, 0.67]);
+    midTowers(WT.W, WT.N, [0.34, 0.67]);
     drawWallTowerCell('0_0', T_N.x, T_N.y);
   }});
   items.push({ d: 1e6, s: seq++, fn: function(){
     drawWallSide(WT.E, WT.S, false);
     drawWallSide(WT.S, WT.W, false);
+    midTowers(WT.E, WT.S, [0.33, 0.67]);
+    midTowers(WT.S, WT.W, [0.27, 0.73]);            // ворота посередине — башни по бокам
     drawWallTowerCell('14_0', T_E.x, T_E.y);
     drawWallTowerCell('0_14', T_W.x, T_W.y);
     drawWallTowerCell('14_14', T_S.x, T_S.y);
@@ -7363,7 +7919,361 @@ function sceneBuild(){
   flushBand();
 }
 
+// ==================== ПОРТРЕТ ГЕРОЯ (медальон в левом верхнем углу карты) ====================
+// Рисуется процедурно: кольцо с гравировкой, фон по классу, погрудный портрет с головным
+// убором класса, дуга опыта по кольцу, табличка уровня и значок класса. Клик открывает
+// вкладку «Герой» (data-tab="hero" обрабатывается общим делегатом вкладок).
+var PM_LAST = 0;
+function drawPortrait(){
+  var now = Date.now();
+  if (now - PM_LAST < 140) return;
+  PM_LAST = now;
+  var holder = document.getElementById('pmedal');
+  if (!holder) return;
+  // медальон «прибит» к видимому углу карты: при прокрутке/зуме полотна сдвигаем его
+  // на ту же величину, на которую прокручен контейнер
+  var wrapEl = document.getElementById('boardwrap');
+  if (wrapEl){
+    var pl = Math.round(wrapEl.scrollLeft + 12), pt = Math.round(wrapEl.scrollTop + 12);
+    if (holder.__pl !== pl){ holder.style.left = pl + 'px'; holder.__pl = pl; }
+    if (holder.__pt !== pt){ holder.style.top = pt + 'px'; holder.__pt = pt; }
+  }
+  var cv = holder.querySelector('canvas');
+  if (!cv) return;
+  var c = cv.getContext('2d');
+  var Sz = cv.width, R = Sz / 2;
+  c.clearRect(0, 0, Sz, Sz);
+  var h = (typeof S !== 'undefined' && S && S.hero) ? S.hero : { lvl: 1, xp: 0, cls: 'warrior', legacy: 0 };
+  var cls = (typeof HERO_CLASSES !== 'undefined' && HERO_CLASSES[h.cls]) ? h.cls : 'warrior';
+  var lvl = Math.max(1, h.lvl | 0);
+  var legacy = h.legacy | 0;
+  var need = 55 + lvl * 45;
+  var xpPct = Math.max(0, Math.min(1, (h.xp || 0) / need));
+  var cx = R, cy = R;
+  var rOut = R - 2.5, rIn = rOut - 11.5;
+  var pal = {
+    tank:    { bg1: '#4f6a88', bg2: '#1a2431', cloak: '#5b6f88', trim: '#c9b06a', accent: '#8fb4d9' },
+    warrior: { bg1: '#7a4022', bg2: '#24120a', cloak: '#8a3324', trim: '#d9b25f', accent: '#e0a24a' },
+    mage:    { bg1: '#543a86', bg2: '#190f2c', cloak: '#4a3a78', trim: '#c9a24b', accent: '#b18cff' },
+    archer:  { bg1: '#3f6132', bg2: '#101a0c', cloak: '#3c5b33', trim: '#c2a86a', accent: '#9fd06a' }
+  }[cls];
+
+  // ——— внутренний диск: фон и портрет (всё в круге) ———
+  c.save();
+  c.beginPath(); c.arc(cx, cy, rIn, 0, Math.PI * 2); c.clip();
+  var bg = c.createRadialGradient(cx - 26, cy - 30, 6, cx, cy, rIn * 1.3);
+  bg.addColorStop(0, shade(pal.bg1, 30)); bg.addColorStop(0.55, pal.bg1); bg.addColorStop(1, pal.bg2);
+  c.fillStyle = bg; c.fillRect(0, 0, Sz, Sz);
+  // тёплое сияние слева-сверху + лёгкие лучи
+  c.strokeStyle = 'rgba(255,238,190,0.07)'; c.lineWidth = 7;
+  for (var i = 0; i < 12; i++){
+    var a = -Math.PI * 0.95 + i * 0.36;
+    c.beginPath(); c.moveTo(cx + Math.cos(a) * rIn * 0.3, cy + Math.sin(a) * rIn * 0.3);
+    c.lineTo(cx + Math.cos(a) * rIn * 1.4, cy + Math.sin(a) * rIn * 1.4); c.stroke();
+  }
+  // аура наследия — тёплое золотое свечение
+  if (legacy > 0){
+    var ag = c.createRadialGradient(cx, cy - 6, 10, cx, cy - 6, rIn * 1.1);
+    ag.addColorStop(0, 'rgba(255,214,120,0.30)'); ag.addColorStop(0.6, 'rgba(255,196,90,0.12)'); ag.addColorStop(1, 'rgba(255,196,90,0)');
+    c.fillStyle = ag; c.fillRect(0, 0, Sz, Sz);
+  }
+
+  var S2 = Sz / 168;                       // масштаб относительно базовой раскадровки 168
+  c.save(); c.translate(cx, cy); c.scale(S2, S2);
+
+  // плечи и плащ
+  var cloakG = c.createLinearGradient(-56, 14, 40, 70);
+  cloakG.addColorStop(0, shade(pal.cloak, 22)); cloakG.addColorStop(0.55, pal.cloak); cloakG.addColorStop(1, shade(pal.cloak, -34));
+  c.fillStyle = cloakG;
+  c.beginPath();
+  c.moveTo(-64, 74);
+  c.quadraticCurveTo(-58, 30, -22, 20);
+  c.lineTo(22, 20);
+  c.quadraticCurveTo(58, 30, 64, 74);
+  c.closePath(); c.fill();
+  // меховая/золотая опушка воротника
+  c.fillStyle = pal.trim;
+  c.beginPath();
+  c.moveTo(-23, 20); c.quadraticCurveTo(0, 34, 23, 20);
+  c.lineTo(16, 38); c.quadraticCurveTo(0, 50, -16, 38);
+  c.closePath(); c.fill();
+  c.fillStyle = 'rgba(60,36,12,0.25)';
+  c.beginPath(); c.ellipse(0, 38, 16, 9, 0, 0, Math.PI); c.fill();
+
+  // для мага/лучника капюшон рисуем ДО лица, чтобы лицо было в его проёме
+  if (cls === 'mage'){
+    // широкополая шляпа: тулья
+    c.fillStyle = shade('#3b2a5e', -8);
+    c.beginPath(); c.moveTo(-30, -22); c.quadraticCurveTo(-22, -58, 2, -64); c.quadraticCurveTo(20, -58, 30, -24); c.closePath(); c.fill();
+    // излом кончика
+    c.beginPath(); c.moveTo(2, -64); c.quadraticCurveTo(16, -76, 30, -70); c.quadraticCurveTo(18, -64, 24, -52); c.closePath();
+    c.fillStyle = shade('#46336e', 8); c.fill();
+    // поля
+    c.fillStyle = shade('#3b2a5e', 10);
+    c.beginPath(); c.ellipse(0, -22, 43, 10.5, -0.04, 0, Math.PI * 2); c.fill();
+    c.fillStyle = 'rgba(0,0,0,0.20)';
+    c.beginPath(); c.ellipse(0, -19, 43, 9, -0.04, 0, Math.PI); c.fill();
+    // звезда на тулье
+    drawStar(c, 0, -40, 7, 3.2, 5, '#ffd76a');
+  } else if (cls === 'archer'){
+    // капюшон
+    var hg = c.createLinearGradient(-34, -44, 34, 26);
+    hg.addColorStop(0, '#5f8546'); hg.addColorStop(0.6, '#42642f'); hg.addColorStop(1, '#263d1c');
+    c.fillStyle = hg;
+    c.beginPath();
+    c.moveTo(-34, 30); c.quadraticCurveTo(-38, -30, -8, -46);
+    c.quadraticCurveTo(14, -52, 26, -30); c.quadraticCurveTo(36, -6, 34, 30);
+    c.closePath(); c.fill();
+  }
+
+  // шея
+  c.fillStyle = '#cf9c6e';
+  c.beginPath(); c.ellipse(0, 17, 11, 14, 0, 0, Math.PI * 2); c.fill();
+
+  // голова
+  var faceG = c.createLinearGradient(-24, -34, 26, 24);
+  faceG.addColorStop(0, '#f4d5ae'); faceG.addColorStop(0.58, '#e5bd90'); faceG.addColorStop(1, '#b98a5f');
+  c.fillStyle = faceG;
+  c.beginPath(); c.ellipse(0, -8, 22, 27, 0, 0, Math.PI * 2); c.fill();
+  // тень от головного убора на лбу
+  c.fillStyle = 'rgba(70,42,20,0.16)';
+  c.beginPath(); c.ellipse(0, -22, 22, 11, 0, 0, Math.PI * 2); c.fill();
+
+  // черты лица
+  c.fillStyle = 'rgba(48,30,16,0.9)';
+  c.beginPath(); c.ellipse(-8, -6, 2.7, 2.0, 0, 0, Math.PI * 2); c.ellipse(8, -6, 2.7, 2.0, 0, 0, Math.PI * 2); c.fill();
+  c.strokeStyle = 'rgba(74,46,22,0.85)'; c.lineWidth = 2;
+  c.beginPath(); c.moveTo(-14, -13); c.lineTo(-4, -15); c.moveTo(4, -15); c.lineTo(14, -13); c.stroke();
+  c.strokeStyle = 'rgba(150,100,60,0.5)'; c.lineWidth = 1.6;
+  c.beginPath(); c.moveTo(0.5, -6); c.lineTo(-1.5, 4); c.lineTo(3.5, 5); c.stroke();
+
+  // борода и головной убор по классу
+  if (cls === 'mage'){
+    // белая борода
+    var bg2 = c.createLinearGradient(0, 6, 0, 44);
+    bg2.addColorStop(0, '#f2eee2'); bg2.addColorStop(1, '#bdb7a4');
+    c.fillStyle = bg2;
+    c.beginPath();
+    c.moveTo(-16, 8); c.quadraticCurveTo(-20, 30, 0, 46); c.quadraticCurveTo(20, 30, 16, 8);
+    c.quadraticCurveTo(8, 15, 0, 12); c.quadraticCurveTo(-8, 15, -16, 8);
+    c.closePath(); c.fill();
+    c.fillStyle = 'rgba(90,70,120,0.5)';
+    c.beginPath(); c.ellipse(-7, -6, 2.7, 2.0, 0, 0, Math.PI * 2); c.ellipse(7, -6, 2.7, 2.0, 0, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(-6, -6, 1.0, 0, Math.PI * 2); c.arc(8, -6, 1.0, 0, Math.PI * 2); c.fill();
+    // усы
+    c.strokeStyle = '#eeeae0'; c.lineWidth = 3.4; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(-10, 8); c.quadraticCurveTo(-3, 12, 0, 9); c.quadraticCurveTo(3, 12, 10, 8); c.stroke();
+  } else if (cls === 'warrior'){
+    // короткая борода
+    c.fillStyle = 'rgba(96,62,32,0.85)';
+    c.beginPath(); c.moveTo(-15, 9); c.quadraticCurveTo(-13, 24, 0, 27); c.quadraticCurveTo(13, 24, 15, 9);
+    c.quadraticCurveTo(8, 14, 0, 12); c.quadraticCurveTo(-8, 14, -15, 9); c.closePath(); c.fill();
+    c.strokeStyle = 'rgba(110,70,36,0.9)'; c.lineWidth = 2.6; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(-8, 7); c.quadraticCurveTo(-2, 10, 0, 8); c.quadraticCurveTo(2, 10, 8, 7); c.stroke();
+    // стальной шлем с наносником
+    var helmG = c.createLinearGradient(-26, -44, 26, -6);
+    helmG.addColorStop(0, '#e8edf2'); helmG.addColorStop(0.45, '#aeb9c4'); helmG.addColorStop(1, '#5c6874');
+    c.fillStyle = helmG;
+    c.beginPath();
+    c.moveTo(-24, -10);
+    c.quadraticCurveTo(-26, -42, 0, -44);
+    c.quadraticCurveTo(26, -42, 24, -10);
+    c.quadraticCurveTo(0, -18, -24, -10);
+    c.closePath(); c.fill();
+    c.strokeStyle = 'rgba(40,48,56,0.55)'; c.lineWidth = 1.4; c.stroke();
+    // наносник
+    c.fillStyle = '#b9c3cd';
+    c.beginPath(); c.moveTo(-3.5, -14); c.lineTo(-2.5, 8); c.lineTo(0, 10); c.lineTo(2.5, 8); c.lineTo(3.5, -14); c.closePath(); c.fill();
+    c.strokeStyle = 'rgba(40,48,56,0.45)'; c.lineWidth = 1; c.stroke();
+    // обод
+    c.fillStyle = '#7c8794';
+    c.beginPath(); c.moveTo(-25, -12); c.quadraticCurveTo(0, -21, 25, -12); c.lineTo(25, -7); c.quadraticCurveTo(0, -16, -25, -7); c.closePath(); c.fill();
+    // гребень-плюмаж
+    c.fillStyle = '#c94a3a';
+    c.beginPath(); c.moveTo(-2, -44); c.quadraticCurveTo(2, -58, 16, -56); c.quadraticCurveTo(10, -44, 4, -42); c.closePath(); c.fill();
+  } else if (cls === 'tank'){
+    // большой шлем-топфхельм с крестовиной
+    var thG = c.createLinearGradient(-26, -44, 26, 36);
+    thG.addColorStop(0, '#e3e9ef'); thG.addColorStop(0.5, '#9aa7b4'); thG.addColorStop(1, '#4f5a66');
+    c.fillStyle = thG;
+    c.beginPath();
+    c.moveTo(-24, 30); c.lineTo(-26, -18);
+    c.quadraticCurveTo(-24, -44, 0, -44);
+    c.quadraticCurveTo(24, -44, 26, -18);
+    c.lineTo(24, 30);
+    c.quadraticCurveTo(0, 38, -24, 30);
+    c.closePath(); c.fill();
+    c.strokeStyle = 'rgba(36,44,52,0.6)'; c.lineWidth = 1.6; c.stroke();
+    // смотровая щель + крестовина
+    c.fillStyle = 'rgba(20,24,30,0.86)';
+    c.fillRect(-19, -14, 38, 5.5);
+    c.fillRect(-3, -14, 6, 30);
+    // заклёпки
+    c.fillStyle = 'rgba(230,236,242,0.75)';
+    for (var rv = 0; rv < 5; rv++){
+      c.beginPath(); c.arc(-18 + rv * 9, -34 - (rv === 2 ? 3 : 0), 1.5, 0, Math.PI * 2); c.fill();
+    }
+    c.fillStyle = 'rgba(36,44,52,0.35)';
+    c.beginPath(); c.ellipse(0, -20, 24, 7, 0, 0, Math.PI * 2); c.fill();
+    // латные наплечники
+    for (var sd = -1; sd <= 1; sd += 2){
+      var sg2 = c.createLinearGradient(sd * 26 - 18, 22, sd * 26 + 18, 56);
+      sg2.addColorStop(0, '#eaf0f5'); sg2.addColorStop(0.45, '#a9b5c2'); sg2.addColorStop(1, '#55616e');
+      c.fillStyle = sg2;
+      c.beginPath();
+      c.moveTo(sd * 22, 28);
+      c.quadraticCurveTo(sd * 52, 26, sd * 56, 56);
+      c.quadraticCurveTo(sd * 44, 66, sd * 20, 60);
+      c.closePath(); c.fill();
+      c.strokeStyle = 'rgba(36,44,52,0.6)'; c.lineWidth = 1.4; c.stroke();
+      c.strokeStyle = 'rgba(230,238,246,0.55)'; c.lineWidth = 1.1;
+      c.beginPath(); c.moveTo(sd * 26, 36); c.quadraticCurveTo(sd * 46, 34, sd * 50, 54); c.stroke();
+      c.fillStyle = 'rgba(40,48,58,0.55)';
+      c.beginPath(); c.arc(sd * 34, 42, 1.8, 0, Math.PI * 2); c.arc(sd * 44, 48, 1.8, 0, Math.PI * 2); c.fill();
+    }
+  } else if (cls === 'archer'){
+    // край капюшона над лицом + перо
+    var hoodG = c.createLinearGradient(-24, -30, 22, -2);
+    hoodG.addColorStop(0, '#6a9150'); hoodG.addColorStop(1, '#3a5a2a');
+    c.fillStyle = hoodG;
+    c.beginPath();
+    c.moveTo(-25, -6); c.quadraticCurveTo(-22, -36, 2, -40);
+    c.quadraticCurveTo(22, -36, 25, -8);
+    c.quadraticCurveTo(0, -22, -25, -6);
+    c.closePath(); c.fill();
+    c.strokeStyle = 'rgba(20,32,12,0.45)'; c.lineWidth = 1.2; c.stroke();
+    // тень капюшона на лбу
+    c.fillStyle = 'rgba(16,26,10,0.35)';
+    c.beginPath(); c.ellipse(0, -14, 21, 9, 0, 0, Math.PI * 2); c.fill();
+    // перо
+    c.strokeStyle = '#d9c58a'; c.lineWidth = 2.2; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(20, -30); c.quadraticCurveTo(36, -44, 40, -62); c.stroke();
+    c.strokeStyle = 'rgba(120,92,40,0.75)'; c.lineWidth = 1.2;
+    for (var f = 0; f < 4; f++){
+      c.beginPath(); c.moveTo(26 + f * 3, -38 - f * 5); c.lineTo(32 + f * 2.4, -34 - f * 5); c.stroke();
+    }
+  }
+  c.restore();  // конец масштабирования
+
+  // ——— затемнение к краю диска (глубина) ———
+  var vg = c.createRadialGradient(cx, cy, rIn * 0.62, cx, cy, rIn);
+  vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(8,5,2,0.55)');
+  c.fillStyle = vg; c.fillRect(0, 0, Sz, Sz);
+
+  // ——— дуга опыта по внутреннему краю диска ———
+  var ax = rIn - 4.2;
+  c.lineCap = 'round';
+  c.strokeStyle = 'rgba(10,6,2,0.78)'; c.lineWidth = 7.4;
+  c.beginPath(); c.arc(cx, cy, ax, -Math.PI * 0.5, Math.PI * 1.5); c.stroke();
+  if (xpPct > 0.001){
+    var ea0 = -Math.PI * 0.5 + Math.PI * 2 * xpPct;
+    c.strokeStyle = 'rgba(40,24,6,0.7)'; c.lineWidth = 7.0;
+    c.beginPath(); c.arc(cx, cy, ax, -Math.PI * 0.5, ea0); c.stroke();
+    var xg = c.createLinearGradient(cx - ax, cy - ax, cx + ax, cy + ax);
+    xg.addColorStop(0, '#fff6cf'); xg.addColorStop(0.5, '#f7ce6c'); xg.addColorStop(1, '#d29a3a');
+    c.strokeStyle = xg; c.lineWidth = 4.6;
+    c.beginPath(); c.arc(cx, cy, ax, -Math.PI * 0.5, ea0); c.stroke();
+    // блик на конце дуги
+    var ea = -Math.PI * 0.5 + Math.PI * 2 * xpPct;
+    c.fillStyle = '#fff6d8';
+    c.beginPath(); c.arc(cx + Math.cos(ea) * ax, cy + Math.sin(ea) * ax, 2.6, 0, Math.PI * 2); c.fill();
+  }
+  c.restore();  // конец клипа
+
+  // ——— золотое кольцо ———
+  var rg = c.createLinearGradient(cx - rOut, cy - rOut, cx + rOut, cy + rOut);
+  rg.addColorStop(0, '#fff2c6'); rg.addColorStop(0.28, '#e7c271'); rg.addColorStop(0.55, '#a9762a');
+  rg.addColorStop(0.8, '#e0b961'); rg.addColorStop(1, '#7b5518');
+  c.strokeStyle = rg; c.lineWidth = 9.5;
+  c.beginPath(); c.arc(cx, cy, (rOut + rIn) / 2, 0, Math.PI * 2); c.stroke();
+  // гравировка по кольцу: тёмные насечки
+  c.strokeStyle = 'rgba(70,44,10,0.34)'; c.lineWidth = 1.2;
+  for (var n = 0; n < 36; n++){
+    var na = n * Math.PI / 18;
+    c.beginPath();
+    c.moveTo(cx + Math.cos(na) * (rIn + 1.5), cy + Math.sin(na) * (rIn + 1.5));
+    c.lineTo(cx + Math.cos(na) * (rOut - 1.5), cy + Math.sin(na) * (rOut - 1.5));
+    c.stroke();
+  }
+  // внешняя и внутренняя обводки
+  c.strokeStyle = 'rgba(30,18,6,0.65)'; c.lineWidth = 1.6;
+  c.beginPath(); c.arc(cx, cy, rOut + 0.6, 0, Math.PI * 2); c.stroke();
+  c.strokeStyle = 'rgba(255,244,206,0.35)'; c.lineWidth = 1.2;
+  c.beginPath(); c.arc(cx, cy, rOut - 5.2, -Math.PI * 0.86, -Math.PI * 0.12); c.stroke();
+  c.beginPath(); c.arc(cx, cy, rIn + 0.2, 0, Math.PI * 2); c.strokeStyle = 'rgba(24,14,4,0.8)'; c.lineWidth = 1.6; c.stroke();
+
+  // ——— значок класса (маленький кружок справа-снизу) ———
+  var ix = cx + R * 0.64, iy = cy + R * 0.56, ir = R * 0.205;
+  c.save();
+  c.beginPath(); c.arc(ix, iy, ir, 0, Math.PI * 2);
+  var ig = c.createLinearGradient(ix, iy - ir, ix, iy + ir);
+  ig.addColorStop(0, '#523818'); ig.addColorStop(1, '#1c1108');
+  c.fillStyle = ig; c.fill();
+  c.strokeStyle = '#d9b25f'; c.lineWidth = Math.max(1.6, R * 0.026); c.stroke();
+  c.translate(ix, iy);
+  var ks = ir / 12;                       // значок рисуем в системе координат ±12
+  c.scale(ks, ks);
+  c.strokeStyle = '#ffe4a8'; c.fillStyle = '#ffe4a8'; c.lineCap = 'round'; c.lineJoin = 'round';
+  if (cls === 'warrior'){                 // меч
+    c.lineWidth = 2.4;
+    c.beginPath(); c.moveTo(-6.5, 7.5); c.lineTo(6, -6.5); c.stroke();
+    c.lineWidth = 2.0;
+    c.beginPath(); c.moveTo(-8.5, 2.2); c.lineTo(-2.2, 8.5); c.stroke();
+    c.beginPath(); c.moveTo(-8, 9); c.lineTo(-9.8, 10.6); c.stroke();
+  } else if (cls === 'tank'){             // щит
+    c.lineWidth = 1.9;
+    c.beginPath(); c.moveTo(0, -8.6); c.lineTo(7.4, -5.6); c.lineTo(7, 1.6);
+    c.quadraticCurveTo(5, 7.4, 0, 9.6); c.quadraticCurveTo(-5, 7.4, -7, 1.6);
+    c.lineTo(-7.4, -5.6); c.closePath(); c.stroke();
+    c.beginPath(); c.moveTo(0, -4.6); c.lineTo(0, 6.6); c.stroke();
+  } else if (cls === 'mage'){             // посох со звездой
+    c.lineWidth = 2.1;
+    c.beginPath(); c.moveTo(-5, 9.6); c.lineTo(2.4, -3.4); c.stroke();
+    drawStar(c, 4, -6.4, 5.6, 2.4, 5, '#ffe4a8');
+  } else {                                // лук со стрелой
+    c.lineWidth = 2.1;
+    c.beginPath(); c.arc(-4.6, 0, 8.4, -Math.PI * 0.42, Math.PI * 0.42); c.stroke();
+    c.lineWidth = 1.3;
+    c.beginPath(); c.moveTo(-0.4, -7.6); c.lineTo(-0.4, 7.6); c.stroke();
+    c.lineWidth = 2.0;
+    c.beginPath(); c.moveTo(-6.6, 0); c.lineTo(8.6, 0); c.stroke();
+    c.beginPath(); c.moveTo(5.4, -3.2); c.lineTo(9.2, 0); c.lineTo(5.4, 3.2); c.stroke();
+  }
+  c.restore();
+
+  // ——— табличка уровня (внизу по центру) ———
+  var plateW = R * 0.62, plateH = R * 0.34, px = cx, py = cy + R * 0.80;
+  c.save();
+  c.beginPath();
+  var rx = px - plateW / 2, ry = py - plateH / 2, rr = plateH * 0.30;
+  c.moveTo(rx + rr, ry); c.lineTo(rx + plateW - rr, ry); c.quadraticCurveTo(rx + plateW, ry, rx + plateW, ry + rr);
+  c.lineTo(rx + plateW, ry + plateH - rr); c.quadraticCurveTo(rx + plateW, ry + plateH, rx + plateW - rr, ry + plateH);
+  c.lineTo(rx + rr, ry + plateH); c.quadraticCurveTo(rx, ry + plateH, rx, ry + plateH - rr);
+  c.lineTo(rx, ry + rr); c.quadraticCurveTo(rx, ry, rx + rr, ry);
+  c.closePath();
+  var pg = c.createLinearGradient(0, ry, 0, ry + plateH);
+  pg.addColorStop(0, 'rgba(60,42,20,0.96)'); pg.addColorStop(1, 'rgba(24,15,6,0.96)');
+  c.fillStyle = pg; c.fill();
+  c.strokeStyle = '#d9b25f'; c.lineWidth = Math.max(1.4, R * 0.022); c.stroke();
+  c.fillStyle = '#ffe6ae';
+  c.font = 'bold ' + Math.round(R * 0.30) + 'px Georgia, serif';
+  c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillText(String(lvl), px, py + 1);
+  c.restore();
+}
+// пятиконечная звезда (для шляпы мага и значка класса)
+function drawStar(c, x, y, rOut, rIn, n, fill){
+  c.beginPath();
+  for (var i = 0; i < n * 2; i++){
+    var a = -Math.PI / 2 + i * Math.PI / n, rr = (i % 2) ? rIn : rOut;
+    var px = x + Math.cos(a) * rr, py = y + Math.sin(a) * rr;
+    if (i === 0) c.moveTo(px, py); else c.lineTo(px, py);
+  }
+  c.closePath(); c.fillStyle = fill; c.fill();
+}
+
 function draw(){
+  try { drawPortrait(); } catch(e){}
   var sig = sceneSig();
   if (!SC_READY || sig !== SC_SIG) sceneBuild();
   var now = Date.now();
@@ -7383,6 +8293,14 @@ function draw(){
     var sg = SC_SEGS[si2];
     if (sg.layer !== undefined){ var LL = SC_LAYERS[sg.layer]; ctx.drawImage(LL.cv, LL.x, LL.y); }
     else { try { sg.fn(now); } catch(e){} }
+  }
+
+  // номер уровня у подошвы каждой постройки
+  for (var bk in S.cells){
+    var bc = S.cells[bk];
+    if (bc.type === 'wall') continue;
+    var bp = bk.split('_');
+    drawLevelBadge(isoX(+bp[0], +bp[1]), isoY(+bp[0], +bp[1]) + TH - 3, bc.level || 1);
   }
 
   // маркеры свободных участков
@@ -7411,12 +8329,12 @@ function draw(){
     if (!canAfford(costFor(cell2.type, cell2.level+1))) continue;
     var mx = isoX(mc,mr), my = isoY(mc,mr) + TH/2;
     var pulse = 0.5 + 0.5*Math.sin(mNow/420 + (mc+mr)*0.7);
-    var my2 = my - 54 - 5*pulse;
-    ctx.globalAlpha = 0.55 + 0.45*pulse;
-    ctx.beginPath(); ctx.arc(mx, my2, 11, 0, Math.PI*2);
-    ctx.fillStyle = 'rgba(40,30,12,0.85)'; ctx.fill();
-    ctx.lineWidth = 1.6; ctx.strokeStyle = '#f0c96a'; ctx.stroke();
-    text2('⬆', mx, my2+5, 14, '#ffd77a', 'center');
+    var my2 = my - 52 - 3*pulse;
+    ctx.globalAlpha = 0.5 + 0.4*pulse;
+    ctx.beginPath(); ctx.arc(mx, my2, 7.5, 0, Math.PI*2);
+    ctx.fillStyle = 'rgba(34,24,10,0.8)'; ctx.fill();
+    ctx.lineWidth = 1.3; ctx.strokeStyle = '#e9c470'; ctx.stroke();
+    text2('⬆', mx, my2+3.5, 10, '#ffdc8e', 'center');
     ctx.globalAlpha = 1;
   }
 
@@ -7734,6 +8652,8 @@ function openTab(t){
   showTab(t);
   panelUnfold();
   panelShow();
+  // вкладка «Карта» — открываем полноценную мировую карту (оверлей)
+  if (t === 'map'){ try { worldMapOpen(); } catch(e){} }
   // панель уезжала за нижний край — подкручиваем её в кадр
   try {
     var rp = document.getElementById('right');
@@ -8901,26 +9821,49 @@ function renderAlliance(body){
   }
   if (S.alliance){
     var box = document.createElement('div');
-    box.innerHTML = '<span class="name">⚜ Ваш альянс: ' + S.alliance + '</span>';
+    var perksTxt = Object.keys(ALLY_PERKS).filter(function(pid){ return allyPerk(pid) > 0; }).map(function(pid){
+      var P = ALLY_PERKS[pid], lv = allyPerk(pid);
+      return P.name + ' ' + ((pid === 'march' || pid === 'build') ? ('−' + Math.round(P.per * lv * 100) + '%') : ('+' + Math.round(P.per * lv * 100) + '%'));
+    }).join(' • ');
+    box.innerHTML = '<span class="name">⚜ Ваш альянс: ' + S.alliance + '</span> <span class="dist">' + (perksTxt || 'умения ещё не изучены') + '</span>';
     body.appendChild(box);
-    var leaveB = document.createElement('button'); leaveB.className='small'; leaveB.textContent = 'Покинуть альянс';
-    leaveB.onclick = allLeave;
-    body.appendChild(leaveB);
-    var list = document.createElement('div'); list.id = 'allylist';
-    body.appendChild(list);
-    drawAllyList(list);
+    var openB = document.createElement('button'); openB.className = 'gold'; openB.textContent = '⚜ Меню альянса: участники и умения';
+    openB.onclick = allyMenuOpen;
+    body.appendChild(openB);
+    var openM = document.createElement('button'); openM.className = 'small'; openM.textContent = '🗺 Карта мира';
+    openM.onclick = worldMapOpen;
+    body.appendChild(openM);
     if (Date.now() - mapCache.allyTs > 5000){
       mapCache.allyTs = Date.now();
-      fetch(S.net.url + '/api/alliance/info?name=' + encodeURIComponent(S.alliance))
+      fetchTO(S.net.url + '/api/alliance/info?name=' + encodeURIComponent(S.alliance) + '&city=' + encodeURIComponent(S.cityName || ''), {}, 15000)
         .then(function(r){ return r.json(); }).then(function(j){
           if (j.error) return;
           mapCache.allies = j;
+          if (j.perks) S.allyPerks = j.perks;
+          if (j.perkProg) S.allyProg = j.perkProg;
           mapCache.allyTs = Date.now();
           if (tab === 'map') refreshMap();
         }).catch(function(){});
     }
     return;
   }
+  // приглашения в альянсы (пока вы не в альянсе)
+  (S.invites || []).forEach(function(iv){
+    var row = document.createElement('div'); row.className = 'mapcity';
+    row.innerHTML = '<span class="name">✉ Вас приглашают в альянс «' + iv.name + '» <span class="dist">от ' + iv.from + '</span></span>';
+    var ab = document.createElement('button'); ab.className = 'small'; ab.textContent = '✔ Принять';
+    ab.onclick = function(){
+      fetchTO(S.net.url + '/api/alliance/accept-invite', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ city: S.cityName || 'Город безымянный', name: iv.name }) }, 25000)
+        .then(function(r){ return r.json(); }).then(function(j){
+          if (j.error){ toast(j.error); return; }
+          S.alliance = j.alliance || iv.name; S.invites = []; log('⚜ Вы вступили в альянс «' + S.alliance + '» по приглашению', 'lgood'); toast('⚜ Вы в альянсе «' + S.alliance + '»');
+          alovState.ts = 0; mapCache.ts = 0; mapCache.allyTs = 0; refreshUI(); save();
+        }).catch(function(){ toast('Сервер недоступен'); });
+    };
+    row.appendChild(ab);
+    body.appendChild(row);
+  });
   var form = document.createElement('div'); form.style.cssText = 'display:flex; gap:6px; flex-wrap:wrap; margin-top:4px';
   var inp = document.createElement('input'); inp.id = 'alname'; inp.maxLength = 20; inp.placeholder = 'Название альянса…';
   inp.style.cssText = 'flex:1; min-width:140px; padding:6px; border-radius:6px; border:1px solid #6b5a3a; background:#2b2317; color:#f0e2c0';
@@ -8931,11 +9874,22 @@ function renderAlliance(body){
     allAction('/api/alliance/create', { name: name }, 'Альянс «' + name + '» создан! Вы — лидер');
   };
   var bJoin = document.createElement('button'); bJoin.className='small'; bJoin.textContent = 'Вступить';
-  bJoin.onclick = function(){
-    var name = (document.getElementById('alname').value || '').trim();
-    if (name.length < 2){ toast('Введите название альянса'); return; }
-    allAction('/api/alliance/join', { name: name }, 'Вы вступили в альянс «' + name + '»');
+  var joinAl = function(name){
+    if (!name || name.length < 2){ toast('Введите название альянса'); return; }
+    fetchTO(S.net.url + '/api/alliance/join', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ city: S.cityName || 'Город безымянный', name: name }) }, 25000)
+      .then(function(r){ return r.json(); }).then(function(j){
+        if (j.error){ toast(j.error); log('⚜ ' + j.error, 'lwarn'); return; }
+        if (j.pending){
+          log('📜 Заявка в альянс «' + j.alliance + '» отправлена — ждёт решения лидера', 'lgold');
+          toast('📜 Заявка отправлена лидеру альянса «' + j.alliance + '»');
+        } else {
+          S.alliance = j.alliance || name; log('⚜ Вы вступили в альянс «' + S.alliance + '»', 'lgood'); toast('⚜ Вы в альянсе «' + S.alliance + '»');
+        }
+        mapCache.ts = 0; mapCache.allyTs = 0; refreshUI(); save();
+      }).catch(function(){ toast('Сервер недоступен'); });
   };
+  bJoin.onclick = function(){ joinAl((document.getElementById('alname').value || '').trim()); };
   form.appendChild(inp); form.appendChild(bCr); form.appendChild(bJoin);
   body.appendChild(form);
   var listWrap = document.createElement('div');
@@ -8947,9 +9901,18 @@ function renderAlliance(body){
     listWrap.appendChild(l);
     (j.alliances || []).forEach(function(a){
       var row = document.createElement('div'); row.className='mapcity';
-      row.innerHTML = '<span class="name">⚜ ' + a.name + '</span><span class="dist">лидер ' + a.leader + ' • ' + a.members + '/50 • сила ~' + a.power + '</span>';
-      var jb = document.createElement('button'); jb.className='small'; jb.textContent = 'Вступить';
-      jb.onclick = function(){ allAction('/api/alliance/join', { name: a.name }, 'Вы вступили в альянс «' + a.name + '»'); };
+      row.innerHTML = '<span class="name">⚜ ' + a.name + ' <span class="dist">' + (a.open ? '🟢 открытый набор' : '📜 приём по заявке') + '</span></span><span class="dist">лидер ' + a.leader + ' • ' + a.members + '/50 • сила ~' + a.power + '</span>';
+      var jb = document.createElement('button'); jb.className='small'; jb.textContent = a.open ? 'Вступить' : '📜 Подать заявку';
+      jb.onclick = function(){
+        fetchTO(S.net.url + '/api/alliance/join', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ city: S.cityName || 'Город безымянный', name: a.name }) }, 25000)
+          .then(function(r){ return r.json(); }).then(function(j){
+            if (j.error){ toast(j.error); log('⚜ ' + j.error, 'lwarn'); return; }
+            if (j.pending){ log('📜 Заявка в альянс «' + a.name + '» отправлена — ждёт решения лидера', 'lgold'); toast('📜 Заявка отправлена лидеру «' + a.name + '»'); }
+            else { S.alliance = j.alliance || a.name; log('⚜ Вы вступили в альянс «' + S.alliance + '»', 'lgood'); toast('⚜ Вы в альянсе «' + S.alliance + '»'); }
+            mapCache.ts = 0; mapCache.allyTs = 0; refreshUI(); save();
+          }).catch(function(){ toast('Сервер недоступен'); });
+      };
       row.appendChild(jb);
       listWrap.appendChild(row);
     });
@@ -8971,6 +9934,541 @@ function allAction(path, payload, okMsg){
 function allLeave(){
   allAction('/api/alliance/leave', {}, 'Вы покинули альянс');
 }
+
+// ==================== МИРОВАЯ КАРТА (оверлей) ====================
+var wmState = { open: false, sel: null, timer: 0, ts: 0, loading: false };
+function wmLoad(force){
+  if (!(S.net && S.net.url)) return;
+  var now = Date.now();
+  if (!force && (wmState.loading || now - wmState.ts < 4000)) return;
+  wmState.loading = true; wmState.ts = now;
+  fetchTO(S.net.url + '/api/map?city=' + encodeURIComponent(S.cityName || ''), {}, 20000)
+    .then(function(r){ return r.json(); })
+    .then(function(j){
+      wmState.loading = false;
+      mapCache.cities = j.cities || [];
+      mapCache.raids = j.raids || [];
+      if (j.world) mapCache.world = j.world;
+      if (j.me){ mapCache.me = j.me; S.myX = j.me.x; S.myY = j.me.y; }
+      mapCache.ts = Date.now();
+      if (wmState.open) wmRender();
+      if (typeof tab !== 'undefined' && tab === 'map') refreshMap();
+    })
+    .catch(function(){ wmState.loading = false; });
+}
+function worldMapOpen(){
+  if (!(S.net && S.net.url)){ toast('Карта мира работает при подключённом сервере'); return; }
+  wmState.open = true;
+  var ov = document.getElementById('wmov');
+  if (ov) ov.classList.add('open');
+  wmRender();
+  wmLoad(true);
+  if (!wmState.timer) wmState.timer = setInterval(function(){ if (wmState.open){ wmLoad(false); wmRender(); } }, 1500);
+}
+function worldMapClose(){
+  wmState.open = false;
+  var ov = document.getElementById('wmov');
+  if (ov) ov.classList.remove('open');
+  if (wmState.timer){ clearInterval(wmState.timer); wmState.timer = 0; }
+}
+function cityAt(x, y){
+  var arr = mapCache.cities || [];
+  for (var i = 0; i < arr.length; i++) if (arr[i].x === x && arr[i].y === y) return arr[i];
+  return null;
+}
+function wmOnClick(ev){
+  var cv = document.getElementById('wmc'); if (!cv) return;
+  var r = cv.getBoundingClientRect();
+  var N = worldCfg().size || 40;
+  var x = Math.floor((ev.clientX - r.left) / r.width * N);
+  var y = Math.floor((ev.clientY - r.top) / r.height * N);
+  if (x < 0 || y < 0 || x >= N || y >= N) return;
+  var ct = cityAt(x, y);
+  wmState.sel = ct ? { type: 'city', city: ct.city } : { type: 'cell', x: x, y: y };
+  wmRender();
+}
+// действие из карточки города на карте: a = atk|coop|scout|reinf
+function wmAct(a, cityEnc){
+  var city = '';
+  try { city = decodeURIComponent(cityEnc); } catch(e){ city = cityEnc; }
+  if (a === 'atk') netAttack(city, false);
+  else if (a === 'coop') netAttack(city, true);
+  else if (a === 'scout') netScout(city);
+  else if (a === 'reinf') openArmyShare(city, 'reinf');
+}
+// ближайшая свободная клетка к точке (учитывает занятые города)
+function wmNearestFree(target){
+  var N = worldCfg().size || 40, best = null, bd = 1e9;
+  var occ = {};
+  (mapCache.cities || []).forEach(function(c){ occ[c.x + '_' + c.y] = 1; });
+  for (var yy = 0; yy < N; yy++) for (var xx = 0; xx < N; xx++){
+    if (occ[xx + '_' + yy]) continue;
+    var dx = xx - target.x, dy = yy - target.y, d = dx * dx + dy * dy;
+    if (d < bd){ bd = d; best = { x: xx, y: yy }; if (d === 0) return best; }
+  }
+  return best;
+}
+// перенести город поближе к самому близкому союзнику
+function wmRelocateNearAllies(){
+  if (!(S.net && S.net.url)) return;
+  if (!S.alliance){ toast('Вы не в альянсе'); return; }
+  var me = myPos(), al = (mapCache.cities || []).filter(function(c){ return c.alliance === S.alliance && !(me && c.x === me.x && c.y === me.y); });
+  if (!al.length){ toast('В альянсе пока нет других городов'); return; }
+  // цель — ближайший союзник (по клеткам); если у нескольких городов совпадают координаты — берём первый
+  var target = al[0];
+  if (me){
+    var bd = 1e9;
+    al.forEach(function(c){ var d = distCells(me, c); if (d < bd){ bd = d; target = c; } });
+  }
+  var spot = wmNearestFree({ x: target.x, y: target.y });
+  if (!spot){ toast('Свободных клеток рядом нет'); return; }
+  if (me && spot.x === me.x && spot.y === me.y){ toast('Вы уже рядом с союзником «' + target.city + '»'); return; }
+  toast('🏰 Переношу город поближе к «' + target.city + '»: клетка (' + spot.x + ', ' + spot.y + ')');
+  netRelocate(spot.x, spot.y);
+}
+function netRelocate(x, y){
+  if (!(S.net && S.net.url)) return;
+  fetchTO(S.net.url + '/api/city/relocate', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ city: S.cityName || 'Город безымянный', x: x, y: y }) }, 25000)
+    .then(function(r){ return r.json(); })
+    .then(function(j){
+      if (j.error){ toast(j.error); log('🏰 ' + j.error, 'lwarn'); wmLoad(true); return; }
+      S.myX = j.x; S.myY = j.y;
+      if (mapCache.me){ mapCache.me.x = j.x; mapCache.me.y = j.y; mapCache.me.moveAt = Date.now(); }
+      log('🏰 Город перенесён на клетку (' + j.x + ', ' + j.y + ')', 'lgood');
+      toast('🏰 Город перенесён на (' + j.x + ', ' + j.y + ')');
+      mapCache.ts = 0;
+      wmLoad(true);
+      refreshUI(); save();
+    }).catch(function(){ toast('Сервер недоступен'); });
+}
+function wmRender(){
+  if (!wmState.open) return;
+  var cv = document.getElementById('wmc'); if (!cv) return;
+  var c = cv.getContext('2d'), SZ = cv.width, N = worldCfg().size || 40, cell = SZ / N;
+  var cities = (mapCache.cities || []);
+  var me = cityPos(S.cityName || '');
+  var now = Date.now();
+  c.clearRect(0, 0, SZ, SZ);
+  c.fillStyle = '#1a2412'; c.fillRect(0, 0, SZ, SZ);
+  // пятна местности
+  for (var i = 0; i < 90; i++){
+    var px = hash2(i, 3, 7) * SZ, py = hash2(i, 5, 11) * SZ, rr = (18 + hash2(i, 7, 13) * 70) * (SZ / 800);
+    c.fillStyle = hash2(i, 11, 17) < 0.5 ? 'rgba(150,180,100,0.06)' : 'rgba(8,18,5,0.12)';
+    c.beginPath(); c.ellipse(px, py, rr, rr * 0.62, hash2(i, 13, 19) * 3, 0, Math.PI * 2); c.fill();
+  }
+  // сетка и линейка
+  for (var g = 0; g <= N; g++){
+    c.strokeStyle = (g % 5 === 0) ? 'rgba(214,186,120,0.20)' : 'rgba(214,186,120,0.06)';
+    c.lineWidth = (g % 5 === 0) ? 1.2 : 1;
+    c.beginPath(); c.moveTo(g * cell + 0.5, 0); c.lineTo(g * cell + 0.5, SZ); c.stroke();
+    c.beginPath(); c.moveTo(0, g * cell + 0.5); c.lineTo(SZ, g * cell + 0.5); c.stroke();
+  }
+  c.fillStyle = 'rgba(230,214,170,0.55)'; c.font = 'bold 10px Georgia, serif'; c.textAlign = 'left'; c.textBaseline = 'top';
+  for (var lab = 0; lab < N; lab += 5){ c.fillText(String(lab), lab * cell + 3, 2); c.fillText(String(lab), 2, lab * cell + 3); }
+  // «владения»: мягкие пятна вокруг городов альянса (и своё — золотистое)
+  if (S.alliance && me){
+    cities.forEach(function(ct){
+      if (ct.alliance !== S.alliance) return;
+      var px = (ct.x + 0.5) * cell, py = (ct.y + 0.5) * cell, rr = cell * 5.2;
+      var g2 = c.createRadialGradient(px, py, rr * 0.15, px, py, rr);
+      g2.addColorStop(0, 'rgba(126,180,224,0.16)'); g2.addColorStop(1, 'rgba(126,180,224,0)');
+      c.fillStyle = g2; c.beginPath(); c.arc(px, py, rr, 0, Math.PI * 2); c.fill();
+    });
+  }
+  // выбранная клетка
+  if (wmState.sel && wmState.sel.type === 'cell'){
+    c.fillStyle = 'rgba(255,214,122,0.16)'; c.fillRect(wmState.sel.x * cell, wmState.sel.y * cell, cell, cell);
+    c.strokeStyle = 'rgba(255,220,140,0.85)'; c.lineWidth = 2;
+    c.strokeRect(wmState.sel.x * cell + 1, wmState.sel.y * cell + 1, cell - 2, cell - 2);
+  }
+  // линии к союзникам и к выбранному городу
+  if (me){
+    var mx = (me.x + 0.5) * cell, my = (me.y + 0.5) * cell;
+    cities.forEach(function(ct){
+      if (ct === me || !(S.alliance && ct.alliance === S.alliance)) return;
+      var ex = (ct.x + 0.5) * cell, ey = (ct.y + 0.5) * cell;
+      c.strokeStyle = 'rgba(126,180,224,0.34)'; c.setLineDash([4, 4]); c.lineWidth = 1.4;
+      c.beginPath(); c.moveTo(mx, my); c.lineTo(ex, ey); c.stroke(); c.setLineDash([]);
+      var dc = distCells(me, ct);
+      c.fillStyle = 'rgba(196,220,246,0.9)'; c.font = 'bold 10px Georgia, serif'; c.textAlign = 'center'; c.textBaseline = 'bottom';
+      c.fillText(dc + ' кл.', (mx + ex) / 2, (my + ey) / 2 - 5);
+    });
+    if (wmState.sel && wmState.sel.type === 'city'){
+      var st = cityPos(wmState.sel.city);
+      if (st && st !== me){
+        var sx = (st.x + 0.5) * cell, sy = (st.y + 0.5) * cell;
+        c.strokeStyle = 'rgba(255,220,140,0.7)'; c.setLineDash([6, 4]); c.lineWidth = 1.8;
+        c.beginPath(); c.moveTo(mx, my); c.lineTo(sx, sy); c.stroke(); c.setLineDash([]);
+        var dc2 = distCells(me, st);
+        c.fillStyle = '#ffe9a8'; c.font = 'bold 11px Georgia, serif'; c.textAlign = 'center'; c.textBaseline = 'bottom';
+        c.fillText(dc2 + ' кл. • ~' + fmtMins(marchMsByCells(dc2)), (mx + sx) / 2, (my + sy) / 2 - 5);
+      }
+    }
+  }
+  // штурмы — пульсирующее кольцо
+  (mapCache.raids || []).forEach(function(r){
+    var t = cityPos(r.target); if (!t) return;
+    var px = (t.x + 0.5) * cell, py = (t.y + 0.5) * cell;
+    var pulse = 0.5 + 0.5 * Math.sin(now / 300);
+    c.strokeStyle = 'rgba(230,90,70,' + (0.45 + 0.45 * pulse) + ')'; c.lineWidth = 2.2;
+    c.beginPath(); c.arc(px, py, 11 + pulse * 4, 0, Math.PI * 2); c.stroke();
+  });
+  // города (с разведением совпадающих клеток)
+  var used = {};
+  cities.forEach(function(ct){
+    var key = ct.x + '_' + ct.y;
+    var k2 = used[key] = (used[key] || 0) + 1;
+    var offx = k2 > 1 ? (k2 - 1) * 6 : 0;
+    var px = (ct.x + 0.5) * cell + offx, py = (ct.y + 0.5) * cell - (k2 > 1 ? offx * 0.5 : 0);
+    var isMe = me && ct === me;
+    var isAlly = S.alliance && ct.alliance === S.alliance;
+    var shielded = (ct.shieldUntil || 0) > now;
+    var selHere = wmState.sel && wmState.sel.type === 'city' && wmState.sel.city === ct.city;
+    if (isMe){ c.fillStyle = 'rgba(255,214,122,0.22)'; c.beginPath(); c.arc(px, py, 15, 0, Math.PI * 2); c.fill(); }
+    else if (isAlly){ c.fillStyle = 'rgba(126,180,224,0.16)'; c.beginPath(); c.arc(px, py, 12, 0, Math.PI * 2); c.fill(); }
+    if (selHere){ c.strokeStyle = 'rgba(255,232,170,0.9)'; c.lineWidth = 2; c.beginPath(); c.arc(px, py, (isMe ? 12 : 10), 0, Math.PI * 2); c.stroke(); }
+    var rad = isMe ? 8 : 6.4;
+    c.beginPath(); c.arc(px, py, rad, 0, Math.PI * 2);
+    c.fillStyle = isMe ? '#ffd67a' : (isAlly ? '#8ec4ec' : '#d9846a'); c.fill();
+    c.lineWidth = 1.6; c.strokeStyle = isMe ? '#5a3d10' : 'rgba(16,10,5,0.9)'; c.stroke();
+    if (shielded){ c.strokeStyle = 'rgba(120,220,255,0.9)'; c.lineWidth = 1.4; c.beginPath(); c.arc(px, py, rad + 3.4, 0, Math.PI * 2); c.stroke(); }
+    if (isMe || isAlly || selHere){
+      c.font = 'bold 11px Georgia, serif'; c.textAlign = 'center'; c.textBaseline = 'bottom';
+      c.lineWidth = 3; c.strokeStyle = 'rgba(10,8,4,0.88)';
+      c.strokeText(ct.city, px, py - rad - 3);
+      c.fillStyle = isMe ? '#ffe9a8' : (isAlly ? '#cfe6ff' : '#f2c7b4');
+      c.fillText(ct.city, px, py - rad - 3);
+    }
+  });
+  c.textAlign = 'right'; c.textBaseline = 'bottom'; c.font = 'bold 10px Georgia, serif';
+  c.fillStyle = 'rgba(230,214,170,0.5)';
+  c.fillText('мир ' + N + '×' + N + ' • 1 клетка = ' + (worldCfg().secPerCell || 20) + ' с пути', SZ - 6, SZ - 4);
+  wmRenderSide();
+}
+function wmRenderSide(){
+  var side = document.getElementById('wm-side'); if (!side) return;
+  var me = cityPos(S.cityName || '');
+  var myMv = mapCache.me || {};
+  var sub = document.getElementById('wm-sub');
+  if (sub) sub.textContent = 'клеток: ' + ((worldCfg().size || 40) + '×' + (worldCfg().size || 40)) + ' • 1 клетка = ' + (worldCfg().secPerCell || 20) + ' с пути • городов на карте: ' + (mapCache.cities || []).length;
+  var h = '';
+  var ct = (wmState.sel && wmState.sel.type === 'city') ? cityPos(wmState.sel.city) : null;
+  if (ct){
+    var isMe = me && ct === me;
+    var isAlly = !!(S.alliance && ct.alliance === S.alliance);
+    var cells = (me && !isMe) ? distCells(me, ct) : null;
+    var shielded = (ct.shieldUntil || 0) > Date.now();
+    h += '<div class="wm-card"><h4>' + (isMe ? '🏰 Ваш город' : '🏰 ' + ct.city) + (ct.alliance ? ' <span style="color:#c8a44d">⚜' + ct.alliance + '</span>' : '') + '</h4>';
+    h += 'Клетка: <b>(' + ct.x + ', ' + ct.y + ')</b><br>';
+    h += 'Герой ур.' + (ct.heroLvl || 1) + ((ct.lastSeen && Date.now() - ct.lastSeen < 5*60000) ? ' • <span style="color:#8fd67a">🟢 онлайн</span>' : '') + '<br>';
+    if (cells){
+      var ms = marchMsByCells(cells);
+      h += 'Поход до него: <b>' + cells + ' кл.</b> ≈ ' + fmtMins(ms) + (allyPerk('march') ? ' (учтено −' + Math.round(allyBonus('march') * 100) + '% за умение)' : '') + '<br>';
+    }
+    if (!isMe){
+      if (ct.armyPower !== null && ct.armyPower !== undefined) h += 'Гарнизон ~' + ct.armyPower + ' • стены ур.' + ct.wall + '<br>';
+      else h += '<span style="color:#9c8657">Гарнизон и стены неизвестны — нужна разведка</span><br>';
+    }
+    if (shielded) h += '🛡 Щит до ' + new Date(ct.shieldUntil).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) + '<br>';
+    h += '<div class="rowb">';
+    if (isMe) h += '<span class="muted">Кликните по свободной клетке слева, чтобы перенести город.</span>';
+    else if (isAlly){
+      h += '<button class="small" onclick="__wm.act(\'reinf\',\'' + encodeURIComponent(ct.city) + '\')">⚜ Подкрепить</button>';
+      h += '<button class="small" onclick="__wm.act(\'scout\',\'' + encodeURIComponent(ct.city) + '\')">🕵 Разведать</button>';
+    } else {
+      if (!shielded){
+        h += '<button class="small" onclick="__wm.act(\'atk\',\'' + encodeURIComponent(ct.city) + '\')">⚔ Набег</button>';
+        h += '<button class="small" onclick="__wm.act(\'coop\',\'' + encodeURIComponent(ct.city) + '\')">⚔ Штурм ×5</button>';
+      }
+      h += '<button class="small" onclick="__wm.act(\'scout\',\'' + encodeURIComponent(ct.city) + '\')">🕵 Разведать</button>';
+    }
+    h += '</div></div>';
+  } else if (wmState.sel && wmState.sel.type === 'cell'){
+    var x = wmState.sel.x, y = wmState.sel.y;
+    h += '<div class="wm-card"><h4>📍 Клетка (' + x + ', ' + y + ')</h4>';
+    if (me){
+      var dc = distCells(me, { x: x, y: y });
+      h += 'Ваш город: (' + me.x + ', ' + me.y + ') — ' + dc + ' кл.<br>';
+    }
+    var al = (mapCache.cities || []).filter(function(c2){ return S.alliance && c2.alliance === S.alliance; });
+    if (al.length){
+      h += '<div class="wm-legend">До городов альянса: ' + al.slice(0, 10).map(function(c2){
+        return c2.city + ' — ' + distCells({ x: x, y: y }, c2) + ' кл.';
+      }).join('; ') + (al.length > 10 ? ' …' : '') + '</div>';
+    }
+    var cdLeft = ((myMv.moveCd || 0) - (Date.now() - (myMv.moveAt || 0)));
+    if (cdLeft > 0) h += '<div style="color:#e8a8a8; margin-top:4px">Перенос будет доступен через ' + fmtMins(cdLeft) + '</div>';
+    h += '<div class="rowb"><button class="' + (cdLeft > 0 ? 'small' : 'gold') + '" ' + (cdLeft > 0 ? 'disabled' : '') + ' onclick="__wm.reloc(' + x + ',' + y + ')">🏰 Перенести город сюда</button></div>';
+    h += '<div class="wm-legend" style="margin-top:6px">Перенос — раз в 10 минут, клетка должна быть свободна, нельзя во время похода армии, подкрепления или набега на ваш город.</div></div>';
+  } else {
+    h += '<div class="wm-card"><h4>🗺 Как пользоваться картой</h4>Кликните по городу — справа появятся действия (набег, штурм, разведка, подкрепление). Кликните по свободной клетке — можно перенести туда свой город.<br>Города альянса соединены пунктиром с расстоянием в клетках: чем ближе союзники, тем быстрее идут подкрепления и совместные штурмы.<br>Время похода армии — <b>' + (worldCfg().secPerCell || 20) + ' с за клетку</b>: чем дальше цель, тем дольше идёт войско.</div>';
+  }
+  // альянс
+  if (S.alliance){
+    var plist = Object.keys(ALLY_PERKS).filter(function(pid){ return allyPerk(pid) > 0; }).map(function(pid){
+      var P = ALLY_PERKS[pid], lv = allyPerk(pid);
+      return P.name + ' ' + ((pid === 'march' || pid === 'build') ? ('−' + Math.round(P.per * lv * 100) + '%') : ('+' + Math.round(P.per * lv * 100) + '%'));
+    }).join(' • ');
+    h += '<div class="wm-card"><h4>⚜ Альянс «' + S.alliance + '»</h4>' + (plist || '<span class="muted">Умения ещё не изучены</span>') +
+         '<div class="rowb"><button class="gold" onclick="__wm.ally()">⚜ Меню альянса</button>' +
+         '<button class="small" onclick="__wm.near()" title="Перенести город на свободную клетку рядом с ближайшим союзником">📍 К союзникам</button></div></div>';
+  } else {
+    h += '<div class="wm-card"><h4>⚜ Альянс</h4>Вы не в альянсе. Закройте карту кнопкой «📋 Список» и создайте альянс или вступите в существующий в разделе «Альянс» вкладки «Карта».</div>';
+  }
+  h += '<div class="wm-card"><h4>Обозначения</h4><div class="wm-legend"><span style="color:#ffd67a">●</span> ваш город • <span style="color:#8ec4ec">●</span> города альянса • <span style="color:#d9846a">●</span> чужие города • голубое кольцо — щит • красное кольцо — идёт штурм • пунктир — расстояния до союзников</div></div>';
+  side.innerHTML = h;
+}
+
+// ==================== МЕНЮ АЛЬЯНСА (участники, умения, заявки, приглашения) ====================
+var alovState = { open: false, info: null, ts: 0, loading: false, err: '', batch: 1 };
+function allyMenuOpen(){
+  if (!(S.net && S.net.url)){ toast('Альянсы работают при подключённом сервере'); return; }
+  if (!S.alliance){ toast('Вы не в альянсе — создайте его в разделе «Альянс» вкладки «Карта»'); return; }
+  alovState.open = true;
+  var ov = document.getElementById('alov');
+  if (ov) ov.classList.add('open');
+  alovLoad(true);
+}
+function allyMenuClose(){
+  alovState.open = false;
+  var ov = document.getElementById('alov');
+  if (ov) ov.classList.remove('open');
+}
+function alovLoad(force){
+  if (!(S.net && S.net.url) || !S.alliance) return;
+  var now = Date.now();
+  if (!force && (alovState.loading || now - alovState.ts < 3000)) return;
+  alovState.loading = true; alovState.ts = now;
+  fetchTO(S.net.url + '/api/alliance/info?name=' + encodeURIComponent(S.alliance) + '&city=' + encodeURIComponent(S.cityName || ''), {}, 15000)
+    .then(function(r){ return r.json(); })
+    .then(function(j){
+      alovState.loading = false;
+      if (j.error){ alovState.err = j.error; alovRender(); return; }
+      alovState.err = '';
+      alovState.info = j;
+      if (j.perks) S.allyPerks = j.perks;
+      if (j.perkProg) S.allyProg = j.perkProg;
+      alovRender();
+      if (wmState.open) wmRenderSide();
+    })
+    .catch(function(){ alovState.loading = false; alovRender(); });
+}
+function alovRender(){
+  if (!alovState.open) return;
+  var info = alovState.info;
+  var title = document.getElementById('alov-title'), sub = document.getElementById('alov-sub');
+  var main = document.getElementById('alov-main'), side = document.getElementById('alov-side');
+  if (title) title.textContent = '⚜ Альянс «' + (S.alliance || '') + '»';
+  if (!info){
+    main.innerHTML = '<div class="wm-card">' + (alovState.err ? ('Ошибка: ' + alovState.err) : 'Загрузка…') + '</div>';
+    side.innerHTML = '';
+    return;
+  }
+  if (sub) sub.textContent = 'участников ' + info.total + '/50 • сила ~' + info.power + ' • лидер: ' + info.leader +
+    ' • набор: ' + (info.open ? 'открыт' : 'по заявке') + (info.isLeader ? ' • вы — лидер' : '');
+  var h = '';
+  // ——— умения: уровни из вложений ———
+  h += '<div class="wm-card"><h4>🌟 Умения альянса</h4>Каждый уровень дробится на вложения: <b>ур.1 — 50 вложений</b>, ур.2 — 60, ур.3 — 70… ур.10 — 140 (всего 950 на умение). Любой участник вкладывается <b>ресурсами, кристаллами или дукатами</b> на выбор — бонус получает весь альянс. Цена вложения растёт с уровнем.' +
+       '<div class="rowb" style="align-items:center">Вложений за раз: ' +
+       [1, 5, 10].map(function(n){ return '<button class="small' + (alovState.batch === n ? ' gold' : '') + '" data-batch="' + n + '">×' + n + '</button>'; }).join('') + '</div></div>';
+  Object.keys(ALLY_PERKS).forEach(function(pid){
+    var P = ALLY_PERKS[pid], st = allyProg(pid), max = st.lvl >= ALLY_PERK_MAX;
+    var isCut = (pid === 'march' || pid === 'build');
+    var cur = st.lvl > 0 ? (isCut ? '−' + Math.round(P.per * st.lvl * 100) + '%' : '+' + Math.round(P.per * st.lvl * 100) + '%') : '';
+    var nxt = !max ? (isCut ? '−' + Math.round(P.per * (st.lvl + 1) * 100) + '%' : '+' + Math.round(P.per * (st.lvl + 1) * 100) + '%') : '';
+    var pips = '';
+    for (var i = 0; i < ALLY_PERK_MAX; i++) pips += '<i class="' + (i < st.lvl ? 'on' : '') + '"></i>';
+    var pct = max ? 100 : Math.max(0, Math.min(100, Math.round(100 * st.prog / st.need)));
+    h += '<div class="perk-row">' +
+         '<div style="flex:1 1 100%; display:flex; align-items:center; gap:8px; flex-wrap:wrap">' +
+           '<span class="pname">' + P.name + ' <span style="opacity:.75">ур.' + st.lvl + '/' + ALLY_PERK_MAX + '</span></span>' +
+           '<span class="perk-pips">' + pips + '</span>' +
+           '<span class="pdesc">' + P.desc + (cur ? ' • сейчас ' + cur : '') + (nxt ? ' → ' + nxt : '') + '</span>' +
+         '</div>' +
+         '<div style="flex:1 1 100%">' + (max ? '<span class="muted">максимальный уровень</span>' :
+           '<div class="perk-bar"><div style="width:' + pct + '%"></div><span>' + st.prog + ' / ' + st.need + ' вложений' + (st.prog >= st.need ? ' — ещё 1 и новый уровень!' : '') + '</span></div>') + '</div>';
+    if (!max){
+      // количество вложений за клик: не больше, чем осталось до уровня (цена фиксируется по уровню)
+      var cnt = Math.max(1, Math.min(alovState.batch, st.need - st.prog));
+      var uc = allyContribCost(st.lvl, 'res'), rc = { wood: uc.wood * cnt, stone: uc.stone * cnt, food: uc.food * cnt, gold: uc.gold * cnt };
+      var gc = allyContribCost(st.lvl, 'gems') * cnt, dc = allyContribCost(st.lvl, 'ducats') * cnt;
+      var canRes = (S.res.wood >= rc.wood && S.res.stone >= rc.stone && S.res.food >= rc.food && S.res.gold >= rc.gold);
+      var canGems = (S.gems || 0) >= gc, canDuc = (S.dukats || 0) >= dc;
+      h += '<span class="perk-btns">' +
+        '<button data-perk="' + pid + '" data-pay="res" data-cnt="' + cnt + '" ' + (canRes ? '' : 'disabled') + ' title="Вложить ресурсами">🪵 ' + rc.wood + ' 🪨 ' + rc.stone + ' 🌾 ' + rc.food + ' 💰 ' + rc.gold + '</button>' +
+        '<button data-perk="' + pid + '" data-pay="gems" data-cnt="' + cnt + '" ' + (canGems ? '' : 'disabled') + ' title="Вложить кристаллами">' + gc + ' 💎</button>' +
+        '<button data-perk="' + pid + '" data-pay="ducats" data-cnt="' + cnt + '" ' + (canDuc ? '' : 'disabled') + ' title="Вложить дукатами">' + dc + ' 🪙</button>' +
+        '<span class="muted" style="align-self:center">×' + cnt + (cnt < alovState.batch ? ' (до уровня)' : '') + '</span>' +
+        '</span>';
+    }
+    h += '</div>';
+  });
+  // ——— заявки на вступление ———
+  var reqs = info.requests || [];
+  if (reqs.length){
+    h += '<div class="wm-card"><h4>📜 Заявки на вступление (' + reqs.length + ')</h4>';
+    reqs.forEach(function(rq){
+      var enc = encodeURIComponent(rq.city);
+      h += '<div class="mem-row"><span class="mname">' + rq.city + '</span><span class="mmeta">герой ' + rq.heroLvl + ' • армия ~' + rq.armyPower + '</span>' +
+           (info.isLeader ? '<button class="small" data-acc="' + enc + '">✔ Принять</button><button class="small" data-rej="' + enc + '">✕</button>' :
+             '<span class="muted">ждёт лидера</span>') + '</div>';
+    });
+    h += '</div>';
+  }
+  // ——— сводка ———
+  var sum = Object.keys(ALLY_PERKS).map(function(pid){
+    var lv = allyPerk(pid); if (!lv) return '';
+    var P = ALLY_PERKS[pid];
+    return P.name + ' — ' + ((pid === 'march' || pid === 'build') ? ('−' + Math.round(P.per * lv * 100) + '%') : ('+' + Math.round(P.per * lv * 100) + '%'));
+  }).filter(Boolean).join(' • ');
+  h += '<div class="wm-card"><h4>Ваши бонусы сейчас</h4>' + (sum || '<span class="muted">Пока ни одного умения не изучено — начните с «Скорости похода» или «Добычи города».</span>') +
+       '<div class="muted" style="margin-top:4px">Эти же бонусы учитывает сервер (добыча, стройка, бой).</div>' +
+       '<div class="rowb"><button class="gold" onclick="__wm.map()">🗺 Карта мира</button><button class="small" id="alov-leave">Покинуть альянс</button></div></div>';
+  // ——— управление (лидер) ———
+  if (info.isLeader){
+    h += '<div class="wm-card"><h4>⚙ Управление альянсом</h4>Набор сейчас: <b>' + (info.open ? 'открыт — любой может вступить сразу' : 'по заявке — решает лидер') + '</b>' +
+         '<div class="rowb"><button class="small" data-setopen="1" ' + (info.open ? 'disabled' : '') + '>Открыть свободный набор</button>' +
+         '<button class="small" data-setopen="0" ' + (info.open ? '' : 'disabled') + '>Только по заявке</button></div>' +
+         '<div class="wm-legend" style="margin-top:6px">Исключать участников можно кнопкой «✖» в списке справа.</div></div>';
+  }
+  // ——— приглашение ———
+  h += '<div class="wm-card"><h4>✉ Пригласить город</h4>' +
+       '<div style="display:flex; gap:6px; flex-wrap:wrap"><input id="alinv" maxlength="20" placeholder="Название города…" style="flex:1; min-width:130px; padding:6px; border-radius:6px; border:1px solid #6b5a3a; background:#2b2317; color:#f0e2c0">' +
+       '<button class="small" id="al-inv-btn">Пригласить</button></div>' +
+       '<div class="wm-legend" style="margin-top:6px">Приглашённый увидит приглашение в разделе «Альянс» вкладки «Карта» и сможет принять его в один клик.</div></div>';
+  main.innerHTML = h;
+  main.querySelectorAll('button[data-perk]').forEach(function(b){
+    b.onclick = function(){ netAllyUpgrade(b.getAttribute('data-perk'), b.getAttribute('data-pay'), Number(b.getAttribute('data-cnt')) || 1); };
+  });
+  main.querySelectorAll('button[data-batch]').forEach(function(b){
+    b.onclick = function(){ alovState.batch = Number(b.getAttribute('data-batch')) || 1; alovRender(); };
+  });
+  main.querySelectorAll('button[data-acc]').forEach(function(b){
+    b.onclick = function(){ alPost('/api/alliance/accept', { reqCity: decodeURIComponent(b.getAttribute('data-acc')) }, '✔ Принят в альянс', 'Принят'); };
+  });
+  main.querySelectorAll('button[data-rej]').forEach(function(b){
+    b.onclick = function(){ alPost('/api/alliance/reject', { reqCity: decodeURIComponent(b.getAttribute('data-rej')) }, '✕ Заявка отклонена', 'Отклонено'); };
+  });
+  main.querySelectorAll('button[data-setopen]').forEach(function(b){
+    b.onclick = function(){ alPost('/api/alliance/set-open', { open: b.getAttribute('data-setopen') === '1' }, '⚙ Настройки набора сохранены', 'Набор изменён'); };
+  });
+  var lv = document.getElementById('alov-leave');
+  if (lv) lv.onclick = function(){ allyMenuClose(); allLeave(); };
+  var invB = document.getElementById('al-inv-btn');
+  if (invB) invB.onclick = function(){
+    var inp = document.getElementById('alinv');
+    var city = inp ? String(inp.value || '').trim() : '';
+    if (city.length < 2){ toast('Введите название города'); return; }
+    alPost('/api/alliance/invite', { target: city }, '✉ Приглашение отправлено «' + city + '»', 'Приглашение отправлено');
+  };
+  // ——— участники ———
+  var me = cityPos(S.cityName || '');
+  var ms = '<div class="wm-card"><h4>👥 Участники (' + info.total + '/50)</h4>';
+  (info.members || []).forEach(function(m){
+    var online = (Date.now() - (m.lastSeen || 0)) < 5 * 60000;
+    var isMe = String(m.city).toLowerCase() === String(S.cityName || '').toLowerCase();
+    var dc = (me && !isMe) ? distCells(me, m) : null;
+    ms += '<div class="mem-row"><span class="mname">' + (m.leader ? '👑 ' : '') + m.city + (isMe ? ' <span class="muted">(вы)</span>' : '') + (online ? ' <span style="color:#8fd67a">🟢</span>' : '') + '</span>' +
+          '<span class="mmeta">герой ' + (m.heroLvl || 1) + ' • ~' + (m.armyPower || 0) + ' • (' + m.x + ',' + m.y + ')' + (dc ? ' • ' + dc + ' кл.' : '') + ' • вложений: ' + (m.contrib || 0) + '</span>';
+    if (!isMe){
+      ms += '<button class="small" data-near="' + m.x + ',' + m.y + '" title="Перенести свой город на свободную клетку рядом с этим участником">📍</button>';
+    }
+    if (info.isLeader && !isMe) ms += '<button class="small" data-kick="' + encodeURIComponent(m.city) + '" title="Исключить из альянса">✖</button>';
+    ms += '</div>';
+  });
+  ms += '<div class="wm-legend" style="margin-top:6px">«N кл.» — расстояние до вашего города; поход армии: ' + (worldCfg().secPerCell || 20) + ' с за клетку' +
+        (allyPerk('march') ? ', с умением «Скорость похода» −' + Math.round(allyBonus('march') * 100) + '%' : '') +
+        '. «вложений» — личный счёт вложений в умения альянса. 📍 — перенести город поближе к участнику.</div></div>';
+  side.innerHTML = ms;
+  side.querySelectorAll('button[data-near]').forEach(function(b){
+    b.onclick = function(){
+      var pr = String(b.getAttribute('data-near')).split(',');
+      var target = { x: Number(pr[0]) || 0, y: Number(pr[1]) || 0 };
+      var spot = wmNearestFree(target);
+      if (!spot){ toast('Рядом нет свободной клетки'); return; }
+      allyMenuClose();
+      toast('🏰 Переношу город поближе к (' + target.x + ', ' + target.y + '): клетка (' + spot.x + ', ' + spot.y + ')');
+      netRelocate(spot.x, spot.y);
+    };
+  });
+  side.querySelectorAll('button[data-kick]').forEach(function(b){
+    b.onclick = function(){
+      var city = decodeURIComponent(b.getAttribute('data-kick'));
+      if (!confirm('Исключить «' + city + '» из альянса?')) return;
+      alPost('/api/alliance/kick', { target: city }, '✖ «' + city + '» исключён из альянса', 'Участник исключён');
+    };
+  });
+}
+// общий вызов «действие с альянсом» (принять/отклонить/исключить/набор/пригласить)
+function alPost(path, payload, logMsg, toastMsg){
+  if (!(S.net && S.net.url)) return;
+  fetchTO(S.net.url + path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(Object.assign({ city: S.cityName || 'Город безымянный' }, payload)) }, 25000)
+    .then(function(r){ return r.json(); })
+    .then(function(j){
+      if (j.error){ toast(j.error); log('⚜ ' + j.error, 'lwarn'); return; }
+      log('⚜ ' + logMsg, 'lgood'); toast('⚜ ' + toastMsg);
+      alovLoad(true);
+      mapCache.ts = 0; mapCache.allyTs = 0;
+      if (wmState.open) wmLoad(true);
+      if (typeof tab !== 'undefined' && tab === 'map') refreshMap(true);
+    }).catch(function(){ toast('Сервер недоступен'); });
+}
+function netAllyUpgrade(perk, pay, count){
+  if (!(S.net && S.net.url)) return;
+  count = Math.max(1, Math.min(10, count || 1));
+  fetchTO(S.net.url + '/api/alliance/upgrade', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ city: S.cityName || 'Город безымянный', perk: perk, pay: pay, count: count }) }, 30000)
+    .then(function(r){ return r.json(); })
+    .then(function(j){
+      if (j.error){ toast(j.error); log('⚜ ' + j.error, 'lwarn'); return; }
+      if (j.perks) S.allyPerks = j.perks;
+      if (j.perkProg) S.allyProg = j.perkProg;
+      if (j.gems !== undefined && pay === 'gems') S.gems = j.gems;
+      if (j.ducats !== undefined && pay === 'ducats') S.dukats = j.ducats;
+      if (pay === 'res' && j.cost && typeof j.cost === 'object'){
+        for (var kk in j.cost) if (S.res[kk] !== undefined) S.res[kk] = Math.max(0, S.res[kk] - j.cost[kk]);
+      }
+      var P = ALLY_PERKS[perk] || { name: perk };
+      if (j.levelUps > 0){
+        log('⚜ Альянс «' + S.alliance + '»: умение «' + P.name + '» → ур.' + j.lvl + '/' + ALLY_PERK_MAX + '!', 'lgood');
+        toast('⚜ ' + P.name + ' → уровень ' + j.lvl);
+        try { SND && SND.done && SND.done(); } catch(e){}
+      } else {
+        toast('⚜ +' + j.count + ' влож. в «' + P.name + '» (' + j.prog + '/' + j.need + ')');
+      }
+      refreshUI(); save();
+      alovLoad(true);
+      mapCache.ts = 0;
+      if (wmState.open) wmLoad(true);
+    }).catch(function(){ toast('Сервер недоступен'); });
+}
+// мост для inline-обработчиков (код игры живёт в замыкании, снаружи функций не видно)
+try {
+  window.__wm = {
+    act: function(a, c){ wmAct(a, c); },
+    reloc: function(x, y){ netRelocate(x, y); },
+    ally: function(){ allyMenuOpen(); },
+    map: function(){ worldMapOpen(); },
+    near: function(){ wmRelocateNearAllies(); }
+  };
+} catch(e){}
+// привязка обработчиков оверлеев
+(function(){
+  try {
+    var c1 = document.getElementById('wm-close'); if (c1) c1.onclick = worldMapClose;
+    var c2 = document.getElementById('alov-close'); if (c2) c2.onclick = allyMenuClose;
+    var wmc = document.getElementById('wmc'); if (wmc) wmc.addEventListener('click', wmOnClick);
+    var wl = document.getElementById('wm-list');
+    if (wl) wl.onclick = function(){ worldMapClose(); var t = document.getElementById('tab-map'); if (t) { try { t.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch(e){} } };
+    ['wmov', 'alov'].forEach(function(id){
+      var el = document.getElementById(id);
+      if (el) el.addEventListener('click', function(ev){ if (ev.target === el){ if (id === 'wmov') worldMapClose(); else allyMenuClose(); } });
+    });
+  } catch(e){}
+})();
+
 // ==================== ГЛОБАЛЬНАЯ КАРТА И PvP ====================
 // Кэш сетевых данных карты: не дёргаем сервер чаще раза в 5 секунд,
 // и не перерисовываем панель, если данные не изменились (иначе мигает и теряются клики)
@@ -9064,7 +10562,7 @@ function drawServerCities(box){
     box.appendChild(row);
   });
   var note = document.createElement('div'); note.className='muted'; note.style.cssText='font-size:11.5px; margin-top:6px';
-  note.innerHTML = '🕵 Разведка: сила гарнизона и стены чужого города видны только после удачной разведки (лагерь разведчиков разведчика должен быть не ниже, чем у цели), сведения живут 30 минут. ⚔ Набег: войско идёт до цели ~1 минуту — цель получает оповещение и успевает подготовиться (щит уже не спасает от вышедшего войска). При прибытии откроется штурм: сила армии вашего города против обороны цели (+5% за каждый уровень оборонительных башен). Победа — 20% золота и провизии цели, исход боя и награбленное видны всем в чате. 🛡 Щит защищает город от набегов (дропается из подземелий и выживания, 24-часовой — за 💎). На союзников по альянсу нападать нельзя.';
+  note.innerHTML = '🕵 Разведка: сила гарнизона и стены чужого города видны только после удачной разведки (лагерь разведчиков разведчика должен быть не ниже, чем у цели), сведения живут 30 минут. ⚔ Набег: войско идёт до цели по расстоянию — 20 с за каждую клетку карты (чем дальше город, тем дольше поход; умение альянса «Скорость похода» сокращает время) — цель получает оповещение и успевает подготовиться (щит уже не спасает от вышедшего войска). При прибытии откроется штурм: сила армии вашего города против обороны цели (+5% за каждый уровень оборонительных башен). Победа — 20% золота и провизии цели, исход боя и награбленное видны всем в чате. 🛡 Щит защищает город от набегов (дропается из подземелий и выживания, 24-часовой — за 💎). На союзников по альянсу нападать нельзя.';
   box.appendChild(note);
 }
 function refreshMap(force){
@@ -9103,6 +10601,8 @@ function refreshMap(force){
       fetchTO(S.net.url + '/api/map?city=' + encodeURIComponent(S.cityName || ''), {}, 20000).then(function(r){ return r.json(); }).then(function(j){
         mapCache.cities = j.cities || [];
         mapCache.raids = j.raids || [];
+        if (j.world) mapCache.world = j.world;
+        if (j.me){ mapCache.me = j.me; S.myX = j.me.x; S.myY = j.me.y; }
         mapCache.ts = Date.now();
         if (tab === 'map') refreshMap();
       }).catch(function(){});
@@ -9510,7 +11010,7 @@ function sendArmyShare(city, mode, share){
     }
     if (mode === 'reinf'){
       S.marches.push({ city: city, end: Date.now() + (j.eta || 60000), ap: ap, reinf: true });
-      log('⚜ Подкрепление (' + ap + ' силы' + (withHero ? ' + герой' : '') + ') вышло к «' + city + '» — в пути ~1 мин', 'lgold');
+      log('⚜ Подкрепление (' + ap + ' силы' + (withHero ? ' + герой' : '') + ') вышло к «' + city + '» — в пути ' + (j.cells ? (j.cells + ' кл. • ~' + fmtMins(j.eta || 60000)) : ('~' + fmtMins(j.eta || 60000))), 'lgold');
       toast('Подкрепление отправлено');
     } else {
       S.marches.push({ city: city, end: j.end || Date.now() + 60000, ap: ap, raid: true });
@@ -10108,6 +11608,7 @@ setInterval(function(){
 }, 250);
 setInterval(save, 5000);
 setInterval(function(){
+  if (!S) return;                                   // стартовый экран — S ещё не создан
   // в фоновой вкладке синхронизируемся реже (раз в минуту), чтобы не грузить сервер впустую
   if (document.hidden){
     if (Date.now() < __syncHiddenNext) return;
