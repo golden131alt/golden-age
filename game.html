@@ -1987,6 +1987,7 @@ function netSyncNow(cb){
       S.allyPerks = (j.ally && j.ally.perks) ? j.ally.perks : {};
       S.allyProg = (j.ally && j.ally.perkProg) ? j.ally.perkProg : {};
       if (j.ally && j.ally.name) S.alliance = j.ally.name;
+      else if (j.ally === null && S.alliance && (Date.now() - (S.allianceAt || 0) > 5000)) allyClearLocal();
       if (j.invites !== undefined) S.invites = j.invites || [];
       if (cb) cb(j);
       return;
@@ -2003,6 +2004,7 @@ function netSyncNow(cb){
     S.allyPerks = (j.ally && j.ally.perks) ? j.ally.perks : {};
     S.allyProg = (j.ally && j.ally.perkProg) ? j.ally.perkProg : {};
     if (j.ally && j.ally.name) S.alliance = j.ally.name;
+    else if (j.ally === null && S.alliance && (Date.now() - (S.allianceAt || 0) > 5000)) allyClearLocal();
     if (j.invites !== undefined) S.invites = j.invites || [];
     if (j.city) adoptServerCity(j.city);
     // потери в PvP сервер списывает сам — подгоняем отряды под серверную силу
@@ -10300,7 +10302,7 @@ function renderAlliance(body){
         body: JSON.stringify({ city: S.cityName || 'Город безымянный', name: iv.name }) }, 25000)
         .then(function(r){ return r.json(); }).then(function(j){
           if (j.error){ toast(j.error); return; }
-          S.alliance = j.alliance || iv.name; S.invites = []; log('⚜ Вы вступили в альянс «' + S.alliance + '» по приглашению', 'lgood'); toast('⚜ Вы в альянсе «' + S.alliance + '»');
+          S.alliance = j.alliance || iv.name; S.allianceAt = Date.now(); S.invites = []; log('⚜ Вы вступили в альянс «' + S.alliance + '» по приглашению', 'lgood'); toast('⚜ Вы в альянсе «' + S.alliance + '»');
           alovState.ts = 0; mapCache.ts = 0; mapCache.allyTs = 0; refreshUI(); save();
         }).catch(function(){ toast('Сервер недоступен'); });
     };
@@ -10327,7 +10329,7 @@ function renderAlliance(body){
           log('📜 Заявка в альянс «' + j.alliance + '» отправлена — ждёт решения лидера', 'lgold');
           toast('📜 Заявка отправлена лидеру альянса «' + j.alliance + '»');
         } else {
-          S.alliance = j.alliance || name; log('⚜ Вы вступили в альянс «' + S.alliance + '»', 'lgood'); toast('⚜ Вы в альянсе «' + S.alliance + '»');
+          S.alliance = j.alliance || name; S.allianceAt = Date.now(); log('⚜ Вы вступили в альянс «' + S.alliance + '»', 'lgood'); toast('⚜ Вы в альянсе «' + S.alliance + '»');
         }
         mapCache.ts = 0; mapCache.allyTs = 0; refreshUI(); save();
       }).catch(function(){ toast('Сервер недоступен'); });
@@ -10352,7 +10354,7 @@ function renderAlliance(body){
           .then(function(r){ return r.json(); }).then(function(j){
             if (j.error){ toast(j.error); log('⚜ ' + j.error, 'lwarn'); return; }
             if (j.pending){ log('📜 Заявка в альянс «' + a.name + '» отправлена — ждёт решения лидера', 'lgold'); toast('📜 Заявка отправлена лидеру «' + a.name + '»'); }
-            else { S.alliance = j.alliance || a.name; log('⚜ Вы вступили в альянс «' + S.alliance + '»', 'lgood'); toast('⚜ Вы в альянсе «' + S.alliance + '»'); }
+            else { S.alliance = j.alliance || a.name; S.allianceAt = Date.now(); log('⚜ Вы вступили в альянс «' + S.alliance + '»', 'lgood'); toast('⚜ Вы в альянсе «' + S.alliance + '»'); }
             mapCache.ts = 0; mapCache.allyTs = 0; refreshUI(); save();
           }).catch(function(){ toast('Сервер недоступен'); });
       };
@@ -10369,7 +10371,7 @@ function allAction(path, payload, okMsg){
   }, 30000).then(function(r){ return r.json(); }).then(function(j){
     if (j.error){ toast(j.error); return; }
     if (path === '/api/alliance/leave') S.alliance = null;
-    if (j.alliance) S.alliance = j.alliance;
+    if (j.alliance){ S.alliance = j.alliance; S.allianceAt = Date.now(); }
     log('⚜ ' + okMsg, 'lgood');
     refreshUI(); save();
   }).catch(function(){ toast('Сервер недоступен'); });
@@ -10798,16 +10800,36 @@ function allyMenuClose(){
   var ov = document.getElementById('alov');
   if (ov) ov.classList.remove('open');
 }
+// Альянс, в котором числился город, исчез на сервере (сброс data/ при перезапуске без диска,
+// распущен лидером и т.п.) — снимаем устаревшее членство, честно сообщаем, возвращаем выбор.
+function allyClearLocal(msg){
+  if (!S.alliance) return;
+  var nm = S.alliance;
+  S.alliance = null; S.allyPerks = {}; S.allyProg = {}; S.allianceAt = 0;
+  alovState.info = null; alovState.err = ''; alovState.ts = 0;
+  mapCache.ts = 0; mapCache.allyTs = 0; mapCache.allies = null;
+  log(msg || ('⚠ Альянса «' + nm + '» больше нет на сервере — вы вне альянса. Вступите в другой или создайте новый.'), 'lwarn');
+  toast('⚜ Альянса «' + nm + '» нет на сервере — вы вне альянса');
+  allyMenuClose();
+  save(); refreshUI();
+  if (wmState.open){ try { wmLoad(true); } catch(e){} }
+}
 function alovLoad(force){
   if (!(S.net && S.net.url) || !S.alliance) return;
   var now = Date.now();
   if (!force && (alovState.loading || now - alovState.ts < 3000)) return;
   alovState.loading = true; alovState.ts = now;
   fetchTO(S.net.url + '/api/alliance/info?name=' + encodeURIComponent(S.alliance) + '&city=' + encodeURIComponent(S.cityName || ''), {}, 15000)
-    .then(function(r){ return r.json(); })
+    .then(function(r){
+      return r.json().then(function(j){ j._status = r.status; return j; }, function(){ return { error: 'Сервер вернул не JSON (' + r.status + ')', _status: r.status }; });
+    })
     .then(function(j){
       alovState.loading = false;
-      if (j.error){ alovState.err = j.error; alovRender(); return; }
+      if (j.error){
+        // альянса на сервере нет — членство устарело
+        if (j._status === 404 || j.gone || /не найден/i.test(String(j.error)) ){ allyClearLocal(); return; }
+        alovState.err = j.error; alovRender(); return;
+      }
       alovState.err = '';
       alovState.info = j;
       if (j.perks) S.allyPerks = j.perks;
@@ -10970,7 +10992,10 @@ function alPost(path, payload, logMsg, toastMsg){
     body: JSON.stringify(Object.assign({ city: S.cityName || 'Город безымянный' }, payload)) }, 25000)
     .then(function(r){ return r.json(); })
     .then(function(j){
-      if (j.error){ toast(j.error); log('⚜ ' + j.error, 'lwarn'); return; }
+      if (j.error){
+        if (/не найден/i.test(j.error) && /альянс/i.test(j.error)){ allyClearLocal(); return; }
+        toast(j.error); log('⚜ ' + j.error, 'lwarn'); return;
+      }
       log('⚜ ' + logMsg, 'lgood'); toast('⚜ ' + toastMsg);
       alovLoad(true);
       mapCache.ts = 0; mapCache.allyTs = 0;
@@ -10985,7 +11010,10 @@ function netAllyUpgrade(perk, pay, count){
     body: JSON.stringify({ city: S.cityName || 'Город безымянный', perk: perk, pay: pay, count: count }) }, 30000)
     .then(function(r){ return r.json(); })
     .then(function(j){
-      if (j.error){ toast(j.error); log('⚜ ' + j.error, 'lwarn'); return; }
+      if (j.error){
+        if (/не найден/i.test(j.error) && /альянс/i.test(j.error)){ allyClearLocal(); return; }
+        toast(j.error); log('⚜ ' + j.error, 'lwarn'); return;
+      }
       if (j.perks) S.allyPerks = j.perks;
       if (j.perkProg) S.allyProg = j.perkProg;
       if (j.gems !== undefined && pay === 'gems') S.gems = j.gems;

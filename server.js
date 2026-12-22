@@ -182,6 +182,14 @@ function allyPerk(name, perk){
   if (!al) return 0;
   return perkState(al, perk).lvl;
 }
+// Ссылка города на альянс, которого нет (например, сервер перезапустился без диска, и data/ пуст) —
+// снимаем, чтобы клиент не висел в «фантомном» альянсе.
+function allyHeal(pl){
+  if (!pl || !pl.alliance) return false;
+  if (alliances[keyOf(pl.alliance)]) return false;
+  pl.alliance = null;
+  return true;
+}
 function allyPerksOf(name){
   const out = {};
   for (const k in ALLY_PERKS) out[k] = allyPerk(name, k);
@@ -954,6 +962,7 @@ const server = http.createServer(async (req, res) => {
           incoming: pl.incoming || null, lastRaid: pl.lastRaid || null });
       }
       if (pl.hardReset && b.resetAck) delete pl.hardReset;
+      if (allyHeal(pl)) savePlayers();
       if (locked) {
         settleWorld(Date.now());
         return send(res, 200, { ok: true, name: 'Летопись Королевства', locked: true,
@@ -1016,9 +1025,14 @@ const server = http.createServer(async (req, res) => {
       pl.food = Math.floor(city.res.food);
       pl.armyPowerFromCity = 0;
       pl.shieldUntil = clampInt(b.shieldUntil, 0, Date.now() + 48*3600000);
+      // Членство в альянсе ведёт сервер (create/join/leave/accept/kick), а не клиент.
+      // Имя из sync принимаем ТОЛЬКО если такой альянс существует и город в нём
+      // (или набор открыт) — иначе устаревшая строка в localStorage воскрешала
+      // «фантомный» альянс и меню отвечало «Альянс не найден».
       if (b.alliance) {
         const an = validName(b.alliance);
-        if (an) pl.alliance = an;
+        const al0 = an ? alliances[keyOf(an)] : null;
+        if (al0 && (al0.open || (al0.members || []).indexOf(k) >= 0)) pl.alliance = al0.name;
       }
       // перенос при переименовании: рейтинги с старой записи переезжают на новую
       if (b.renameFrom){
@@ -1924,7 +1938,7 @@ const server = http.createServer(async (req, res) => {
       if (!pl || pl.banned) return { err: [403, 'Подключитесь к серверу'] };
       if (!pl.alliance) return { err: [400, 'Вы не в альянсе'] };
       const al = alliances[keyOf(pl.alliance)];
-      if (!al) return { err: [400, 'Альянс не найден'] };
+      if (!al){ pl.alliance = null; savePlayers(); return { err: [400, 'Альянс не найден — вы вне альянса, вступите заново'] }; }
       return { k, pl, al };
     };
     // вложение в умение: 1, 5 или 10 вложений за раз; уровень = 50+10·L вложений
@@ -1992,6 +2006,7 @@ const server = http.createServer(async (req, res) => {
       const pl = players[k];
       if (!pl || pl.banned) return send(res, 403, { error: 'Подключитесь к серверу' });
       if (!ownerGuard(res, req, pl)) return;
+      if (pl.alliance && !alliances[keyOf(pl.alliance)]){ pl.alliance = null; }
       if (pl.alliance) return send(res, 400, { error: 'Вы уже в альянсе «' + pl.alliance + '» — сначала покиньте его' });
       const name = validName(b.name);
       if (!name) return send(res, 400, { error: 'Название альянса: 2-20 символов, без разметки' });
@@ -2011,6 +2026,7 @@ const server = http.createServer(async (req, res) => {
       const pl = players[k];
       if (!pl || pl.banned) return send(res, 403, { error: 'Подключитесь к серверу' });
       if (!ownerGuard(res, req, pl)) return;
+      if (pl.alliance && !alliances[keyOf(pl.alliance)]){ pl.alliance = null; }
       if (pl.alliance) return send(res, 400, { error: 'Вы уже в альянсе — сначала покиньте его' });
       const al = alliances[keyOf(String(b.name || ''))];
       if (!al) return send(res, 404, { error: 'Альянс не найден' });
@@ -2142,7 +2158,12 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && p === '/api/alliance/info'){
       const al = alliances[keyOf(url.searchParams.get('name') || '')];
-      if (!al) return send(res, 404, { error: 'Альянс не найден' });
+      if (!al){
+        const vk0 = keyOf(url.searchParams.get('city') || '');
+        const vp0 = vk0 ? players[vk0] : null;
+        if (vp0 && vp0.alliance && !alliances[keyOf(vp0.alliance)]){ vp0.alliance = null; savePlayers(); }
+        return send(res, 404, { error: 'Альянс не найден', gone: true });
+      }
       const vk = keyOf(url.searchParams.get('city') || '');
       const viewer = vk ? players[vk] : null;
       const viewerOk = !!(viewer && ownerOk(req, viewer) && viewer.alliance === al.name);
