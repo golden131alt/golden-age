@@ -194,18 +194,18 @@
   .frac .bonus { color: #a8d98a; font-size: 12.5px; margin-top: 8px; }
   /* подземелье */
   #dungeon {
-    position: fixed; inset: 0; z-index: 40; background: rgba(6,4,2,0.92);
+    position: fixed; inset: 0; z-index: 66; background: rgba(6,4,2,0.92);   /* выше карты мира */
     display: none; align-items: center; justify-content: center;
   }
   /* имя города */
   #namebox {
-    position: fixed; inset: 0; z-index: 48; background: rgba(6,4,2,0.82);
+    position: fixed; inset: 0; z-index: 64; background: rgba(6,4,2,0.82);
     display: none; align-items: center; justify-content: center;
   }
   #nbbox { width: 420px; max-width: 92%; background: linear-gradient(180deg, #241a0d, #170f07); border: 2px solid #93712f; border-radius: 12px; padding: 18px; box-shadow: 0 10px 40px #000; }
   /* подключение к серверу — открыто всем, не админам */
   #netbox {
-    position: fixed; inset: 0; z-index: 46; background: rgba(6,4,2,0.82);
+    position: fixed; inset: 0; z-index: 64; background: rgba(6,4,2,0.82);
     display: none; align-items: center; justify-content: center;
   }
   #netbbox { width: 440px; max-width: 92%; background: linear-gradient(180deg, #241a0d, #170f07); border: 2px solid #93712f; border-radius: 12px; padding: 18px; box-shadow: 0 10px 40px #000; }
@@ -220,7 +220,7 @@
   .drow { display: flex; justify-content: space-between; font-size: 13px; margin: 4px 0; }
   /* события */
   #event {
-    position: fixed; inset: 0; z-index: 45; background: rgba(6,4,2,0.8);
+    position: fixed; inset: 0; z-index: 68; background: rgba(6,4,2,0.8);
     display: none; align-items: center; justify-content: center;
   }
   #evbox { width: 380px; max-width: 92%; background: linear-gradient(180deg, #241a0d, #170f07); border: 2px solid #93712f; border-radius: 12px; padding: 16px; box-shadow: 0 10px 40px #000; }
@@ -257,7 +257,7 @@
   #dlog { height: 110px; overflow-y: auto; font-size: 12.5px; background: rgba(0,0,0,0.35); border: 1px solid #57431f; border-radius: 6px; padding: 6px 10px; margin-top: 10px; line-height: 1.5; }
   /* осада чужого города */
   #siege {
-    position: fixed; inset: 0; z-index: 42; background: rgba(10,5,2,0.93);
+    position: fixed; inset: 0; z-index: 70; background: rgba(10,5,2,0.93);   /* выше карты мира (.bigov z=55) */
     display: none; align-items: center; justify-content: center;
   }
   #sgcv { width: 100%; height: auto; display: block; border-radius: 8px; border: 1px solid #7a3a20; background: #0d0906; margin: 0 0 8px; }
@@ -419,7 +419,7 @@
   </div>
 </div>
 
-<div id="raidwarn" style="display:none; position:fixed; left:50%; top:8px; transform:translateX(-50%); z-index:40; background:linear-gradient(#5a1d1d,#431212); border:1px solid #a05a4a; border-radius:10px; padding:8px 12px; color:#ffd9c8; font-size:13px; box-shadow:0 4px 18px rgba(0,0,0,.5); max-width:min(92vw,640px); align-items:center; gap:8px">
+<div id="raidwarn" style="display:none; position:fixed; left:50%; top:8px; transform:translateX(-50%); z-index:66; background:linear-gradient(#5a1d1d,#431212); border:1px solid #a05a4a; border-radius:10px; padding:8px 12px; color:#ffd9c8; font-size:13px; box-shadow:0 4px 18px rgba(0,0,0,.5); max-width:min(92vw,640px); align-items:center; gap:8px">
   <span id="raidwarntxt">⚠ На твой город идёт набег!</span>
   <button id="raidshield" class="small">🛡 В лавку за щитом</button>
 </div>
