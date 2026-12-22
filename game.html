@@ -8743,14 +8743,21 @@ function atmCanvas(kind){
     sg.addColorStop(0, 'rgba(255,206,120,0.34)'); sg.addColorStop(0.4, 'rgba(255,150,70,0.14)'); sg.addColorStop(1, 'rgba(255,140,60,0)');
     x.fillStyle = sg; x.fillRect(0, 0, W, H);
   } else {
-    // ночь: холодная синь, сильнее к краям
+    // ночь: холодная синь. Город должен читаться — свет огней снимает основную тьму,
+    // поэтому общее затемнение мягче, а по краям добавляется лишь лёгкая ночная виньетка.
     var n1 = x.createLinearGradient(0, 0, W * 0.6, H);
-    n1.addColorStop(0, 'rgba(8,14,44,0.66)');
-    n1.addColorStop(0.5, 'rgba(10,16,48,0.60)');
-    n1.addColorStop(1, 'rgba(6,10,34,0.72)');
+    n1.addColorStop(0, 'rgba(12,22,62,0.52)');
+    n1.addColorStop(0.5, 'rgba(14,24,66,0.46)');
+    n1.addColorStop(1, 'rgba(8,14,44,0.58)');
     x.fillStyle = n1; x.fillRect(0, 0, W, H);
-    var n2 = x.createRadialGradient(W * 0.5, H * 0.42, Math.min(W, H) * 0.20, W * 0.5, H * 0.55, Math.max(W, H) * 0.78);
-    n2.addColorStop(0, 'rgba(40,64,140,0.10)'); n2.addColorStop(0.55, 'rgba(10,14,40,0)'); n2.addColorStop(1, 'rgba(2,4,16,0.62)');
+    // лунный свет: холодный блик с верхнего левого угла — «рисует» объём крыш даже в темноте
+    var mg = x.createRadialGradient(W * 0.18, H * 0.05, 20, W * 0.18, H * 0.05, W * 0.85);
+    mg.addColorStop(0, 'rgba(150,180,255,0.13)');
+    mg.addColorStop(0.45, 'rgba(90,120,210,0.055)');
+    mg.addColorStop(1, 'rgba(40,60,140,0)');
+    x.fillStyle = mg; x.fillRect(0, 0, W, H);
+    var n2 = x.createRadialGradient(W * 0.5, H * 0.42, Math.min(W, H) * 0.26, W * 0.5, H * 0.55, Math.max(W, H) * 0.80);
+    n2.addColorStop(0, 'rgba(30,52,120,0.0)'); n2.addColorStop(0.6, 'rgba(8,12,36,0.0)'); n2.addColorStop(1, 'rgba(2,4,16,0.52)');
     x.fillStyle = n2; x.fillRect(0, 0, W, H);
   }
   // общая виньетка для всех фаз
@@ -8778,34 +8785,36 @@ function bldMetrics(type, level){
   }
   return { w: img.width * sc, h: img.height * sc };
 }
-// ==================== НОЧНЫЕ ОГНИ ====================
-// Окна домов, факелы на башнях и у ворот, фонари у рынка. Рисуем один раз в offscreen
-// (по подписи сцены), ночью выводим поверх затемнения в режиме «сложение».
+// ==================== НОЧНЫЕ ОГНИ: объёмный свет с тенями ====================
+// Сцена строится один раз в offscreen (по подписи сцены) слоями:
+//  1) ореолы (halo) — мягкое «свечение воздуха» вокруг каждого источника;
+//  2) пятна на земле (pool) — тёплый свет, падающий на мостовую и траву;
+//  3) лучи (beam) — конусы света от ворот и башен;
+//  4) ядра — сами окна и огоньки факелов.
+// Тени: из слоя пятен вырезаются силуэты зданий и мягкие «отвалы» в сторону от источника —
+// объект, стоящий между лампой и землёй, закрывает свет и оставляет за собой тень.
+// Ночью слои выводятся поверх затемнения в режиме «сложение» (lighter).
 var LIGHTS_CV = null, LIGHTS_SIG = '';
 function lightsBuild(){
   LIGHTS_SIG = sceneSig();
-  var c = document.createElement('canvas'); c.width = W; c.height = H;
-  var x = c.getContext('2d');
-  function glow(gx, gy, r, a){
-    var g = x.createRadialGradient(gx, gy, 1, gx, gy, r);
-    g.addColorStop(0, 'rgba(255,214,130,' + a + ')');
-    g.addColorStop(0.35, 'rgba(255,170,70,' + (a * 0.55).toFixed(3) + ')');
-    g.addColorStop(1, 'rgba(255,140,50,0)');
-    x.fillStyle = g; x.beginPath(); x.arc(gx, gy, r, 0, Math.PI * 2); x.fill();
+  var cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  var x = cv.getContext('2d');
+  function rgrad(g, gx, gy, r, stops){
+    var gr = g.createRadialGradient(gx, gy, 0.5, gx, gy, r);
+    for (var i = 0; i < stops.length; i++) gr.addColorStop(stops[i][0], stops[i][1]);
+    return gr;
   }
-  function win(gx, gy, w2, h2, seed){
-    // тёплое окно: янтарный ромбик-проём на стене + мягкий ореол света
-    glow(gx, gy, 15 + w2 * 1.2, 0.30);
-    x.fillStyle = 'rgba(255,186,92,0.92)';
-    x.beginPath();
-    x.moveTo(gx, gy - h2 * 0.85); x.lineTo(gx + w2, gy); x.lineTo(gx, gy + h2 * 0.55); x.lineTo(gx - w2, gy);
-    x.closePath(); x.fill();
-    x.fillStyle = 'rgba(255,226,160,0.95)';
-    x.beginPath();
-    x.moveTo(gx, gy - h2 * 0.45); x.lineTo(gx + w2 * 0.5, gy); x.lineTo(gx, gy + h2 * 0.25); x.lineTo(gx - w2 * 0.5, gy);
-    x.closePath(); x.fill();
-  }
-  // окна зданий
+  var HALO = [
+    [0, 'rgba(255,212,128,1)'], [0.22, 'rgba(255,176,82,0.62)'], [0.5, 'rgba(255,132,44,0.22)'],
+    [0.78, 'rgba(255,110,30,0.07)'], [1, 'rgba(255,100,20,0)']
+  ];
+  var POOL = [
+    [0, 'rgba(255,206,128,1)'], [0.35, 'rgba(255,168,80,0.55)'], [0.7, 'rgba(255,130,48,0.16)'], [1, 'rgba(255,110,30,0)']
+  ];
+
+  // ---- сбор источников ----
+  var lights = [];       // окна
+  var keyLights = [];    // факелы/фонари (крупные)
   for (var k in S.cells){
     var cell = S.cells[k];
     if (cell.type === 'wall') continue;
@@ -8814,36 +8823,153 @@ function lightsBuild(){
     if (!mm) continue;
     var bx = isoX(cc, rr), gy = isoY(cc, rr) + TH;
     var hsh = hash2(cc, rr, 71);
-    // окна на стенах (нижняя половина силуэта): 2 у домов, 3 у крупных построек
     var n = (cell.type === 'townhall' || cell.type === 'barracks' || cell.type === 'market') ? 3 : 2;
     for (var i = 0; i < n; i++){
-      if (hash2(cc, rr, 140 + i) < 0.32) continue;     // часть окон не горит
+      if (hash2(cc, rr, 140 + i) < 0.28) continue;     // часть окон не горит
       var fx = (i === 0 ? -0.19 : (i === 1 ? 0.20 : 0.0)) + (hsh - 0.5) * 0.05;
       var fy = (i === 2 ? 0.30 : 0.17 + (hash2(cc, rr, 90 + i) - 0.5) * 0.05);
-      win(bx + mm.w * fx, gy - mm.h * fy - 10 - (i === 2 ? mm.h * 0.10 : 0), mm.w * 0.036, mm.h * 0.050, i);
+      lights.push({ x: bx + mm.w * fx, y: gy - mm.h * fy - 10 - (i === 2 ? mm.h * 0.10 : 0),
+        w2: mm.w * 0.036, h2: mm.h * 0.050, gy: gy, bw: mm.w, bh: mm.h });
     }
   }
-  // факелы на угловых башнях и у ворот, фонари на площади
   var WT = wallCorners(), CENX = (WT.N.x + WT.S.x) / 2, CENY = (WT.N.y + WT.S.y) / 2;
   function outward(P, dist){ var dx = P.x - CENX, dy = P.y - CENY, l = Math.sqrt(dx * dx + dy * dy) || 1; return { x: P.x + dx / l * dist, y: P.y + dy / l * dist }; }
   var WT2 = (typeof WALL_T !== 'undefined') ? WALL_T : 30;
-  [WT.N, WT.E, WT.S, WT.W].forEach(function(P){
+  var wl0 = (typeof wallLevel === 'function') ? wallLevel() : 0;
+  var twH = 40 + wl0 * 5;
+  [WT.N, WT.E, WT.S, WT.W].forEach(function(P, idx){
     var q = outward(P, WT2);
-    var wl = (typeof wallLevel === 'function') ? wallLevel() : 0;
-    var th = 40 + wl * 5;
-    glow(q.x, q.y - th - 10, 54, 0.30);
-    x.fillStyle = 'rgba(255,204,110,0.95)';
-    x.beginPath(); x.arc(q.x, q.y - th - 10, 2.6, 0, Math.PI * 2); x.fill();
+    keyLights.push({ x: q.x, y: q.y - twH - 10, gy: q.y + 4, r: 60, kind: 'torch', i: idx });
   });
-  // фонари у ворот и на рыночной площади
   var gmx = (WT.S.x + WT.W.x) / 2, gmy = (WT.S.y + WT.W.y) / 2;
-  glow(gmx, gmy - 46, 70, 0.34);
+  keyLights.push({ x: gmx, y: gmy - 46, gy: gmy + 10, r: 74, kind: 'gate', i: 9 });
   for (var q2 = 0; q2 < 4; q2++){
     var a2 = q2 * Math.PI / 2 + 0.6;
-    glow(CENX + Math.cos(a2) * 150, CENY + Math.sin(a2) * 60 - 24, 62, 0.22);
+    keyLights.push({ x: CENX + Math.cos(a2) * 150, y: CENY + Math.sin(a2) * 60 - 24,
+      gy: CENY + Math.sin(a2) * 60 + 12, r: 46, kind: 'lamp', i: q2 });
   }
-  LIGHTS_CV = c;
+
+  // ---- 1) ореолы (свечение воздуха) ----
+  lights.forEach(function(L){
+    var R = 74 + L.bw * 0.20;
+    x.fillStyle = rgrad(x, L.x, L.y, R, HALO);
+    x.globalAlpha = 0.30;
+    x.beginPath(); x.arc(L.x, L.y, R, 0, Math.PI * 2); x.fill();
+  });
+  keyLights.forEach(function(L){
+    var R = L.r * 3.1;
+    x.globalAlpha = L.kind === 'gate' ? 0.44 : (L.kind === 'torch' ? 0.38 : 0.30);
+    x.fillStyle = rgrad(x, L.x, L.y, R, HALO);
+    x.beginPath(); x.arc(L.x, L.y, R, 0, Math.PI * 2); x.fill();
+  });
+  x.globalAlpha = 1;
+
+  // ---- 2) пятна света на земле + тени ----
+  var pool = document.createElement('canvas'); pool.width = W; pool.height = H;
+  var px = pool.getContext('2d');
+  lights.forEach(function(L){
+    // свет из окна падает на землю перед стеной (чуть ниже и правее окна)
+    var pcx = L.x + 4, pcy = L.gy + 2;
+    var rx = 44 + L.bw * 0.10, ry = rx * 0.46;
+    px.save(); px.translate(pcx, pcy); px.scale(1, ry / rx);
+    px.fillStyle = rgrad(px, 0, 0, rx, POOL); px.globalAlpha = 0.42;
+    px.beginPath(); px.arc(0, 0, rx, 0, Math.PI * 2); px.fill(); px.restore();
+  });
+  keyLights.forEach(function(L){
+    var rx = (L.kind === 'gate' ? 190 : (L.kind === 'torch' ? 132 : 108)), ry = rx * 0.44;
+    px.save(); px.translate(L.x, L.gy + 6); px.scale(1, ry / rx);
+    px.fillStyle = rgrad(px, 0, 0, rx, POOL); px.globalAlpha = L.kind === 'gate' ? 0.62 : 0.46;
+    px.beginPath(); px.arc(0, 0, rx, 0, Math.PI * 2); px.fill(); px.restore();
+  });
+  px.globalAlpha = 1;
+  // тени: здание закрывает свет -> вырезаем его силуэт из пятен и кладём мягкий «отвал» от источника
+  px.globalCompositeOperation = 'destination-out';
+  for (var k2 in S.cells){
+    var c2 = S.cells[k2];
+    if (c2.type === 'wall') continue;
+    var p2 = k2.split('_'), cc2 = +p2[0], rr2 = +p2[1];
+    var mm2 = bldMetrics(c2.type, c2.level); if (!mm2) continue;
+    var bx2 = isoX(cc2, rr2), gy2 = isoY(cc2, rr2) + TH;
+    var kkey = (c2.type === 'house') ? KSPR_HOUSE[Math.floor(hash2(cc2, rr2, 17) * 3)] : c2.type;
+    var art = ksArt(kkey);
+    if (art && art.sh){
+      // собственный силуэт здания: на его стенах свет не «горит»
+      px.save(); px.globalAlpha = 0.96;
+      px.drawImage(art.sh, bx2 - mm2.w / 2, gy2 - mm2.h, mm2.w, mm2.h);
+      px.restore();
+    }
+    // отвал тени от ближайшего крупного источника
+    var bestL = null, bd = 1e9;
+    for (var li = 0; li < keyLights.length; li++){
+      var KL = keyLights[li], ddx = bx2 - KL.x, ddy = gy2 - KL.gy, dd = Math.sqrt(ddx * ddx + ddy * ddy);
+      if (dd < bd){ bd = dd; bestL = KL; }
+    }
+    if (bestL && bd < 420){
+      var ux = (bx2 - bestL.x) / bd, uy = (gy2 - bestL.gy) / bd;
+      var off = mm2.h * 0.42;
+      var sx2 = bx2 + ux * off, sy2 = gy2 + uy * off * 0.45 + 4;
+      px.save(); px.translate(sx2, sy2); px.scale(1, 0.44);
+      var srg = px.createRadialGradient(0, 0, 2, 0, 0, mm2.w * 0.62);
+      srg.addColorStop(0, 'rgba(0,0,0,0.72)'); srg.addColorStop(0.55, 'rgba(0,0,0,0.42)'); srg.addColorStop(1, 'rgba(0,0,0,0)');
+      px.fillStyle = srg; px.beginPath(); px.arc(0, 0, mm2.w * 0.62, 0, Math.PI * 2); px.fill(); px.restore();
+    }
+  }
+  px.globalCompositeOperation = 'source-over';
+  x.globalCompositeOperation = 'lighter';
+  x.drawImage(pool, 0, 0);
+  x.globalCompositeOperation = 'source-over';
+
+  // ---- 3) лучи: конусы от ворот и башен вниз, на землю ----
+  function beam(L, ang, spread, len, alpha){
+    var g = x.createLinearGradient(L.x, L.y, L.x + Math.cos(ang) * len, L.y + Math.sin(ang) * len);
+    g.addColorStop(0, 'rgba(255,206,126,' + alpha + ')');
+    g.addColorStop(0.55, 'rgba(255,160,70,' + (alpha * 0.35).toFixed(3) + ')');
+    g.addColorStop(1, 'rgba(255,130,40,0)');
+    x.fillStyle = g;
+    x.beginPath();
+    x.moveTo(L.x, L.y);
+    x.lineTo(L.x + Math.cos(ang - spread) * len, L.y + Math.sin(ang - spread) * len);
+    x.lineTo(L.x + Math.cos(ang + spread) * len, L.y + Math.sin(ang + spread) * len);
+    x.closePath(); x.fill();
+  }
+  keyLights.forEach(function(L){
+    if (L.kind === 'gate'){
+      beam(L, Math.PI * 0.5 - 0.45, 0.26, 240, 0.30);
+      beam(L, Math.PI * 0.5 + 0.45, 0.26, 240, 0.30);
+      beam(L, Math.PI * 0.5, 0.34, 200, 0.16);
+    } else if (L.kind === 'torch'){
+      var out = Math.atan2(L.gy - CENY, L.x - CENX);
+      beam(L, out, 0.30, 170, 0.24);
+      beam(L, out + Math.PI, 0.26, 120, 0.14);
+    }
+  });
+
+  // ---- 4) ядра: окна и огоньки ----
+  lights.forEach(function(L){
+    var gx = L.x, gy = L.y, w2 = L.w2, h2 = L.h2;
+    x.fillStyle = 'rgba(255,190,96,0.95)';
+    x.beginPath();
+    x.moveTo(gx, gy - h2 * 0.85); x.lineTo(gx + w2, gy); x.lineTo(gx, gy + h2 * 0.55); x.lineTo(gx - w2, gy);
+    x.closePath(); x.fill();
+    x.fillStyle = 'rgba(255,236,176,0.98)';
+    x.beginPath();
+    x.moveTo(gx, gy - h2 * 0.42); x.lineTo(gx + w2 * 0.46, gy); x.lineTo(gx, gy + h2 * 0.24); x.lineTo(gx - w2 * 0.46, gy);
+    x.closePath(); x.fill();
+  });
+  keyLights.forEach(function(L){
+    // маленькая «искра» пламени с крестовым бликом
+    var r0 = L.kind === 'gate' ? 3.4 : 2.6;
+    x.fillStyle = 'rgba(255,232,168,1)';
+    x.beginPath(); x.arc(L.x, L.y, r0, 0, Math.PI * 2); x.fill();
+    x.strokeStyle = 'rgba(255,214,140,0.55)'; x.lineWidth = 1.2;
+    x.beginPath(); x.moveTo(L.x - r0 * 3.4, L.y); x.lineTo(L.x + r0 * 3.4, L.y);
+    x.moveTo(L.x, L.y - r0 * 3.4); x.lineTo(L.x, L.y + r0 * 3.4); x.stroke();
+  });
+  LIGHTS_CV = cv;
+  LIGHTS_META = { key: keyLights, gate: { x: gmx, y: gmy - 46 } };
 }
+var LIGHTS_META = null;
+
 function drawAtmosphere(now){
   var ti = todInfo(now), k = ti.k;
   var orange = Math.sin(Math.PI * Math.max(0, Math.min(1, k))) * (k > 0.02 && k < 0.98 ? 1 : 0);
@@ -8851,13 +8977,17 @@ function drawAtmosphere(now){
   if (orange > 0.02){ ctx.save(); ctx.globalAlpha = orange * 0.92; ctx.drawImage(atmCanvas('dusk'), 0, 0); ctx.restore(); }
   if (k > 0.02){
     ctx.save(); ctx.globalAlpha = k; ctx.drawImage(atmCanvas('night'), 0, 0); ctx.restore();
-    // ночные огни: окна, башни, ворота
+    // ночные огни: окна, башни, ворота — объёмное сложение поверх тьмы
     if (!LIGHTS_CV || LIGHTS_SIG !== SC_SIG){ try { lightsBuild(); } catch(e){} }
     if (LIGHTS_CV){
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      var fl = 0.88 + 0.06 * Math.sin(now / 420) + 0.04 * Math.sin(now / 173 + 1.3);
-      ctx.globalAlpha = Math.min(1, k * 1.15) * fl;
+      ctx.imageSmoothingQuality = 'high';
+      var fl = 0.90 + 0.06 * Math.sin(now / 420) + 0.04 * Math.sin(now / 173 + 1.3);
+      ctx.globalAlpha = Math.min(1, k * 1.25) * fl;
+      ctx.drawImage(LIGHTS_CV, 0, 0);
+      // «дыхание» пламени: второй, чуть смещённый проход с пульсацией — живые колеблющиеся ореолы
+      ctx.globalAlpha = Math.min(1, k) * (0.10 + 0.06 * Math.sin(now / 260 + 0.7));
       ctx.drawImage(LIGHTS_CV, 0, 0);
       ctx.restore();
     }
