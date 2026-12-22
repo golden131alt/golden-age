@@ -909,6 +909,10 @@ function load(){
         if (!S.eliteLvl || typeof S.eliteLvl !== 'object') S.eliteLvl = {};
         if (!S.owned || typeof S.owned !== 'object') S.owned = {};
         for (var __ei = 0; __ei < S.elite.length; __ei++) S.owned[S.elite[__ei]] = true;
+        if (!Array.isArray(S.heroesOwned)) S.heroesOwned = [];
+        if (!S.heroId) S.heroId = 'main';
+        if (!S.heroStore || typeof S.heroStore !== 'object') S.heroStore = {};
+        if (S.bossTop === undefined) S.bossTop = 0;
         if (S.waveBoss === undefined) S.waveBoss = 0;   // волна, за которую уже выдан боссовый бонус
         if (!S.nextEvent) S.nextEvent = Date.now() + 60*1000;
         if (!S.caravans) S.caravans = [];
@@ -1076,9 +1080,12 @@ function armyPower(){
   for (var es in S.equip){ var ei = S.equip[es] ? equipItem(es) : null; if (ei && ei.army) p *= (1 + ei.army); }
   var __esa = eliteSetsActive();
   if (__esa.army) p *= (1 + __esa.army);
+  var __hb0 = heroesBonus('army');
+  if (__hb0) p *= (1 + __hb0);
   p = p * FACTIONS[S.faction].armyMul * repMul();
   if (tal('army') > 0) p *= (1 + 0.02 * tal('army'));   // талант «Воевода»
   p *= (1 + allyBonus('atk'));                            // умение альянса «Атака армии»
+  var __hb = heroesBonus('army'); if (__hb) p *= (1 + __hb);   // отряды героев (их пассивы)
   return Math.round(p);
 }
 // Разбор силы армии: из чего складывается число. Показывается в подсказке при
@@ -1105,6 +1112,8 @@ function armyBreak(){
   }
   var __esb = eliteSetsActive();
   if (__esb.army){ p *= (1 + __esb.army); b.steps.push({ icon: '👑', name: 'Набор: ' + __esb.list.map(function(x){ return x.name; }).join(' + '), pct: Math.round(__esb.army * 100), val: Math.round(p) }); }
+  var __hbb = heroesBonus('army');
+  if (__hbb){ p *= (1 + __hbb); b.steps.push({ icon: '👥', name: 'Отряды героев', pct: Math.round(__hbb * 100), val: Math.round(p) }); }
   if (fac.armyMul && fac.armyMul !== 1){ p *= fac.armyMul; b.steps.push({ icon: '🏳', name: 'Фракция «' + fac.name + '»', pct: Math.round((fac.armyMul - 1) * 100), val: Math.round(p) }); }
   var rep = clampRep(S.rep || 0);
   if (rep !== 0){ p *= repMul(); b.steps.push({ icon: '⚖', name: 'Репутация (' + (rep > 0 ? '+' : '') + rep + ')', pct: Math.round(rep / 5), val: Math.round(p) }); }
@@ -1907,8 +1916,10 @@ function netScout(city){
 function netAttack(city, coop){
   if (!S.net || !S.net.url) return;
   if (armyCount() === 0){ toast('Нет войска для набега'); return; }
-  if (S.marches.length){ toast('Войско уже в походе'); return; }
+  if (marchesActive() >= squadLimit()){ toast('Все отряды в походе (' + squadLimit() + ') — дождитесь возврата или найдите ещё героя'); return; }
+  if (!marchFreeHero()){ toast('Все герои уже ведут отряды — дождитесь возврата'); return; }
   var ap = armyPower();
+  var leadHero = marchFreeHero();
   var mTxt = marchText(city);
   var atxt = (coop ? '⚔ Групповой штурм на «' : '⚔ Набег на «') + city + '»? Войско выйдет в путь — до цели ' + (mTxt ? 'идти ' + mTxt : 'идти ~1 минута') + ' (20 с за клетку, умение альянса «Скорость похода» ускоряет). Цель получит оповещение и успеет подготовиться.<br>' + (coop ? 'До прибытия к штурму смогут присоединиться до 4 городов — на Карте появится кнопка «Присоединиться». Лут делится по вкладу войск.<br>' : 'Прибыв, войско откроет штурм (сила ' + ap + ').<br>');
   var tgt = null;
@@ -1919,7 +1930,7 @@ function netAttack(city, coop){
   } else if (tgt && tgt.armyPower !== null && tgt.armyPower !== undefined){
     atxt += '⚔ Контр-множители неизвестны — разведайте состав врага (🕵 Разведать).<br>';
   }
-  atxt += 'Отменить нельзя. Выступаем?';
+  atxt += 'Отряд поведёт: <b>' + heroLabel(leadHero) + '</b> (' + marchesActive() + ' из ' + squadLimit() + ' отрядов уже в пути).<br>Отменить нельзя. Выступаем?';
   var am = document.getElementById('atk-modal');
   var at = document.getElementById('atk-modal-text');
   if (am && at){
@@ -1935,21 +1946,22 @@ function netAttack(city, coop){
   netAttackGo(city, coop, ap);
 }
 function netAttackGo(city, coop, ap){
+  var leadHero = marchFreeHero() || (S.heroId || 'main');
   netStatus('⏳ Отправляю ' + (coop ? 'штурм' : 'набег') + '…');
   fetchTO(S.net.url + '/api/attack', {
     method:'POST', headers:{ 'Content-Type':'application/json' },
-    body: JSON.stringify({ city: S.cityName || 'Город безымянный', target: city, power: ap, coop: !!coop, armyP: armyComp() })
+    body: JSON.stringify({ city: S.cityName || 'Город безымянный', target: city, power: ap, coop: !!coop, armyP: armyComp(), hero: leadHero })
   }, 90000).then(function(r){ return r.json(); }).then(function(j){
     if (j.error){ toast(j.error); netStatus('❌ ' + j.error); return; }
     var etaMs = j.eta || 60000;
-    S.marches.push({ city: city, end: Date.now() + etaMs, ap: ap, pvp: true, coop: !!coop });
+    S.marches.push({ city: city, end: Date.now() + etaMs, ap: ap, pvp: true, coop: !!coop, hero: leadHero });
     var repBefore = S.rep || 0;
     S.rep = clampRep(repBefore - (coop ? 8 : 5));
     log('⚖ Набег на «' + city + '»: репутация ' + repBefore + ' → ' + S.rep + (S.rep < 0 ? ' (дурная слава!)' : ''), 'lwarn');
     var etaTxt = j.cells ? (j.cells + ' кл. • ~' + fmtMins(etaMs)) : ('~' + fmtMins(etaMs));
     log(coop
       ? '⚔ Групповой штурм объявлен: «' + city + '» (' + etaTxt + '). Участников пока 1/5 — союзники могут присоединиться на Карте до прибытия войска'
-      : '⚔ Войско вышло на «' + city + '» — идти ' + etaTxt + '. Цель оповещена!', 'lgold');
+      : '⚔ Отряд (' + heroLabel(leadHero) + ') вышел на «' + city + '» — идти ' + etaTxt + '. Цель оповещена!', 'lgold');
     toast(coop ? 'Штурм объявлен — приглашайте союзников на Карте!' : 'Набег отправлен — войско в пути');
     netStatus('✅ ' + (coop ? 'Штурм' : 'Набег') + ' отправлен: войско идёт до «' + city + '» (' + etaTxt + ')', true);
     refreshUI(); save();
@@ -2136,6 +2148,8 @@ function netSyncNow(cb){
     if (j.bpHires && typeof j.bpHires === 'object') S.bpHires = j.bpHires;
     if (j.bpCfg) BP_CFG = j.bpCfg;
     if (Array.isArray(j.elite)){ S.elite = j.elite; S.owned = S.owned || {}; for (var __ej = 0; __ej < j.elite.length; __ej++) S.owned[j.elite[__ej]] = true; }
+    if (Array.isArray(j.heroes)) syncServerHeroes(j.heroes);
+    if (typeof j.bossTop === 'number') S.bossTop = j.bossTop;
     if (j.eliteLvl && typeof j.eliteLvl === 'object') S.eliteLvl = j.eliteLvl;
       if (cb) cb(j);
       return;
@@ -2160,6 +2174,8 @@ function netSyncNow(cb){
     if (j.bpHires && typeof j.bpHires === 'object') S.bpHires = j.bpHires;
     if (j.bpCfg) BP_CFG = j.bpCfg;
     if (Array.isArray(j.elite)){ S.elite = j.elite; S.owned = S.owned || {}; for (var __ej = 0; __ej < j.elite.length; __ej++) S.owned[j.elite[__ej]] = true; }
+    if (Array.isArray(j.heroes)) syncServerHeroes(j.heroes);
+    if (typeof j.bossTop === 'number') S.bossTop = j.bossTop;
     if (j.eliteLvl && typeof j.eliteLvl === 'object') S.eliteLvl = j.eliteLvl;
     if (j.city) adoptServerCity(j.city);
     // потери в PvP сервер списывает сам — подгоняем отряды под серверную силу
@@ -2262,6 +2278,12 @@ function netPvpArrive(m){
     if (j.error || !j.ok){
       log('⚔ Набег на «' + m.city + '» сорвался: ' + (j.error || 'сервер не дал добро'), 'lwarn');
       toast('Набег сорвался');
+      return;
+    }
+    // другой отряд уже стоит у стен — этот подождёт, пока не завершится текущая осада
+    if (typeof SG !== 'undefined' && SG){
+      m.end = Date.now() + 8000; m._waited = (m._waited || 0) + 1; S.marches.push(m);
+      if (m._waited === 1) toast('Другой отряд уже ведёт осаду — этот отряд ждёт своей очереди');
       return;
     }
     // войско остаётся в осаде до конца штурма (endSiege вернёт его домой)
@@ -3366,6 +3388,7 @@ function lootMul(){
     if (it && it.loot) m += it.loot;
   });
   m += eliteSetsActive().loot;           // наборы элитных артефактов
+  m += heroesBonus('loot');              // следопыт/драконорождённый — знатоки трофеев
   return m * (1 + 0.04 * tal('loot'));   // талант «Кладоискатель»
 }
 // ==================== ДОНАТ-ВАЛЮТА: ДУКАТЫ ====================
@@ -3933,6 +3956,13 @@ function fxPlayUlt(cls, lv, dmgs){
       })(i);
     }
     fxEnemyFlash(430); fxHitFloats(tx, DSTAGE_FLOOR - 48, dmgs, null, '#ffe9b0');
+  } else {
+    // особые герои: паладин / следопыт / некромант / драконорождённый — общий эффект
+    dfxPose('ult', 900, { ult: cls });
+    var __un = (ULTS[cls] ? ULTS[cls].name.replace(/^[^ ]+ /, '') : 'УЛЬТА').toUpperCase();
+    dfxAt(140, function(){ dfxFloat(DHERO_X, DSTAGE_FLOOR - 92, __un, '#ffe58a', 18); });
+    dfxAt(240, function(){ dfxBurst(tx, DSTAGE_FLOOR - 40, 'hit', '#ffd86a', 1.4); });
+    fxEnemyFlash(520); fxHitFloats(tx, DSTAGE_FLOOR - 48, dmgs, null, '#ffe0b0');
   }
 }
 // Ход врага: выпад + герой получает урон
@@ -4922,6 +4952,7 @@ function heroAtk(){
   if (st && st.atk) a *= (1 + 0.06*st.atk);
   a *= (1 + allyBonus('heroAtk'));                        // умение альянса «Атака героя»
   if (__es.heroAtk) a *= (1 + __es.heroAtk);              // наборы элитных артефактов
+  var __hb1 = heroesBonus('heroAtk'); if (__hb1) a *= (1 + __hb1);   // отряды героев
   return Math.round(a);
 }
 function dAttack(cid){
@@ -5022,7 +5053,11 @@ function enemyDown(){
   SND.fanfare();
   dlog('🏆 ' + lootMsg);
   log('Подземелье ур.' + S.dungeon + ' пройдено! ' + lootMsg, 'lgold');
+  var __closedFloor = S.dungeon;
   S.dungeon++;
+  if (__closedFloor >= 50 && typeof heroGrant === 'function' && !heroOwned('paladin')){
+    heroGrant('paladin', 'спасён из плена на 50-м этаже подземелья');
+  }
   S.hero.hp = Math.min(heroMaxHp(), Math.round(S.hero.hp*0.6 + heroMaxHp()*0.25));
   D = null;
   closeDungeon(); refreshUI(); save();
@@ -5088,7 +5123,15 @@ var ULTS = {
   mage: { name:'☄ Метеор',
     desc:function(l){ return 'Падение метеора: ' + (280+(l-1)*70) + '% атаки уроном'; } },
   archer: { name:'🏹 Град стрел',
-    desc:function(l){ var n = 4+(l-1)*2; return n + ' стрел по 75% атаки (' + (n*75) + '% суммарно)'; } }
+    desc:function(l){ var n = 4+(l-1)*2; return n + ' стрел по 75% атаки (' + (n*75) + '% суммарно)'; } },
+  paladin: { name:'✨ Благословение',
+    desc:function(l){ return 'Щит на 2 хода (урон −' + (30+(l-1)*10) + '%) и лечение ' + (25+(l-1)*8) + '% здоровья'; } },
+  ranger: { name:'🌿 Ливень стрел',
+    desc:function(l){ var n = 3+(l-1)*2; return n + ' стрел по 80% атаки (' + (n*80) + '% суммарно)'; } },
+  necromancer: { name:'💀 Армия мёртвых',
+    desc:function(l){ return 'Удар по всем врагам на ' + (240+(l-1)*60) + '% атаки и лечение героя на 20% нанесённого урона'; } },
+  dragonborn: { name:'🐲 Пламя дракона',
+    desc:function(l){ return 'Дыхание дракона: ' + (300+(l-1)*80) + '% атаки по всем врагам'; } }
 };
 // Приказ героя в бою подземелья: тратит ход (как умение), но даёт заметный перелом
 function useOrder(id){
@@ -5161,6 +5204,35 @@ function dUlt(){
       dlog('🏹 Стрелы в «' + t.n + '»: ' + tsum + ' урона');
     });
     dlog('🏹 ГРАД СТРЕЛ! Всего ' + total + ' урона.');
+  } else if (cid === 'paladin'){
+    var pb = lv - 1;
+    D.hero.shield = 1 - (0.30 + pb*0.10); D.hero.shieldTurns = 2;
+    var pheal = Math.round(heroMaxHp()*(0.25 + pb*0.08));
+    D.hero.hp = Math.min(heroMaxHp(), D.hero.hp + pheal);
+    dlog('✨ БЛАГОСЛОВЕНИЕ! Щит на 2 хода (урон −' + (30+pb*10) + '%), герой восстановил ' + pheal + ' HP');
+    fxDmgs.push(pheal);
+  } else if (cid === 'ranger'){
+    var rn2 = 3 + (lv-1)*2;
+    var rTg = D.endless? (D.enemies||[]).filter(function(e){ return e.hp > 0; }) : [D.enemy];
+    total = 0;
+    var rPer = Math.ceil(rn2 / rTg.length);
+    rTg.forEach(function(t){
+      var rsum = 0;
+      for (var rh=0; rh<rPer; rh++){
+        var rd1 = Math.round(heroAtk()*0.8*(0.85+Math.random()*0.3));
+        t.hp -= rd1; total += rd1; rsum += rd1; fxDmgs.push(rd1);
+      }
+      dlog('🌿 Стрелы в «' + t.n + '»: ' + rsum + ' урона');
+    });
+    dlog('🌿 ЛИВЕНЬ СТРЕЛ! Всего ' + total + ' урона.');
+  } else if (cid === 'necromancer'){
+    var nd = hitAll(2.4 + (lv-1)*0.6, '💀 АРМИЯ МЁРТВЫХ! Нанесено ');
+    var nheal = Math.round(nd * 0.2);
+    D.hero.hp = Math.min(heroMaxHp(), D.hero.hp + nheal);
+    dlog('🩸 Герой впитал ' + nheal + ' HP.');
+    fxDmgs.push(nheal);
+  } else if (cid === 'dragonborn'){
+    hitAll(3.0 + (lv-1)*0.8, '🐲 ПЛАМЯ ДРАКОНА! Нанесено ');
   }
   fxPlayUlt(cid, lv, fxDmgs);
   dSurvKill();
@@ -10179,6 +10251,15 @@ function netBossStrike(id){
         S.gems = (S.gems || 0) + (j.reward.gems || 0);
         gain('gold', j.reward.gold || 0);
       }
+      if (typeof j.bossTop === 'number'){
+        S.bossTop = j.bossTop;
+        if (j.killed) log('🎯 Добиваний боссов (больше всех урона): ' + j.bossTop + ' из 5 — на 5-м вам достанется секретный герой 🐲 Драконорождённый.', 'lgold');
+      }
+      if (j.heroDrop && HERO_CLASSES[j.heroDrop]){
+        heroGrant(j.heroDrop, '5 раз нанёс боссу больше всех урона');
+        toast('🐲 СЕКРЕТНЫЙ ГЕРОЙ: ' + HERO_CLASSES[j.heroDrop].name + '!');
+      }
+      if (Array.isArray(j.heroes)) syncServerHeroes(j.heroes);
       if (typeof j.armyPower === 'number') applyArmyPowerCap(j.armyPower);
       save(); refreshUI(); if (wmState.open){ wmRender(); wmRenderSide(); }
     }).catch(function(){ toast('⚠ Сервер не ответил'); });
@@ -10251,6 +10332,12 @@ function netNpcWin(){
           toastTxt += ' • ⚜ ' + j.elite.name;
         }
       }
+      if (j.heroDrop && HERO_CLASSES[j.heroDrop]){
+        heroGrant(j.heroDrop, 'спасён из плена в крепости «' + SG.city + '»');
+        sglog('🗝 В темнице крепости найден пленник — герой ' + HERO_CLASSES[j.heroDrop].name + '! Он присоединяется к вам и поведёт свой отряд (сменить главного героя — вкладка «Герой»).');
+        toastTxt += ' • 👥 ' + HERO_CLASSES[j.heroDrop].name;
+      }
+      if (Array.isArray(j.heroes)) syncServerHeroes(j.heroes);
       toast(toastTxt);
       var roll = !!j.merchantRoll;
       endSiege(true);
@@ -10505,7 +10592,16 @@ var HERO_CLASSES = {
   mage:   { name:'🔥 Маг',   hp:0.75, def:1.1,  atk:1.6,
             desc:'Мощнейший урон и заклинания, но хрупкий — здоровье ниже среднего.' },
   archer: { name:'🏹 Лучник', hp:0.9, def:0.9,  atk:1.25,
-            desc:'Дальний бой: меткие и частые удары, шанс крита.' }
+            desc:'Дальний бой: меткие и частые удары, шанс крита.' },
+  // ---- ОСОБЫЕ ГЕРОИ (не выбираются при старте, только добываются) ----
+  paladin:    { name:'✨ Паладин',           hp:1.35, def:0.72, atk:1.1,  hidden:true, passive:{ army:0.06, heroAtk:0.05 },
+                desc:'Святая стойкость: много здоровья, +6% силы армии и +5% атаки героя.' },
+  ranger:     { name:'🌿 Следопыт',          hp:0.95, def:0.88, atk:1.25, hidden:true, passive:{ army:0.04, loot:0.15 },
+                desc:'Знает тайные тропы: +15% наград, +4% силы армии, быстрый и точный в бою.' },
+  necromancer:{ name:'💀 Некромант',         hp:0.8,  def:1.05, atk:1.55, hidden:true, passive:{ army:0.10, heroAtk:0.05 },
+                desc:'Ведёт армию мёртвых: +10% силы армии и +5% атаки героя; хрупок, но бьёт сильнее мага.' },
+  dragonborn: { name:'🐲 Драконорождённый',  hp:1.2,  def:0.75, atk:1.45, hidden:true, passive:{ army:0.15, heroAtk:0.20, loot:0.05 },
+                desc:'Секретный герой: +15% силы армии, +20% атаки героя, +5% наград. Наследие драконов.' }
 };
 var HERO_SKILLS = {
   tank: [
@@ -10531,9 +10627,135 @@ var HERO_SKILLS = {
       desc:function(l){ return '2 удара по ×' + (1.4+0.2*(l-1)).toFixed(1); } },
     { id:'aim', name:'🎯 Точный выстрел', cd:4, mul:1.8, per:0.25, crit:0.4,
       desc:function(l){ return 'Урон ×' + (1.8+0.25*(l-1)).toFixed(1) + ', шанс крита 40% (×2)'; } }
+  ],
+  paladin: [
+    { id:'smite', name:'🔨 Кара', cd:3, mul:1.9, per:0.3, stun:1,
+      desc:function(l){ return 'Урон ×' + (1.9+0.3*(l-1)).toFixed(1) + ' и оглушение — враг пропускает ход'; } },
+    { id:'aegis', name:'🛡 Эгида', cd:4, type:'def', per:0.08,
+      desc:function(l){ return '1 ход: входящий урон ×' + Math.max(0.1,(0.32-0.08*(l-1))).toFixed(2) + ' и +' + (10+4*(l-1)) + '% здоровья'; } }
+  ],
+  ranger: [
+    { id:'rvolley', name:'🏹 Залп', cd:3, mul:1.3, hits:3, per:0.18,
+      desc:function(l){ return '3 удара по ×' + (1.3+0.18*(l-1)).toFixed(1); } },
+    { id:'rsnipe', name:'🎯 Снайперский выстрел', cd:4, mul:1.9, per:0.25, crit:0.5,
+      desc:function(l){ return 'Урон ×' + (1.9+0.25*(l-1)).toFixed(1) + ', шанс крита 50% (×2)'; } }
+  ],
+  necromancer: [
+    { id:'plague', name:'☠ Чума', cd:3, mul:2.9, per:0.35,
+      desc:function(l){ return 'Урон ×' + (2.9+0.35*(l-1)).toFixed(1) + ' — сильнейший тёмный удар'; } },
+    { id:'drain', name:'🩸 Жатва', cd:4, mul:1.8, per:0.3, freeze:1,
+      desc:function(l){ return 'Урон ×' + (1.8+0.3*(l-1)).toFixed(1) + ', сковывает врага и лечит героя на 15% урона'; } }
+  ],
+  dragonborn: [
+    { id:'breath', name:'🔥 Дыхание дракона', cd:3, mul:2.8, per:0.35,
+      desc:function(l){ return 'Урон ×' + (2.8+0.35*(l-1)).toFixed(1) + ' по всем врагам'; } },
+    { id:'claw', name:'🐾 Сокрушение', cd:4, mul:2.4, per:0.4, stun:1,
+      desc:function(l){ return 'Урон ×' + (2.4+0.4*(l-1)).toFixed(1) + ' и оглушение'; } }
   ]
 };
 function heroCls(){ return S.hero.cls? HERO_CLASSES[S.hero.cls] : null; }
+// ==================== ГЕРОИ: НЕСКОЛЬКО ОТРЯДОВ, СМЕНА ГЛАВНОГО ====================
+// До 4 героев. Главный (S.heroId) — тот, кем играем: подземелья, осады, бои.
+// Остальные ведут собственные отряды: их пассивный бонус (army / heroAtk / loot)
+// действует постоянно через heroesBonus(), даже когда герой не главный.
+// Профили героев лежат в S.heroStore[id] (слепок полей S.hero); при смене главного
+// текущий слепок сохраняется, а выбранный загружается в S.hero.
+var HERO_NEW = {
+  paladin:    { src:'спасён из плена на 50-м этаже подземелья' },
+  ranger:     { src:'пленник NPC-крепости (шанс 5% за победу)' },
+  necromancer:{ src:'пленник NPC-крепости (шанс 5% за победу)' },
+  dragonborn: { src:'СЕКРЕТ: 5 раз нанести боссу больше всех урона' }
+};
+var HERO_FIELDS = ['cls','lvl','xp','hp','maxhp','atk','sp','skills','ultLvl','stats','tal','orders','potions','artifacts','legacy'];
+function heroStore(){ if (!S.heroStore || typeof S.heroStore !== 'object') S.heroStore = {}; return S.heroStore; }
+function heroOwned(id){ return id === 'main' || (S.heroesOwned||[]).indexOf(id) >= 0; }
+function heroSaveProfile(){
+  var st = heroStore(), p = {};
+  HERO_FIELDS.forEach(function(f){ if (S.hero[f] !== undefined) p[f] = JSON.parse(JSON.stringify(S.hero[f])); });
+  st[S.heroId || 'main'] = p;
+}
+function heroLoadProfile(p){
+  HERO_FIELDS.forEach(function(f){ if (p[f] !== undefined) S.hero[f] = JSON.parse(JSON.stringify(p[f])); });
+  if (!S.hero.skills || typeof S.hero.skills !== 'object') S.hero.skills = {};
+  if (!S.hero.ultLvl || typeof S.hero.ultLvl !== 'object') S.hero.ultLvl = {};
+  if (!S.hero.stats) S.hero.stats = { hp:0, atk:0, def:0, crit:0, critdmg:0 };
+  if (!S.hero.tal) S.hero.tal = {};
+  if (!S.hero.orders) S.hero.orders = {};
+  S.hero.artifacts = S.hero.artifacts || 0; S.hero.potions = S.hero.potions || 0; S.hero.sp = S.hero.sp || 0;
+  S.hero.lvl = S.hero.lvl || 1; S.hero.xp = S.hero.xp || 0;
+}
+function heroNewProfile(id, lvl){
+  var L = Math.max(1, lvl || 1);
+  // базовые (без множителей класса): heroMaxHp()/heroAtk() сами умножают их на cls.hp / cls.atk
+  var hp0 = 100 + 20*(L-1), atk0 = 14 + 4*(L-1);
+  return { cls:id, lvl:L, xp:0, hp:hp0, maxhp:hp0, atk:atk0, sp:1,
+    skills:{}, ultLvl:{}, stats:{hp:0,atk:0,def:0,crit:0,critdmg:0}, tal:{}, orders:{}, potions:3, artifacts:0, legacy:0 };
+}
+function heroGrant(id, why){
+  if (!HERO_NEW[id] || heroOwned(id)) return false;
+  if (!Array.isArray(S.heroesOwned)) S.heroesOwned = [];
+  var lvl = Math.max(1, Math.floor((S.hero.lvl || 1) * 0.6));
+  heroStore()[id] = heroNewProfile(id, lvl);
+  S.heroesOwned.push(id);
+  var C = HERO_CLASSES[id];
+  log('👥 Новый герой: ' + C.name + ' (ур. ' + lvl + ') — ' + (why || HERO_NEW[id].src || '') + '. Он ведёт свой отряд; сменить главного героя можно во вкладке «Герой».', 'lgold');
+  if (typeof toast === 'function') toast('👥 Новый герой: ' + C.name + ' (ур. ' + lvl + ')');
+  try { SND.levelUp && SND.levelUp(); } catch(e){}
+  return true;
+}
+function switchHero(id){
+  if (!heroOwned(id)){ toast('Этот герой ещё не найден'); return; }
+  if ((S.heroId || 'main') === id){ toast('Этот герой уже главный'); return; }
+  heroSaveProfile();
+  var st = heroStore();
+  if (!st[id]) st[id] = heroNewProfile(id, Math.max(1, Math.floor((S.hero.lvl || 1) * 0.6)));
+  var p = st[id];
+  heroLoadProfile(p);
+  S.hero.cls = p.cls || (id === 'main' ? S.hero.cls : id);
+  S.heroId = id;
+  S.hero.clsChosen = true;
+  S.hero.hp = Math.max(1, Math.min(S.hero.hp || 1, heroMaxHp()));
+  var C = HERO_CLASSES[S.hero.cls] || { name: S.hero.cls };
+  log('👥 Главным героем стал ' + C.name + ' (ур. ' + S.hero.lvl + ')', 'lgold');
+  refreshUI(); save();
+}
+// Бонусы отрядов всех найденных героев (складываются): field = 'army' | 'heroAtk' | 'loot'
+function heroesBonus(field){
+  var m = 0, cur = S.heroId || 'main';
+  var st = (S.heroStore && typeof S.heroStore === 'object') ? S.heroStore : {};
+  var ids = ['main'].concat(S.heroesOwned || []);
+  ids.forEach(function(id){
+    var cid = (id === 'main') ? ((st.main && st.main.cls) || (cur === 'main' ? S.hero.cls : null)) : id;
+    var C = cid && HERO_CLASSES[cid];
+    if (C && C.passive && C.passive[field]) m += C.passive[field];
+  });
+  return m;
+}
+// ==================== ОТРЯДЫ: несколько маршей одновременно ====================
+// Каждый найденный герой ведёт свой отряд: лимит одновременных набегов/штурмов =
+// 1 + число найденных героев (до 4). Свободный герой назначается вождём марша
+// автоматически (main → затем остальные найденные); его имя видно в списке походов.
+function squadLimit(){ return Math.min(4, 1 + (S.heroesOwned || []).length); }
+function marchesActive(){ var n = 0; for (var i=0;i<S.marches.length;i++) if (S.marches[i].end > Date.now()) n++; return n; }
+function heroLabel(id){
+  if (!id || id === 'main'){
+    var c = (S.heroStore && S.heroStore.main && HERO_CLASSES[S.heroStore.main.cls]) || heroCls();
+    return c ? c.name.replace(/^[^ ]+ /, '') : 'ваш герой';
+  }
+  var C = HERO_CLASSES[id]; return C ? C.name.replace(/^[^ ]+ /, '') : id;
+}
+function marchFreeHero(){
+  var busy = {}, now = Date.now();
+  for (var i=0;i<S.marches.length;i++){ var m = S.marches[i]; if (m.end > now && m.hero) busy[m.hero] = true; }
+  var ids = ['main'].concat(S.heroesOwned || []);
+  for (var k=0;k<ids.length;k++) if (!busy[ids[k]]) return ids[k];
+  return null;
+}
+// Сервер сообщает список героев-пленников (npc/win, sync, boss/strike): выдаём новых
+function syncServerHeroes(list){
+  if (!Array.isArray(list)) return;
+  list.forEach(function(id){ if (HERO_NEW[id] && !heroOwned(id)) heroGrant(id, 'освобождён из плена'); });
+}
 function skillDef(cid){
   var list = HERO_SKILLS[S.hero.cls] || [];
   for (var i=0;i<list.length;i++) if (list[i].id===cid) return list[i];
@@ -10577,6 +10799,7 @@ function refreshHero(){
   renderTalentPanel(body);
   renderOrderPanel(body);
   renderExchangePanel(body);
+  renderHeroesPanel(body);
   // главные действия героя — первыми
   var b1 = document.createElement('button'); b1.className='gold';
   b1.textContent = '🗡 В подземелье (ур. ' + S.dungeon + (S.dungeon%5===0? ', ⚠ БОСС' : '') + ')';
@@ -10626,6 +10849,47 @@ function refreshHero(){
     hint.textContent = hasBuilding('healer')? 'Зелий нет — сварите их в палатке целителя' : 'Зелья варятся в палатке целителя';
     btns.appendChild(hint);
   }
+}
+function renderHeroesPanel(body){
+  var prev = document.getElementById('heroesPanel'); if (prev && prev.parentNode) prev.parentNode.removeChild(prev);
+  var d = document.createElement('div'); d.id = 'heroesPanel';
+  d.style.cssText = 'border:1px solid #93712f; border-radius:8px; padding:6px 8px; margin:6px 0;';
+  var cur = S.heroId || 'main';
+  var owned = ['main'].concat(S.heroesOwned || []);
+  var st = (S.heroStore && typeof S.heroStore === 'object') ? S.heroStore : {};
+  function pTxt(C){
+    if (!C || !C.passive) return 'стартовый класс — ведёт главный отряд';
+    var p = C.passive, a = [];
+    if (p.army) a.push('+' + Math.round(p.army*100) + '% к силе армии');
+    if (p.heroAtk) a.push('+' + Math.round(p.heroAtk*100) + '% к атаке героя');
+    if (p.loot) a.push('+' + Math.round(p.loot*100) + '% к наградам');
+    return 'отряд: ' + a.join(', ');
+  }
+  var h = document.createElement('div');
+  h.innerHTML = '<b style="color:#ffe9a8">👥 Герои и отряды</b> <span class="cost">— найдено ' + owned.length + ' из 4. Каждый найденный герой ведёт свой отряд: его бонус действует всегда, даже когда он не главный. Главный герой ходит в подземелья и осады.</span>';
+  d.appendChild(h);
+  owned.forEach(function(id){
+    var cls = (id === 'main') ? ((st.main && st.main.cls) || (cur === 'main' ? S.hero.cls : null)) : id;
+    var C = HERO_CLASSES[cls] || { name: '—' };
+    var lvl = (id === cur) ? S.hero.lvl : ((st[id] && st[id].lvl) || 1);
+    var r = document.createElement('div'); r.style.cssText = 'margin-top:4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;';
+    var sp = document.createElement('span');
+    sp.innerHTML = '<b style="color:#ffe9a8">' + C.name + '</b> <span class="cost">ур. ' + lvl + (id === cur ? ' • <b style="color:#8fd67a">главный герой</b>' : '') + '</span><br><span class="cost">' + pTxt(C) + '</span>';
+    r.appendChild(sp);
+    if (id !== cur){
+      var b = document.createElement('button'); b.className = 'gold'; b.textContent = 'Сделать главным';
+      b.onclick = function(){ switchHero(id); };
+      r.appendChild(b);
+    }
+    d.appendChild(r);
+  });
+  var missing = Object.keys(HERO_NEW).filter(function(id){ return owned.indexOf(id) < 0; });
+  if (missing.length){
+    var m = document.createElement('div'); m.className = 'cost'; m.style.marginTop = '6px';
+    m.innerHTML = 'Ещё не найдены: ' + missing.map(function(id){ return HERO_CLASSES[id].name + ' — ' + HERO_NEW[id].src; }).join(' • ');
+    d.appendChild(m);
+  }
+  body.appendChild(d);
 }
 var skillOpen = false;
 var HERO_STAT_MAX = 10;
@@ -10845,7 +11109,7 @@ function renderClassPanel(body, btns){
   var prev2 = document.getElementById('skillPanel'); if (prev2 && prev2.parentNode) prev2.parentNode.removeChild(prev2);
   if (!S.hero.cls){
     var cards = document.createElement('div'); cards.id = 'classCards';
-    Object.keys(HERO_CLASSES).forEach(function(cid){
+    Object.keys(HERO_CLASSES).filter(function(cid){ return !HERO_CLASSES[cid].hidden; }).forEach(function(cid){
       var C = HERO_CLASSES[cid];
       var card = document.createElement('div');
       card.style.cssText = 'border:1px solid #93712f; border-radius:8px; padding:6px 8px; margin:4px 0;';
@@ -12631,12 +12895,12 @@ function refreshMap(force){
     if (ni){ ni.value = alVal; try{ ni.focus(); ni.setSelectionRange(alPos, alPos); }catch(e){} }
   }
   if (S.marches.length){
-    var hdM = document.createElement('div'); hdM.className='adm-lbl'; hdM.textContent = '⚔ Войско в походе';
+    var hdM = document.createElement('div'); hdM.className='adm-lbl'; hdM.textContent = '⚔ Отряды в походе (' + marchesActive() + ' из ' + squadLimit() + ')';
     body.appendChild(hdM);
     S.marches.forEach(function(m){
       var left = Math.max(0, m.end-Date.now());
       var row = document.createElement('div'); row.className='mapcity';
-      row.innerHTML = '<span class="name">⚔ → ' + m.city + '</span><span class="caravan">в пути ' + Math.ceil(left/1000) + ' с • сила ' + m.ap + ' против ~' + m.def + '</span>';
+      row.innerHTML = '<span class="name">⚔ → ' + m.city + (m.hero ? ' <span class="cost">(' + heroLabel(m.hero) + ')</span>' : '') + '</span><span class="caravan">в пути ' + Math.ceil(left/1000) + ' с' + (m.ap ? ' • сила ' + m.ap : '') + (m.def ? ' против ~' + m.def : '') + '</span>';
       body.appendChild(row);
     });
   }
@@ -12670,7 +12934,7 @@ function refreshMap(force){
     var ba = document.createElement('button'); ba.className='small';
     var cd = S.raidCd[city.name] && Date.now() < S.raidCd[city.name];
     ba.textContent = '⚔ Напасть';
-    ba.disabled = !exp || cd || S.marches.length>0 || !hasBuilding('scouts');
+    ba.disabled = !exp || cd || marchesActive() >= squadLimit() || !hasBuilding('scouts');
     if (cd) ba.textContent = '⚔ Разграблено (' + fmtTime(S.raidCd[city.name]-Date.now()) + ')';
     ba.onclick = function(){ attackCity(city.name); };
     wrap.appendChild(ba);

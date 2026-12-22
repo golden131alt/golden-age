@@ -135,7 +135,7 @@ const DATA_FILE = path.join(DATA_DIR, 'players.json');
 const CHAT_FILE = path.join(DATA_DIR, 'chat.json');
 const ATTACK_FILE = path.join(DATA_DIR, 'attacks.json');
 
-let players = loadFile(DATA_FILE, {});
+let players = loadPlayersFromShards() || loadFile(DATA_FILE, {});
 let chat = loadFile(CHAT_FILE, []);
 const ALLIANCE_FILE = path.join(DATA_DIR, 'alliances.json');
 let alliances = loadFile(ALLIANCE_FILE, {});
@@ -153,7 +153,7 @@ const saveRaids = () => saveFile(RAID_FILE, raids);
 // Альянсы: умения, которые участники покупают на выбор — ресурсами,
 // кристаллами или дукатами; бонусы действуют на весь альянс.
 // ============================================================
-const WORLD_SIZE = 40;
+const WORLD_SIZE = 60;   // 60×60 = 3600 клеток (было 40×40 = 1600): запас под ~2000+ городов
 const MARCH_SEC_PER_CELL = process.env.GA_TEST ? 1 : 20;
 const MOVE_CD = process.env.GA_TEST ? 800 : 10 * 60000;      // перенос города — раз в 10 минут
 const ALLY_PERK_MAX = 10;
@@ -193,22 +193,22 @@ const NPCS = [
   // ЭНДГЕЙМ-КРЕПОСТИ: сильные гарнизоны (эндгейм-контент), у каждой свой СОСТАВ войск
   // (share — доли стандартных типов в %), поэтому контр-состав армии и особые отряды
   // решают исход. tier — условная ступень сложности (для подсказок в карточке).
-  { id:'bandits',  name:'Логово разбойников', x:7,  y:6,  def:2600,  walls:2200, unit:'berserker',   count:8, cd:8*3600000,  tier:1,
+  { id:'bandits',  name:'Логово разбойников', x:9,  y:8,  def:2600,  walls:2200, unit:'berserker',   count:8, cd:8*3600000,  tier:1,
     share:{ inf:60, mage:20, cav:20, treb:0 },
     desc:'Лагерь лесных разбойников за частоколом: ощетинившаяся пиками пехота и засады в кустах.' },
-  { id:'griffins', name:'Гнездо грифонов',    x:32, y:8,  def:4400,  walls:3600, unit:'griffin',     count:5, cd:10*3600000, tier:2,
+  { id:'griffins', name:'Гнездо грифонов',    x:46, y:10,  def:4400,  walls:3600, unit:'griffin',     count:5, cd:10*3600000, tier:2,
     share:{ inf:20, mage:40, cav:30, treb:10 },
     desc:'Скалистое гнездо на отрогах: тучи лучников и грифоны, пикирующие с высоты на требушеты.' },
-  { id:'mercs',    name:'Лагерь наёмников',   x:21, y:13, def:3800,  walls:3000, unit:'landsknecht', count:8, cd:8*3600000,  tier:1,
+  { id:'mercs',    name:'Лагерь наёмников',   x:30, y:16, def:3800,  walls:3000, unit:'landsknecht', count:8, cd:8*3600000,  tier:1,
     share:{ inf:50, mage:15, cav:35, treb:0 },
     desc:'Шатры вольных отрядов: тяжёлая конница и алебардщики, готовые драться за того, кто смелее.' },
-  { id:'warlock',  name:'Башня колдуна',      x:11, y:31, def:6400,  walls:5400, unit:'warlock',     count:6, cd:12*3600000, tier:2,
+  { id:'warlock',  name:'Башня колдуна',      x:14, y:45, def:6400,  walls:5400, unit:'warlock',     count:6, cd:12*3600000, tier:2,
     share:{ inf:25, mage:45, cav:15, treb:15 },
     desc:'Чёрная башня над оврагом: колдуны, град стрел и зачарованные баллисты.' },
-  { id:'undead',   name:'Курган нежити',      x:30, y:32, def:8600,  walls:7000, unit:'cataphract',  count:6, cd:12*3600000, tier:3,
+  { id:'undead',   name:'Курган нежити',      x:44, y:47, def:8600,  walls:7000, unit:'cataphract',  count:6, cd:12*3600000, tier:3,
     share:{ inf:45, mage:10, cav:40, treb:5 },
     desc:'Древний курган: костяная конница в ржавой броне и стена щитов, не знающая страха.' },
-  { id:'frost',    name:'Ледяная застава',    x:5,  y:21, def:12000, walls:9500, unit:'frost',       count:4, cd:16*3600000, tier:3,
+  { id:'frost',    name:'Ледяная застава',    x:7,  y:30, def:12000, walls:9500, unit:'frost',       count:4, cd:16*3600000, tier:3,
     share:{ inf:35, mage:20, cav:25, treb:20 },
     desc:'Застава на северном склоне: ледяные великаны, снежные засады и баллисты на стенах. Эндгейм-цель.' }
 ];
@@ -263,11 +263,11 @@ const ELITE = {
 // армии. Когда HP падает до нуля, награду получают ВСЕ, кто нанёс ему урон: уникальный
 // артефакт (один раз), 💎 и 💰. Босс возрождается через respawnMs.
 const BOSSES = [
-  { id:'dragon', name:'Пепельный дракон', icon:'🐉', x:19, y:6,  hp:24000, atk:180, respawnMs: 24*3600000, art:'bs_crown',   gems:40, gold:6000,  tier:1,
+  { id:'dragon', name:'Пепельный дракон', icon:'🐉', x:30, y:7,  hp:24000, atk:180, respawnMs: 24*3600000, art:'bs_crown',   gems:40, gold:6000,  tier:1,
     desc:'Древний дракон, спаливший северные пашни. В одиночку его не одолеть — бейте всем миром и альянсом.' },
-  { id:'lich',   name:'Король-лич',       icon:'💀', x:3,  y:33, hp:32000, atk:210, respawnMs: 30*3600000, art:'bs_scepter', gems:50, gold:8000,  tier:2,
+  { id:'lich',   name:'Король-лич',       icon:'💀', x:5,  y:52, hp:32000, atk:210, respawnMs: 30*3600000, art:'bs_scepter', gems:50, gold:8000,  tier:2,
     desc:'Владыка мёртвых из затопленных склепов. Поднимает павших и глушит магию.' },
-  { id:'titan',  name:'Горный титан',     icon:'🗿', x:36, y:35, hp:42000, atk:240, respawnMs: 36*3600000, art:'bs_heart',   gems:60, gold:10000, tier:3,
+  { id:'titan',  name:'Горный титан',     icon:'🗿', x:54, y:54, hp:42000, atk:240, respawnMs: 36*3600000, art:'bs_heart',   gems:60, gold:10000, tier:3,
     desc:'Живая гора в броне из древних плит. Сокрушает стены одним ударом — свалить его можно только объединённым штурмом.' }
 ];
 let BOSS_STATE = {};
@@ -289,6 +289,32 @@ function bossInfo(b){
            desc:b.desc, art:b.art, gems:b.gems, gold:b.gold, dead, respawnAt: dead ? Math.max(0, (st.respawnAt || 0) - now) : 0,
            contributors: Object.keys(st.contributors || {}).length };
 }
+// Стартовая нормализация: если город игрока оказался на клетке NPC-крепости или босса
+// (например, после переноса крепостей при расширении мира) — переселяем его на ближайшую
+// свободную клетку, чтобы карта оставалась без наложений.
+function repairReservedCells(){
+  let moved = 0;
+  for (const k in players){
+    const pl = players[k]; if (!pl || pl.banned) continue;
+    const rsv = NPCS.find(n => n.x === pl.x && n.y === pl.y) || BOSSES.find(b => b.x === pl.x && b.y === pl.y);
+    if (!rsv) continue;
+    let best = null, bestD = Infinity;
+    for (let dy = -45; dy <= 45; dy++) for (let dx = -45; dx <= 45; dx++){
+      const x = pl.x + dx, y = pl.y + dy;
+      if (x < 0 || y < 0 || x >= WORLD_SIZE || y >= WORLD_SIZE) continue;
+      const d = dx * dx + dy * dy; if (d >= bestD) continue;
+      if (cellBusy(x, y, k)) continue;
+      bestD = d; best = { x: x, y: y };
+    }
+    if (best){
+      console.log('↔ «' + pl.city + '» перенесён с (' + pl.x + ',' + pl.y + ') на (' + best.x + ',' + best.y + '): на старой клетке ' + rsv.name);
+      pl.x = best.x; pl.y = best.y; moved++;
+    }
+  }
+  if (moved){ savePlayers(); console.log('↔ всего перенесено городов: ' + moved); }
+}
+// запускаем после полной инициализации модуля (savePlayers объявлен ниже по файлу)
+setTimeout(function(){ try { repairReservedCells(); } catch(e){ console.error('repairReservedCells: ' + e.message); } }, 50);
 // Уровни элитных артефактов: 1..ELITE_MAX_LVL. Повторная победа над крепостью-источником
 // с шансом ELITE_UPGRADE_CHANCE (10%) повышает уровень артефакта на 1 (статы растут на +25% за уровень).
 const ELITE_MAX_LVL = 5;
@@ -297,6 +323,26 @@ function eliteOfNpc(id){ for (const k in ELITE){ if (ELITE[k].npc === id) return
 function eliteNorm(pl){
   if (!Array.isArray(pl.elite)) pl.elite = [];
   if (!pl.eliteLvl || typeof pl.eliteLvl !== 'object') pl.eliteLvl = {};
+}
+// ---- герои-пленники: ranger / necromancer — редкий дроп из NPC-крепостей (шанс 5%);
+// dragonborn — секретный, тому, кто 5 раз нанёс боссу больше всех урона (bossTop).
+// ---- ОТРЯДЫ: каждый найденный герой позволяет вести ещё один набег/штурм одновременно.
+// Список маршей города — pl.pvpRaids = [{ target, end, hero }]; старый одиночный
+// pl.pvpRaid (до этой механики) переносится в массив при первом обращении.
+const SQUAD_MAX = 4;
+function squadLimitOf(pl){ return Math.min(SQUAD_MAX, 1 + ((pl.heroes && pl.heroes.length) || 0)); }
+function pvpRaidsOf(pl){
+  if (!Array.isArray(pl.pvpRaids)){
+    pl.pvpRaids = [];
+    if (pl.pvpRaid){ pl.pvpRaids.push(pl.pvpRaid); delete pl.pvpRaid; }
+  }
+  return pl.pvpRaids;
+}
+const HERO_DROP_CHANCE = 0.05;
+const HERO_CAPTIVES = ['ranger', 'necromancer'];
+function heroNorm(pl){
+  if (!Array.isArray(pl.heroes)) pl.heroes = [];
+  pl.bossTop = pl.bossTop || 0;
 }
 const MERC_UNITS = {
   landsknecht:{ name:'Ландскнехт',            power:22, gold:120 },
@@ -452,6 +498,7 @@ function settleWorld(now){
     if (pl.incoming && !pl.incoming.claimed && now > pl.incoming.end + 10*60000) delete pl.incoming;
     if (pl.incoming && pl.incoming.claimed && now > (pl.incoming.claimedAt || pl.incoming.end) + 30*60000) delete pl.incoming;
     if (pl.pvpRaid && now > pl.pvpRaid.end + 10*60000) delete pl.pvpRaid;
+    if (Array.isArray(pl.pvpRaids)) pl.pvpRaids = pl.pvpRaids.filter(r => r && now <= (r.end || 0) + 10*60000);
     if (pl.reinf) pl.reinf = pl.reinf.filter(r => (r.expire || 0) > now);
   });
 }
@@ -572,14 +619,69 @@ function saveFile(f, obj){
 // players.json пишется не на каждый запрос, а «пачкой»: первый вызов ставит таймер,
 // следующие в течение 700 мс просто продлеваются/игнорируются. Раньше каждый /api/sync
 // от каждого игрока синхронно переписывал весь файл и блокировал event loop.
-let __playersTimer = null;
+// ---- ШАРДИРОВАННОЕ ХРАНЕНИЕ ИГРОКОВ ----
+// Вместо перезаписи всего players.json на каждый flush пишем только изменившихся игроков
+// в отдельные файлы data/p/<hh>/<md5(key)>.json (атомарно через .tmp). Полный players.json
+// остаётся снапшотом и пишется раз в 5 минут (и при SIGTERM) — как резервная копия.
+function shardDir(){ return path.join(DATA_DIR, 'p'); }
+function shardPath(k){
+  const h = crypto.createHash('md5').update(k).digest('hex');
+  return path.join(shardDir(), h.slice(0, 2), h + '.json');
+}
+const __shardLast = new Map();   // key → последняя записанная JSON-строка
+function writeShard(k, json){
+  try {
+    const f = shardPath(k);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    const tmp = f + '.' + process.pid + '.tmp';
+    fs.writeFileSync(tmp, json);
+    fs.renameSync(tmp, f);
+    __shardLast.set(k, json);
+  } catch(e){ console.error('shard write «' + k + '»: ' + e.message); }
+}
+function savePlayersShards(){
+  let changed = 0;
+  for (const k in players){
+    const json = JSON.stringify(players[k]);
+    if (__shardLast.get(k) === json) continue;   // не менялся — не пишем
+    writeShard(k, json); changed++;
+  }
+  return changed;
+}
+function loadPlayersFromShards(){
+  try {
+    if (!fs.existsSync(shardDir())) return null;
+    const out = {}; let n = 0;
+    for (const d of fs.readdirSync(shardDir())){
+      const dir = path.join(shardDir(), d);
+      let st; try { st = fs.statSync(dir); } catch(e){ continue; }
+      if (!st.isDirectory()) continue;
+      for (const f of fs.readdirSync(dir)){
+        if (!f.endsWith('.json')) continue;
+        try {
+          const pl = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+          if (pl && pl.city){ out[keyOf(pl.city)] = pl; n++; }
+        } catch(e){}
+      }
+    }
+    return n ? out : null;
+  } catch(e){ return null; }
+}
+let __playersTimer = null, __snapNext = 0;
 const flushPlayers = () => {
   if (__playersTimer){ clearTimeout(__playersTimer); __playersTimer = null; }
+  try { savePlayersShards(); } catch(e){ console.error('shards: ' + e.message); }
   saveFile(DATA_FILE, players);
 };
 const savePlayers = () => {
   if (__playersTimer) return;
-  __playersTimer = setTimeout(() => { __playersTimer = null; saveFile(DATA_FILE, players); }, 700);
+  __playersTimer = setTimeout(() => {
+    __playersTimer = null;
+    let changed = 0;
+    try { changed = savePlayersShards(); } catch(e){ console.error('shards: ' + e.message); }
+    // полный players.json — редко (снапшот/бэкап), а не на каждый flush
+    if (Date.now() >= __snapNext){ __snapNext = Date.now() + 5 * 60000; saveFile(DATA_FILE, players); }
+  }, 700);
 };
 for (const sig of ['SIGTERM', 'SIGINT', 'beforeExit']) {
   try { process.on(sig, () => { try { flushPlayers(); } catch(e){} if (sig !== 'beforeExit') process.exit(0); }); } catch(e){}
@@ -589,19 +691,58 @@ const saveAttacks = () => saveFile(ATTACK_FILE, attacks);
 const saveAlliances = () => saveFile(ALLIANCE_FILE, alliances);
 function keyOf(name){ return String(name || '').toLowerCase().trim(); }
 
-function send(res, code, obj){
-  const data = JSON.stringify(obj);
-  res.writeHead(code, {
+function jsonHeaders(){
+  return {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': (typeof ALLOW_ORIGIN === 'string' ? ALLOW_ORIGIN : '*'),
-    'Vary': 'Origin',
+    'Vary': 'Origin, Accept-Encoding',
     'Access-Control-Allow-Headers': 'Content-Type,X-Admin-Token,X-City-Token',
     'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
     'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
-    'Content-Length': Buffer.byteLength(data)
-  });
+    'X-Content-Type-Options': 'nosniff'
+  };
+}
+function wantsGzip(res){
+  const ae = (res && res.req && res.req.headers && res.req.headers['accept-encoding']) || '';
+  return /\bgzip\b/.test(ae);
+}
+function send(res, code, obj){
+  const data = JSON.stringify(obj);
+  // крупные JSON (карта, списки) отдаём gzip'ом: 500 КБ → ~70 КБ
+  if (data.length > 1400 && typeof zlib !== 'undefined' && zlib && wantsGzip(res)){
+    try {
+      const gz = zlib.gzipSync(data, { level: 6 });
+      const h = jsonHeaders();
+      h['Content-Encoding'] = 'gzip';
+      h['Content-Length'] = gz.length;
+      res.writeHead(code, h);
+      return res.end(gz);
+    } catch(e){}
+  }
+  const h2 = jsonHeaders();
+  h2['Content-Length'] = Buffer.byteLength(data);
+  res.writeHead(code, h2);
   res.end(data);
+}
+// Небольшой кэш готовых ответов (сжатых): /api/map пересобирается не чаще раза в TTL.
+const __sendCache = new Map();
+function sendCached(res, code, key, obj, ttlMs){
+  const now = Date.now();
+  let e = __sendCache.get(key);
+  if (!e || e.code !== code || now - e.ts > ttlMs){
+    const json = JSON.stringify(obj);
+    e = { ts: now, code: code, json: json, gz: null };
+    if (json.length > 8000){ try { e.gz = zlib.gzipSync(json, { level: 5 }); } catch(err){ e.gz = null; } }
+    __sendCache.set(key, e);
+    if (__sendCache.size > 96){ const k0 = __sendCache.keys().next().value; __sendCache.delete(k0); }
+  }
+  const h = jsonHeaders();
+  if (e.gz && wantsGzip(res)){
+    h['Content-Encoding'] = 'gzip'; h['Content-Length'] = e.gz.length;
+    res.writeHead(code, h); return res.end(e.gz);
+  }
+  h['Content-Length'] = Buffer.byteLength(e.json);
+  res.writeHead(code, h); res.end(e.json);
 }
 function body(req){
   return new Promise((ok, bad) => {
@@ -671,13 +812,18 @@ function ownerGuard(res, req, pl) {
 const ipHits = new Map();
 function rateLimit(req, bucket, limit, windowMs) {
   const ip = (req.socket && req.socket.remoteAddress) || 'unknown';
-  const k = bucket + '|' + ip;
+  return rateLimitK(bucket, ip, limit, windowMs);
+}
+// Лимит по произвольному ключу (например, по городу/токену, а не по IP) — чтобы за одним
+// NAT/провайдером могли спокойно играть десятки игроков.
+function rateLimitK(bucket, key, limit, windowMs) {
+  const k = bucket + '|' + key;
   const now = Date.now();
   const arr = (ipHits.get(k) || []).filter(t => now - t < windowMs);
   if (arr.length >= limit) { ipHits.set(k, arr); return false; }
   arr.push(now);
   ipHits.set(k, arr);
-  if (ipHits.size > 4000) ipHits.clear();
+  if (ipHits.size > 8000) ipHits.clear();
   return true;
 }
 
@@ -1030,10 +1176,44 @@ function floorRes(res){
 // Пакеты дукатов — должны совпадать с DPACKS в игре
 const PACKS = { p100: { ducats: 100, price: 99, name: 'Горсть дукатов' }, p500: { ducats: 500, price: 449, name: 'Кошель дукатов' }, p1200: { ducats: 1200, price: 999, name: 'Сундук дукатов' } };
 
-function emptyPlayer(city){
-  // координаты на глобальной карте: стабильный хеш имени → 40×40
+// -------- ЗАНЯТОСТЬ КЛЕТОК МИРА --------
+// Клетка занята, если на ней стоит город другого игрока, NPC-крепость или босс.
+function cellBusy(x, y, exceptKey){
+  for (const k in players){
+    if (k === exceptKey) continue;
+    const pl = players[k]; if (!pl || pl.banned) continue;
+    if (pl.x === x && pl.y === y) return true;
+  }
+  for (const n of NPCS) if (n.x === x && n.y === y) return true;
+  for (const b of BOSSES) if (b.x === x && b.y === y) return true;
+  return false;
+}
+// Свободная клетка для нового города: ближайшая к хеш-позиции имени (хеш остаётся «якорем»,
+// но при совпадении ищем ближайшую свободную по спирали — карта заполняется без наложений).
+function freeCellFor(city){
+  const N = WORLD_SIZE;
   const h = crypto.createHash('md5').update(keyOf(city)).digest();
-  const x = h[0] % 40, y = h[1] % 40;
+  const hx = h[0] % N, hy = h[1] % N;
+  if (!cellBusy(hx, hy)) return { x: hx, y: hy };
+  let best = null, bestD = Infinity;
+  for (let r = 1; r < N; r++){
+    if (best && r * r > bestD) break;
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++){
+      if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+      const x = hx + dx, y = hy + dy;
+      if (x < 0 || y < 0 || x >= N || y >= N) continue;
+      const d = dx * dx + dy * dy;
+      if (d < bestD && !cellBusy(x, y)){ bestD = d; best = { x: x, y: y }; }
+    }
+  }
+  if (best) return best;
+  // карта полностью забита — отдаём якорную клетку (дальше город можно перенести вручную)
+  return { x: hx, y: hy };
+}
+function emptyPlayer(city){
+  // координаты на глобальной карте: хеш имени как якорь, но только на свободную клетку
+  const c = freeCellFor(city);
+  const x = c.x, y = c.y;
   return { city: city, x: x, y: y, heroLvl: 1, dungeon: 1, wave: 0, rep: 0,
            endlessBest: 0, ducats: 0, armyPower: 0, wall: 1,
            gold: 0, food: 0, updated: Date.now(), banned: false,
@@ -1128,9 +1308,11 @@ const server = http.createServer(async (req, res) => {
         players: Object.keys(players).length, chat: chat.length, admin: !!ADMIN_PASS });
     }
     if (req.method === 'POST' && p === '/api/sync'){
-      if (!rateLimit(req, 'sync', 180, 60000)) return send(res, 429, { error: 'Слишком часто — подождите минуту' });
       const b = await body(req);
       const cityName = validName(b.city);
+      // лимит — на город (игрока), а не на IP: за одним NAT может быть много игроков
+      const rlKey = cityName ? ('c:' + keyOf(cityName)) : ('ip:' + ((req.socket && req.socket.remoteAddress) || 'unknown'));
+      if (!rateLimitK('sync', rlKey, 60, 60000)) return send(res, 429, { error: 'Слишком часто — подождите минуту' });
       if (!cityName) return send(res, 400, { error: 'Имя города: 2–20 символов, только буквы, цифры, пробел и . , \' -' });
       const k = keyOf(cityName);
       const prev = players[k];
@@ -1276,6 +1458,7 @@ const server = http.createServer(async (req, res) => {
         ally: pl.alliance ? { name: pl.alliance, perks: allyPerksOf(pl.alliance), perkProg: allyProgressOf(pl.alliance), leader: (alliances[keyOf(pl.alliance)] || {}).leader || null, open: !!(alliances[keyOf(pl.alliance)] || {}).open } : null,
         units: (npcUnitsNorm(pl), bpNorm(pl), eliteNorm(pl), pl.units), merchant: !!pl.merchant, npcWins: pl.npcWins || 0,
         elite: pl.elite, eliteLvl: (eliteNorm(pl), pl.eliteLvl),
+        heroes: (heroNorm(pl), pl.heroes), bossTop: pl.bossTop || 0,
         bp: pl.bp, bpHires: pl.bpHires, bpCfg: { parts: BP_PARTS, count: BP_HIRE_COUNT, perDay: BP_HIRES_PER_DAY },
         invites: (pl.invites && Object.keys(pl.invites).length) ? Object.keys(pl.invites).map(n => pl.invites[n]) : null,
         clientVersion: getClientVer(),
@@ -1722,7 +1905,12 @@ const server = http.createServer(async (req, res) => {
       const rq = qc ? players[qc] : null;
       const viewer = (rq && ownerOk(req, rq)) ? rq : null;
       const now = Date.now();
-      const arr = Object.values(players).filter(x => !x.banned).map(x => {
+      // необязательный вьюпорт /api/map?x0=&y0=&x1=&y1= — отдать только объекты внутри прямоугольника
+      const vx0 = parseInt(url.searchParams.get('x0'), 10), vy0 = parseInt(url.searchParams.get('y0'), 10);
+      const vx1 = parseInt(url.searchParams.get('x1'), 10), vy1 = parseInt(url.searchParams.get('y1'), 10);
+      const hasView = isFinite(vx0) && isFinite(vy0) && isFinite(vx1) && isFinite(vy1);
+      const inView = (x, y) => !hasView || (x >= vx0 && x <= vx1 && y >= vy0 && y <= vy1);
+      const arr = Object.values(players).filter(x => !x.banned && inView(x.x, x.y)).map(x => {
         const k = keyOf(x.city);
         const own = !!viewer && k === keyOf(viewer.city);
         const sc = (viewer && viewer.scouted) ? viewer.scouted[k] : null;
@@ -1739,12 +1927,14 @@ const server = http.createServer(async (req, res) => {
           lastSeen: x.lastSeen || 0
         };
       });
-      const raidArr = Object.values(raids).map(r => ({ id: r.id, target: r.target,
+      const raidArr = Object.values(raids).filter(r => { const tpk = keyOf(r.target); const tp = players[tpk]; return !hasView || (tp && inView(tp.x, tp.y)); }).map(r => ({ id: r.id, target: r.target,
         initiator: r.initiator, members: r.members.map(m => m.city),
         count: r.members.length, max: RAID_MAX, end: r.end }));
       const me = viewer ? { x: viewer.x, y: viewer.y, alliance: viewer.alliance || null, moveAt: viewer.moveAt || 0, moveCd: MOVE_CD } : null;
-      return send(res, 200, { cities: arr, raids: raidArr, world: { size: WORLD_SIZE, secPerCell: MARCH_SEC_PER_CELL, perkMax: ALLY_PERK_MAX }, me: me,
-        npcs: NPCS.map(npcInfo), spec: SPEC_UNITS, merc: MERC_UNITS, bosses: BOSSES.map(bossInfo) });
+      const payload = { cities: arr, raids: raidArr, world: { size: WORLD_SIZE, secPerCell: MARCH_SEC_PER_CELL, perkMax: ALLY_PERK_MAX }, me: me,
+        npcs: NPCS.filter(n => inView(n.x, n.y)).map(npcInfo), spec: SPEC_UNITS, merc: MERC_UNITS, bosses: BOSSES.filter(b => inView(b.x, b.y)).map(bossInfo) };
+      // кэш ответа на 2.5 с (ключ — зритель + вьюпорт): одинаковый ответ не пересжимается каждый раз
+      return sendCached(res, 200, 'map|' + qc + '|' + (viewer ? 'v' : '-') + '|' + (hasView ? (vx0 + ',' + vy0 + ',' + vx1 + ',' + vy1) : 'all'), payload, 2500);
     }
     // ---------- разведка чужого города ----------
     // Успех, если лагерь разведчиков разведчика не ниже, чем у цели. После удачи
@@ -1788,7 +1978,15 @@ const server = http.createServer(async (req, res) => {
         return send(res, 403, { error: 'На союзников по альянсу нападать нельзя' });
       if ((def.shieldUntil || 0) > now)
         return send(res, 403, { error: 'На цель наложен щит — атака невозможна до ' + new Date(def.shieldUntil).toLocaleString('ru-RU') });
-      if (now - (rateAttack[ak] || 0) < 60000) return send(res, 429, { error: 'Набеги не чаще 1 раза в минуту' });
+      // Отряды: одновременно в походе не больше, чем героев (1 + найденные).
+      // Первый отряд выходит не чаще раза в минуту, следующие — пока есть свободный герой.
+      const myRaids = pvpRaidsOf(att);
+      const sqLimit = squadLimitOf(att);
+      const sinceAtk = now - (rateAttack[ak] || 0);
+      if (myRaids.length === 0 && sinceAtk < 60000) return send(res, 429, { error: 'Набеги не чаще 1 раза в минуту' });
+      if (myRaids.length > 0 && sinceAtk < 3000) return send(res, 429, { error: 'Слишком часто — подождите пару секунд' });
+      if (myRaids.length >= sqLimit)
+        return send(res, 409, { error: 'Все отряды в походе (' + myRaids.length + ' из ' + sqLimit + ') — дождитесь возврата или освободите героя' });
       // марш: время похода зависит от расстояния (20 с за клетку, умение альянса ускоряет)
       const mi = marchInfo(att, def);
       const eta = mi.ms;
@@ -1808,16 +2006,16 @@ const server = http.createServer(async (req, res) => {
         raids[dk] = { id: rid, target: def.city, initiator: att.city, ikey: ak, end: now + eta,
           members: [{ city: att.city, key: ak, power: power, armyP: attP }] };
         def.incoming = { from: att.city, key: ak, end: now + eta, power: power, coop: true, raidId: rid, armyP: attP };
-        att.pvpRaid = { target: dk, end: now + eta };
+        myRaids.push({ target: dk, end: now + eta, hero: (typeof b.hero === 'string' ? b.hero.slice(0, 24) : null) });
         saveRaids(); savePlayers();
         pushChat('', '⚔ «' + att.city + '» объявляет групповой штурм на «' + def.city + '» (1/' + RAID_MAX + ', ' + mi.cells + ' кл., в пути ~' + mi.mins + ' мин). Присоединиться можно на Карте до прибытия войска', true);
         return send(res, 200, { ok: true, eta: eta, cells: mi.cells, target: def.city, raidId: rid });
       }
       def.incoming = { from: att.city, key: ak, end: now + eta, power: power, armyP: attP };
-      att.pvpRaid = { target: dk, end: now + eta };
+      myRaids.push({ target: dk, end: now + eta, hero: (typeof b.hero === 'string' ? b.hero.slice(0, 24) : null) });
       savePlayers();
       pushChat('', '⚔ «' + att.city + '» объявляет набег на «' + def.city + '» — войско в пути (' + mi.cells + ' кл., ~' + mi.mins + ' мин)', true);
-      return send(res, 200, { ok: true, eta: eta, cells: mi.cells, target: def.city });
+      return send(res, 200, { ok: true, eta: eta, cells: mi.cells, target: def.city, squads: myRaids.length, squadLimit: sqLimit });
     }
     if (req.method === 'POST' && p === '/api/attack-arrive'){
       const b = await body(req);
@@ -1826,7 +2024,8 @@ const server = http.createServer(async (req, res) => {
       const att = players[ak], def = players[dk];
       if (!att || !def) return send(res, 404, { error: 'Один из городов не найден' });
       if (!ownerGuard(res, req, att)) return;
-      if (!att.pvpRaid || att.pvpRaid.target !== dk)
+      const myRaid = pvpRaidsOf(att).filter(x => x && x.target === dk)[0];
+      if (!myRaid)
         return send(res, 409, { error: 'Активного марша на этот город нет' });
       const inc = def.incoming;
       if (!inc || inc.key !== ak)
@@ -1996,7 +2195,7 @@ const server = http.createServer(async (req, res) => {
         win: win, gold: lootG, food: lootF, ts: now };
       def.reinf = []; // подкрепления израсходованы в обороне
       delete def.incoming;
-      delete att.pvpRaid;
+      att.pvpRaids = pvpRaidsOf(att).filter(x => x !== myRaid);
       if (isCoop) { delete raids[dk]; saveRaids(); }
       savePlayers();
       const rec = { id: attacks.length ? attacks[attacks.length-1].id + 1 : 1,
@@ -2108,13 +2307,15 @@ const server = http.createServer(async (req, res) => {
       const nx = Math.round(Number(b.x)), ny = Math.round(Number(b.y));
       if (!isFinite(nx) || !isFinite(ny) || nx < 0 || ny < 0 || nx >= WORLD_SIZE || ny >= WORLD_SIZE)
         return send(res, 400, { error: 'Координаты вне карты (0…' + (WORLD_SIZE - 1) + ')' });
-      if (pl.pvpRaid && pl.pvpRaid.end > now) return send(res, 403, { error: 'Войско в походе — перенос невозможен' });
+      if (pvpRaidsOf(pl).length || (pl.pvpRaid && pl.pvpRaid.end > now)) return send(res, 403, { error: 'Войско в походе — перенос невозможен' });
       if (pl.reinfOut && pl.reinfOut.end > now) return send(res, 403, { error: 'Подкрепление в пути — перенос невозможен' });
       if (pl.incoming && !pl.incoming.claimed && pl.incoming.end > now)
         return send(res, 403, { error: 'На ваш город идёт набег — переезд под огнём невозможен' });
       const cdLeft = MOVE_CD - (now - (pl.moveAt || 0));
       if (cdLeft > 0) return send(res, 429, { error: 'Перенос доступен раз в ' + (MOVE_CD >= 60000 ? Math.round(MOVE_CD / 60000) + ' мин' : (MOVE_CD / 1000) + ' с') + ' — осталось ' + Math.ceil(cdLeft / 1000) + ' с', cooldown: cdLeft });
       if (nx === pl.x && ny === pl.y) return send(res, 400, { error: 'Город уже стоит на этой клетке' });
+      const rsv = NPCS.find(n => n.x === nx && n.y === ny) || BOSSES.find(b => b.x === nx && b.y === ny);
+      if (rsv) return send(res, 409, { error: 'Клетка (' + nx + ', ' + ny + ') занята: там ' + (rsv.name || 'крепость') + ' — выберите свободную' });
       const occ = Object.keys(players).find(q => q !== k && !players[q].banned && players[q].x === nx && players[q].y === ny);
       if (occ) return send(res, 409, { error: 'Клетка (' + nx + ', ' + ny + ') занята городом «' + players[occ].city + '»' });
       const oldX = pl.x, oldY = pl.y;
@@ -2413,6 +2614,8 @@ const server = http.createServer(async (req, res) => {
       pl.bossDmg = (pl.bossDmg || 0) + dmg;
       pl.armyPower = Math.max(0, Math.round(power * 0.94));   // босс огрызается: −6% силы армии
       let killed = false;
+      let secretDrop = null;
+      heroNorm(pl);
       if (st.hp <= 0){
         killed = true;
         const winners = Object.keys(st.contributors);
@@ -2425,8 +2628,21 @@ const server = http.createServer(async (req, res) => {
           cp.gold = (cp.gold || 0) + (boss.gold || 0);
           cp.bossKills = (cp.bossKills || 0) + 1;
         }
+        // секретный герой: тот, кто нанёс боссу больше всех урона, получает +1; на 5-й раз — «Драконорождённый»
+        let topK = null, topD = 0;
+        for (const ck of winners){ if ((st.contributors[ck] || 0) > topD){ topD = st.contributors[ck] || 0; topK = ck; } }
+        const topP = topK ? players[topK] : null;
+        if (topP){
+          heroNorm(topP);
+          topP.bossTop = (topP.bossTop || 0) + 1;
+          if (topP.bossTop >= 5 && topP.heroes.indexOf('dragonborn') < 0){
+            topP.heroes.push('dragonborn'); secretDrop = 'dragonborn';
+            pushChat('', '🐲 «' + topP.city + '» пять раз нанёс боссам больше всех урона — награда: секретный герой Драконорождённый!', true);
+          }
+        }
         const artName = (ELITE[boss.art] || {}).name || '';
         pushChat('', '🏆 ' + boss.icon + ' ' + boss.name + ' повержен! Победителей: ' + winners.length + ' — каждому «' + artName + '», ' + boss.gems + ' 💎 и ' + boss.gold + ' 💰', true);
+        if (topP) pushChat('', '🎯 Больше всех урона по ' + boss.name + ' нанёс «' + topP.city + '» (' + topD + ') — счётчик добиваний: ' + (topP.bossTop || 0) + '/5', false);
         st.respawnAt = now + boss.respawnMs;
         st.contributors = {};
       }
@@ -2435,7 +2651,8 @@ const server = http.createServer(async (req, res) => {
       const elR = ELITE[boss.art] || {};
       return send(res, 200, { ok: true, dmg: dmg, hp: Math.max(0, st.hp), maxHp: boss.hp, killed: killed,
         armyPower: pl.armyPower, myDmg: pl.bossDmg || 0, cooldown: BOSS_HIT_CD, boss: bossInfo(boss),
-        reward: killed ? { art: boss.art, name: elR.name || '', icon: elR.icon || '', gems: boss.gems, gold: boss.gold } : null });
+        reward: killed ? { art: boss.art, name: elR.name || '', icon: elR.icon || '', gems: boss.gems, gold: boss.gold } : null,
+        heroDrop: secretDrop, heroes: pl.heroes, bossTop: pl.bossTop || 0 });
     }
 
     // ---------- NPC-крепости: штурм, награда, торговец, наёмники ----------
@@ -2491,6 +2708,15 @@ const server = http.createServer(async (req, res) => {
         pl.bp[u] = Math.min(BP_PARTS, (pl.bp[u] || 0) + 1);
         bpDrop = { unit: u, name: (SPEC_UNITS[u] || {}).name || u, part: pl.bp[u], parts: BP_PARTS, done: pl.bp[u] >= BP_PARTS, chance: Math.round(bpChance * 100) };
       }
+      // герой-пленник: в темнице крепости томится следопыт или некромант (шанс 5% на каждого)
+      heroNorm(pl);
+      let heroDrop = null;
+      const captPool = HERO_CAPTIVES.filter(h => pl.heroes.indexOf(h) < 0);
+      if (captPool.length && (process.env.GA_TEST ? true : Math.random() < HERO_DROP_CHANCE)){
+        heroDrop = process.env.GA_TEST ? captPool[0] : captPool[Math.floor(Math.random() * captPool.length)];
+        pl.heroes.push(heroDrop);
+        pushChat('', '🗝 «' + pl.city + '» освободил из плена героя (' + heroDrop + ') в крепости ' + n.name, true);
+      }
       // 1%: в разорённой крепости прятался странствующий торговец
       let merchantRoll = false;
       if (!pl.merchant && !pl.merchantPending && (process.env.GA_TEST ? true : Math.random() < 0.01)){ merchantRoll = true; pl.merchantPending = 1; }
@@ -2521,7 +2747,8 @@ const server = http.createServer(async (req, res) => {
       }
       savePlayers();
       return send(res, 200, { ok: true, unit: n.unit, count: n.count, units: pl.units, npcWins: pl.npcWins, merchantRoll: merchantRoll,
-        bp: bpDrop, bpAll: pl.bp, bpChance: Math.round(bpChance * 100), elite: eliteDrop, eliteAll: pl.elite, eliteLvl: pl.eliteLvl });
+        bp: bpDrop, bpAll: pl.bp, bpChance: Math.round(bpChance * 100), elite: eliteDrop, eliteAll: pl.elite, eliteLvl: pl.eliteLvl,
+        heroDrop: heroDrop, heroes: pl.heroes });
     }
     if (req.method === 'POST' && p === '/api/merchant/accept'){
       const b = await body(req);
@@ -2642,7 +2869,7 @@ const server = http.createServer(async (req, res) => {
       pl.heroLvl = 1; pl.dungeon = 1; pl.wall = 1;
       pl.hardReset = true;
       delete pl.reinf; delete pl.reinfOut; delete pl.lootIn;
-      delete pl.incoming; delete pl.pvpRaid;
+      delete pl.incoming; delete pl.pvpRaid; pl.pvpRaids = [];
       // пароль города сбрасывается: игрок зарегистрируется заново и начнёт с нуля
       delete pl.pass; delete pl.salt; delete pl.token;
       savePlayers();
