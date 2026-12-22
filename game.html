@@ -532,6 +532,41 @@
     <button data-a="potions">+5 зелий</button>
     <button data-a="heroHurt">Ранить героя</button>
   </div>
+  <div class="adm-lbl">🏗 Стройка (себе)</div>
+  <div class="grid">
+    <button data-a="b_upAll">Все здания → ур. ратуши</button>
+    <button data-a="b_thUp">Ратуша +1</button>
+    <button data-a="b_thMax">Ратуша → макс.</button>
+    <button data-a="b_finish">Закончить стройки</button>
+  </div>
+  <div class="adm-lbl">⚔ Армия (себе)</div>
+  <div class="grid">
+    <button data-a="a_add10">+10 всех отрядов</button>
+    <button data-a="a_add50">+50 всех отрядов</button>
+    <button data-a="a_maxRank">Отряды: макс. ранг</button>
+    <button data-a="a_noArmy">Обнулить армию</button>
+  </div>
+  <div class="adm-lbl">⚜ Особые отряды и добыча (себе)</div>
+  <div class="grid">
+    <button data-a="sp_all">+5 всех особых отрядов</button>
+    <button data-a="sp_berserker">🪓 Берсерк +5</button>
+    <button data-a="sp_griffin">🦅 Грифон +5</button>
+    <button data-a="sp_landsknecht">🗡 Ландскнехт +5</button>
+    <button data-a="sp_warlock">🔮 Тёмный маг +5</button>
+    <button data-a="sp_cataphract">🐴 Катафракт +5</button>
+    <button data-a="sp_frost">❄ Великан +5</button>
+    <button data-a="sp_crossbow">🏹 Арбалетчик +5</button>
+    <button data-a="sp_condottiere">⚔ Кондотьер +5</button>
+    <button data-a="bp_all">Все чертежи собраны</button>
+    <button data-a="merchant">Торговец поселился</button>
+    <button data-a="el_all">Все элит. артефакты</button>
+  </div>
+  <div class="adm-lbl">🌟 Герой и таланты</div>
+  <div class="grid">
+    <button data-a="tal_max">Все таланты на максимум</button>
+    <button data-a="legacy+">Наследие +1</button>
+    <button data-a="artifact+">⚜ Артефактов +1</button>
+  </div>
   <div class="adm-lbl">Город на сервере (управление другим игроком)</div>
   <div class="grid">
     <button data-a="svList">📄 Список городов</button>
@@ -12494,6 +12529,16 @@ document.getElementById('adminbtn').addEventListener('click', function(){
     a.style.display = 'block';
   });
 });
+// Админ правил постройки — сразу отправляем планировку города на сервер (если подключён),
+// иначе очередной /api/sync вернул бы старые уровни и затёр изменения.
+function admPushCity(){
+  try {
+    if (!(S && S.net && S.net.url && S.net.token)) return;
+    if (typeof restoreCityToServer !== 'function') return;
+    S.net.restoreNext = 0;
+    restoreCityToServer();
+  } catch(e){}
+}
 document.getElementById('admin').addEventListener('click', function(e){
   var act = e.target.getAttribute && e.target.getAttribute('data-a');
   if (!act) return;
@@ -12507,6 +12552,99 @@ document.getElementById('admin').addEventListener('click', function(e){
   else if (act==='rep+'){ S.rep = clampRep(S.rep+10); log('⚙ Админ: репутация +10', 'lgood'); }
   else if (act==='rep-'){ S.rep = clampRep(S.rep-10); log('⚙ Админ: репутация −10', 'lwarn'); }
   else if (act==='event'){ S.nextEvent = Date.now() + 200; log('⚙ Админ: событие через мгновение', 'lwarn'); }
+  else if (act==='b_upAll'){
+    // Все постройки города → уровень ратуши (но не выше личного максимума здания)
+    var thL = thLevel(), cntUp = 0;
+    for (var k1 in S.cells){
+      var c0 = S.cells[k1]; if (!c0 || !c0.type || c0.type === 'townhall') continue;
+      var cap = maxLevel(c0.type);
+      if ((c0.level || 1) < cap){ c0.level = cap; cntUp++; }
+    }
+    log('⚙ Админ: все постройки подняты до уровня ратуши (' + thL + ') — изменено: ' + cntUp, 'lgold');
+    toast('🏗 Постройки → ур. ' + thL);
+    admPushCity();
+  }
+  else if (act==='b_thUp' || act==='b_thMax'){
+    var thCell = null;
+    for (var k2 in S.cells){ var c2 = S.cells[k2]; if (c2 && c2.type === 'townhall'){ thCell = c2; break; } }
+    if (!thCell){ log('⚙ Админ: ратуша не найдена', 'lwarn'); }
+    else {
+      var thCap = B.townhall.max || 30;
+      var oldL = thCell.level || 1;
+      var newL = (act === 'b_thMax') ? thCap : Math.min(thCap, oldL + 1);
+      if (newL === oldL) log('⚙ Админ: ратуша уже максимального уровня (' + thCap + ')', 'lwarn');
+      else { thCell.level = newL; log('⚙ Админ: ратуша → уровень ' + newL + ' (было ' + oldL + ')', 'lgold'); toast('🏛 Ратуша → ур. ' + newL); admPushCity(); }
+    }
+  }
+  else if (act==='b_finish'){
+    if (!S.queues || !S.queues.length){ log('⚙ Админ: очередь стройки пуста', 'lwarn'); }
+    else { S.queues.forEach(function(q){ q.end = Date.now() - 1; }); log('⚙ Админ: все стройки в очереди завершены (' + S.queues.length + ')', 'lgold'); toast('🏗 Стройки завершены'); admPushCity(); }
+  }
+  else if (act==='a_add10' || act==='a_add50'){
+    var addN = (act === 'a_add10') ? 10 : 50;
+    ['inf','mage','cav','treb'].forEach(function(u){ S.army[u] = (S.army[u] || 0) + addN; });
+    log('⚙ Админ: +' + addN + ' каждого отряда (пехота, лучники, конница, требушеты)', 'lgold');
+    toast('⚔ +' + addN + ' всех отрядов');
+  }
+  else if (act==='a_maxRank'){
+    ['inf','mage','cav','treb'].forEach(function(u){ S.unitLvl[u] = (RANKS[u] || []).length; });
+    log('⚙ Админ: всем стандартным отрядам выдан максимальный ранг', 'lgold');
+    toast('⚔ Отряды: макс. ранг');
+  }
+  else if (act==='a_noArmy'){
+    ['inf','mage','cav','treb'].forEach(function(u){ S.army[u] = 0; });
+    log('⚙ Админ: стандартная армия обнулена', 'lwarn');
+  }
+  else if (act==='sp_all'){
+    for (var sA in SPEC_UNITS){ if (SPEC_UNITS[sA]) S.units[sA] = (S.units[sA] || 0) + 5; }
+    log('⚙ Админ: +5 каждого особого отряда (все ' + Object.keys(SPEC_UNITS).length + ' видов)', 'lgold');
+    toast('⚜ +5 всех особых отрядов');
+  }
+  else if (act.indexOf('sp_') === 0){
+    var spId = act.slice(3);
+    if (!SPEC_UNITS[spId]) log('⚙ Админ: неизвестный особый отряд «' + spId + '»', 'lwarn');
+    else {
+      S.units[spId] = (S.units[spId] || 0) + 5;
+      log('⚙ Админ: +5 ' + SPEC_UNITS[spId].icon + ' ' + SPEC_UNITS[spId].name + ' — особый отряд (всего ' + S.units[spId] + ')', 'lgold');
+      toast('⚜ ' + SPEC_UNITS[spId].name + ' ×' + S.units[spId]);
+    }
+  }
+  else if (act==='bp_all'){
+    S.bp = S.bp || {};
+    for (var bpK in SPEC_UNITS){ if (SPEC_UNITS[bpK]) S.bp[bpK] = BP_CFG.parts; }
+    log('⚙ Админ: все чертежи особых отрядов собраны (по ' + BP_CFG.parts + ' части; бесплатный наём — в лавке торговца)', 'lgold');
+    toast('📜 Все чертежи собраны');
+  }
+  else if (act==='merchant'){
+    S.merchant = true;
+    log('⚙ Админ: странствующий торговец поселился — наёмная лавка открыта («Войска»)', 'lgold');
+    toast('🧳 Торговец поселился');
+  }
+  else if (act==='el_all'){
+    S.elite = S.elite || []; S.eliteLvl = S.eliteLvl || {}; S.owned = S.owned || {};
+    for (var elK = 0; elK < ELITE_LIST.length; elK++){
+      var elId = ELITE_LIST[elK];
+      if (S.elite.indexOf(elId) < 0) S.elite.push(elId);
+      S.eliteLvl[elId] = Math.max(1, S.eliteLvl[elId] || 1);
+      S.owned[elId] = true;
+    }
+    log('⚙ Админ: выданы все элитные артефакты (' + ELITE_LIST.length + ' шт., ур. 1; уровень повышают победы над их крепостями)', 'lgold');
+    toast('⚜ Выданы все элитные артефакты');
+  }
+  else if (act==='tal_max'){
+    S.hero.tal = S.hero.tal || {};
+    for (var tlK = 0; tlK < TALENTS.length; tlK++) S.hero.tal[TALENTS[tlK].id] = TALENT_MAX;
+    log('⚙ Админ: все таланты героя прокачаны до максимума (' + TALENT_MAX + ')', 'lgold');
+    toast('🌟 Таланты на максимум');
+  }
+  else if (act==='legacy+'){
+    S.hero.legacy = Math.min(20, (S.hero.legacy || 0) + 1);
+    log('⚙ Админ: наследие героя → ' + S.hero.legacy, 'lgold');
+  }
+  else if (act==='artifact+'){
+    S.hero.artifacts = (S.hero.artifacts || 0) + 1;
+    log('⚙ Админ: артефактов героя +1 (всего ' + S.hero.artifacts + ', +' + (S.hero.artifacts * 5) + '% силы армии)', 'lgold');
+  }
   else if (act==='restart'){
     var btnR = e.target;
     if (btnR.getAttribute('data-armed') !== '1'){
