@@ -307,6 +307,7 @@
     <div id="quickbar">
       <button data-tab="city" class="active">🏰 Город</button>
       <button data-tab="army">⚔ Войска</button>
+      <button data-tab="artifacts">⚜ Артефакты</button>
       <button data-tab="quests">📜 Задания</button>
       <button data-tab="hero">🗡 Герой</button>
       <button data-tab="shop">💎 Лавка</button>
@@ -342,6 +343,10 @@
       <h3>🗡 Герой и подземелья</h3>
       <div id="herobody"></div>
       <div id="herobtns"></div>
+    </div>
+    <div class="panel" id="tab-artifacts" style="display:none">
+      <h3>⚜ Артефакты</h3>
+      <div id="artbody"></div>
     </div>
     <div class="panel" id="tab-shop" style="display:none">
       <h3>💎 Лавка редкостей</h3>
@@ -1840,7 +1845,7 @@ function fetchTO(u, opt, ms){
 // ==================== МИРОВАЯ КАРТА: расстояния и время похода ====================
 // 40×40 клеток; поход — 20 с за клетку (в тестовом режиме 1 с), умение альянса
 // «Скорость похода» сокращает время. Формулы совпадают с серверными marchInfo().
-var WORLD_DEFAULT = { size: 40, secPerCell: 20 };
+var WORLD_DEFAULT = { size: 60, secPerCell: 20 };
 function worldCfg(){ return (mapCache.world && mapCache.world.size) ? mapCache.world : WORLD_DEFAULT; }
 function cityPos(name){
   var n = String(name || '').toLowerCase().trim();
@@ -9684,7 +9689,7 @@ function setTabBtns(t){
 // показать только активную вкладку в нижней полосе (иначе flex ставит их в ряд и ломает текст)
 function showTab(t){
   tab = t;
-  ['city','army','quests','hero','shop','chat','map'].forEach(function(tt){
+  ['city','army','quests','artifacts','hero','shop','chat','map'].forEach(function(tt){
     document.getElementById('tab-'+tt).style.display = (tt === t) ? 'block' : 'none';
   });
   refreshUI();
@@ -11016,6 +11021,86 @@ function changeClass(){
   toast('Смена класса за ' + cost + ' 💎 — умения сохранятся. Нажмите ещё раз');
 }
 
+// ==================== ВКЛАДКА «АРТЕФАКТЫ» ====================
+// Наглядно: простые ⚜ артефакты (+5% силы армии каждый), элитные и боссовые предметы
+// (с уровнем, эффектами и кнопкой «Надеть») и наборные бонусы.
+function refreshArtifacts(){
+  var body = document.getElementById('artbody'); if (!body) return;
+  var artN = S.hero.artifacts || 0;
+  var ownElite = ELITE_LIST.filter(function(id){ return eliteOwned(id) || !!S.owned[id]; });
+  var equippedN = 0; for (var sl in S.equip) if (S.equip[sl] && ELITE[S.equip[sl]]) equippedN++;
+  var sets = eliteSetsActive();
+  var bkey = JSON.stringify({ a: artN, e: S.elite || [], l: S.eliteLvl || {}, o: S.owned || {}, q: S.equip });
+  if (body._gaKey === bkey) return;
+  body._gaKey = bkey;
+  body.innerHTML = '';
+  function row(html){
+    var r = document.createElement('div'); r.className = 'brow';
+    var sp = document.createElement('span'); sp.innerHTML = html;
+    r.appendChild(sp); return r;
+  }
+  function head(txt){ var h = document.createElement('div'); h.className = 'shop-h'; h.textContent = txt; body.appendChild(h); }
+  // --- сводка ---
+  var sum = document.createElement('div'); sum.className = 'muted';
+  sum.style.cssText = 'margin-bottom:6px;line-height:1.5';
+  var bonusArmy = Math.round((healerSafe(eliteArmySum()) - 1) * 100);
+  sum.innerHTML = '⚜ Простых артефактов: <b>' + artN + '</b> (каждый +5% силы армии → <b>+' + (artN * 5) + '%</b>)<br>' +
+    '👑 Элитных и боссовых предметов: <b>' + ownElite.length + ' из ' + ELITE_LIST.length + '</b>, надето: <b>' + equippedN + '</b>' +
+    (bonusArmy > 0 ? ' → их бонус к силе армии: <b>+' + bonusArmy + '%</b>' : '') + '<br>' +
+    (sets.list.length ? '✨ Активные наборы: <b>' + sets.list.map(function(x){ return x.name; }).join(' + ') + '</b>' : 'Активных наборов нет');
+  body.appendChild(sum);
+  // --- простые артефакты ---
+  head('⚜ Простые артефакты (добыча: подземелья, боссы волн, награды)');
+  if (artN > 0) body.appendChild(row('<span class="name">⚜ Артефакт ×' + artN + '</span><br><span class="cost">Каждый даёт +5% силы армии • суммарно <b>+' + (artN * 5) + '%</b></span>'));
+  else body.appendChild(row('<span class="cost">Пока нет — выпадают в подземельях и с вожаков разбойников.</span>'));
+  // --- элитные и боссовые ---
+  head('👑 Элитные артефакты и снаряжение боссов');
+  if (!ownElite.length) body.appendChild(row('<span class="cost">Пока нет. Добываются за победы над эндгейм-крепостями (шанс 4–6%, затем усиливаются повторными победами, до +4 уровня) и за убийство боссов на карте мира.</span>'));
+  ownElite.forEach(function(id){
+    var it = eliteItem(id), b = ELITE[id];
+    var r = document.createElement('div'); r.className = 'brow';
+    var sp = document.createElement('span');
+    var worn = [];
+    for (var sl2 in S.equip) if (S.equip[sl2] === id) worn.push(sl2);
+    var isWorn = worn.length > 0;
+    var src = b.boss ? 'награда за убийство босса' : ('добыча: ' + (b.npcName || '') + '; повторные победы повышают уровень');
+    sp.innerHTML = '<span class="name">' + it.icon + ' ' + it.name + ' <span class="cost">· ' + (SLOT_LABELS[it.slot] || it.slot) + '</span></span><br>' +
+      '<span class="cost">' + it.desc + '<br>Уровень: +' + (it.lvl - 1) + '/' + (ELITE_MAX_LVL - 1) + (b.boss ? ' (фиксированный — добыча босса)' : '') + ' • ' + src + '</span>';
+    r.appendChild(sp);
+    var d = document.createElement('div');
+    var btn = document.createElement('button'); btn.className = isWorn ? 'small' : 'gold';
+    if (isWorn){ btn.textContent = '✔ Надето'; btn.disabled = true; }
+    else { btn.textContent = 'Надеть'; btn.onclick = function(){ equipElite(it); }; }
+    d.appendChild(btn); r.appendChild(d);
+    body.appendChild(r);
+  });
+  // не добытые — серым списком
+  var notOwned = ELITE_LIST.filter(function(id){ return !(eliteOwned(id) || S.owned[id]); });
+  if (notOwned.length){
+    var hN = document.createElement('div'); hN.className = 'brow';
+    hN.innerHTML = '<span class="cost">Ещё не добыто (' + notOwned.length + '): ' + notOwned.map(function(id){ var b = ELITE[id]; return b.icon + ' ' + b.name + ' — ' + (b.boss ? 'босс' : b.npcName); }).join(' • ') + '</span>';
+    body.appendChild(hN);
+  }
+  // --- наборы ---
+  head('✨ Наборы (бонус действует, когда надет весь набор)');
+  var wornNow = {}; for (var sl3 in S.equip) if (S.equip[sl3]) wornNow[S.equip[sl3]] = true;
+  ELITE_SETS.forEach(function(st){
+    var have = 0; st.items.forEach(function(iid){ if (wornNow[iid]) have++; });
+    var on = have === st.items.length;
+    body.appendChild(row('<span class="name">' + st.icon + ' ' + st.name + ' (' + have + '/' + st.items.length + ')' + (on ? ' <span style="color:#8fd67a">— АКТИВЕН</span>' : '') + '</span><br>' +
+      '<span class="cost">' + st.desc + ' • нужно надеть: ' + st.items.map(function(iid){ var e = ELITE[iid]; return (wornNow[iid] ? '✔ ' : '· ') + e.icon + ' ' + e.name; }).join(', ') + '</span>'));
+  });
+  // --- справка ---
+  head('Как это работает');
+  body.appendChild(row('<span class="cost">Элитные артефакты надеваются в слот (оружие, шлем, амулет, кольцо) — бонусы к атаке, здоровью, наградам и силе армии складываются со всем надетым. Один и тот же слот нельзя занять двумя предметами. Надеть/снять можно здесь или в «Лавке» → «Элитные артефакты».</span>'));
+}
+function eliteArmySum(){
+  var m = 1;
+  for (var es in S.equip){ if (!S.equip[es]) continue; var it = equipItem(es); if (it && it.army) m *= (1 + it.army); }
+  var s2 = eliteSetsActive(); if (s2 && s2.army) m *= (1 + s2.army);
+  return m;
+}
+function healerSafe(v){ return (typeof v === 'number' && isFinite(v)) ? v : 1; }
 function refreshShop(){
   var body = document.getElementById('shopbody');
   var title = document.getElementById('shopgems');
@@ -11455,10 +11540,15 @@ function worldMapClose(){
   if (ov) ov.classList.remove('open');
   if (wmState.timer){ clearInterval(wmState.timer); wmState.timer = 0; }
 }
+// все города на клетке (если несколько игроков попали в одну клетку)
+function citiesAt(x, y){
+  var arr = mapCache.cities || [], out = [];
+  for (var i = 0; i < arr.length; i++) if (arr[i].x === x && arr[i].y === y) out.push(arr[i]);
+  return out;
+}
 function cityAt(x, y){
-  var arr = mapCache.cities || [];
-  for (var i = 0; i < arr.length; i++) if (arr[i].x === x && arr[i].y === y) return arr[i];
-  return null;
+  var list = citiesAt(x, y);
+  return list.length ? list[0] : null;
 }
 function wmOnClick(ev){
   var cv = document.getElementById('wmc'); if (!cv) return;
@@ -11467,12 +11557,24 @@ function wmOnClick(ev){
   var x = Math.floor((ev.clientX - r.left) / r.width * N);
   var y = Math.floor((ev.clientY - r.top) / r.height * N);
   if (x < 0 || y < 0 || x >= N || y >= N) return;
-  var ct = cityAt(x, y);
+  var listHere = citiesAt(x, y);
   var np = null;
   (mapCache.npcs || []).forEach(function(n){ if (n.x === x && n.y === y) np = n; });
   var bb = null;
   (mapCache.bosses || []).forEach(function(n){ if (n.x === x && n.y === y) bb = n; });
-  wmState.sel = ct ? { type: 'city', city: ct.city } : (np ? { type: 'npc', npc: np.id } : (bb ? { type: 'boss', boss: bb.id } : { type: 'cell', x: x, y: y }));
+  if (listHere.length){
+    // если на клетке несколько городов — повторный клик переключает на следующий
+    var idx = 0;
+    var prevSel = wmState.sel;
+    if (prevSel && prevSel.type === 'city' && prevSel.x === x && prevSel.y === y){
+      var cur = 0, i2;
+      for (i2 = 0; i2 < listHere.length; i2++) if (listHere[i2].city === prevSel.city) cur = i2;
+      idx = (cur + 1) % listHere.length;
+    }
+    wmState.sel = { type: 'city', city: listHere[idx].city, x: x, y: y };
+  } else if (np) wmState.sel = { type: 'npc', npc: np.id };
+  else if (bb) wmState.sel = { type: 'boss', boss: bb.id };
+  else wmState.sel = { type: 'cell', x: x, y: y };
   wmRender();
 }
 // действие из карточки города на карте: a = atk|coop|scout|reinf
@@ -11763,6 +11865,8 @@ function wmRender(){
   var cities = (mapCache.cities || []);
   var me = cityPos(S.cityName || '');
   var now = Date.now();
+  var kD = Math.min(1, 40 / N);      // масштаб значков для большого мира (60×60 → 0.67)
+  var dense = N > 44;                // плотная карта: подписи только у важных объектов
   c.clearRect(0, 0, SZ, SZ);
   c.imageSmoothingEnabled = true;
   c.imageSmoothingQuality = 'high';
@@ -11852,61 +11956,63 @@ function wmRender(){
     var px = (b.x + 0.5) * cell, py = (b.y + 0.5) * cell + 4;
     var selB = wmState.sel && wmState.sel.type === 'boss' && wmState.sel.boss === b.id;
     var alive = b.hp > 0;
-    var au = c.createRadialGradient(px, py - 8, 2, px, py - 8, 34);
+    var au = c.createRadialGradient(px, py - 8 * kD, 2, px, py - 8 * kD, 34 * kD);
     au.addColorStop(0, alive ? 'rgba(224,64,44,0.45)' : 'rgba(90,90,100,0.18)');
     au.addColorStop(0.6, alive ? 'rgba(140,30,120,0.18)' : 'rgba(60,60,70,0.08)');
     au.addColorStop(1, 'rgba(60,10,40,0)');
-    c.fillStyle = au; c.beginPath(); c.ellipse(px, py - 6, 34, 20, 0, 0, Math.PI * 2); c.fill();
-    if (alive){ c.fillStyle = 'rgba(70,16,14,0.88)'; c.beginPath(); c.arc(px, py - 8, 12.5, 0, Math.PI * 2); c.fill(); c.strokeStyle = 'rgba(255,126,90,0.92)'; c.lineWidth = 1.6; c.stroke(); }
+    c.fillStyle = au; c.beginPath(); c.ellipse(px, py - 6 * kD, 34 * kD, 20 * kD, 0, 0, Math.PI * 2); c.fill();
+    if (alive){ c.fillStyle = 'rgba(70,16,14,0.88)'; c.beginPath(); c.arc(px, py - 8 * kD, 12.5 * kD, 0, Math.PI * 2); c.fill(); c.strokeStyle = 'rgba(255,126,90,0.92)'; c.lineWidth = 1.6; c.stroke(); }
     c.save();
-    c.font = '22px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+    c.font = Math.max(11, Math.round(22 * kD)) + 'px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
     c.textAlign = 'center'; c.textBaseline = 'middle';
     c.globalAlpha = alive ? 1 : 0.5;
-    c.fillText(b.icon, px, py - 7);
+    c.fillText(b.icon, px, py - 7 * kD);
     c.restore();
-    var bw = 40, bh = 4, bx = px - bw / 2, by = py + 9;
+    var bw = Math.max(24, Math.round(40 * kD)), bh = Math.max(3, Math.round(4 * kD)), bx = px - bw / 2, by = py + 9 * kD;
     c.fillStyle = 'rgba(10,8,10,0.82)'; c.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
     c.fillStyle = alive ? '#cf3a2e' : '#55555c';
     c.fillRect(bx, by, Math.round(bw * Math.max(0, Math.min(1, b.hp / b.maxHp))), bh);
-    if (selB){ c.strokeStyle = 'rgba(255,180,120,0.95)'; c.lineWidth = 2; c.beginPath(); c.ellipse(px, py, 22, 9, 0, 0, Math.PI * 2); c.stroke(); }
-    c.font = 'bold 11px Georgia, serif'; c.textAlign = 'center'; c.textBaseline = 'top';
+    if (selB){ c.strokeStyle = 'rgba(255,180,120,0.95)'; c.lineWidth = 2; c.beginPath(); c.ellipse(px, py, 22 * kD, 9 * kD, 0, 0, Math.PI * 2); c.stroke(); }
+    var fB1 = Math.max(8, Math.round(11 * kD)), fB2 = Math.max(8, Math.round(9.5 * kD));
+    c.font = 'bold ' + fB1 + 'px Georgia, serif'; c.textAlign = 'center'; c.textBaseline = 'top';
     c.lineWidth = 3.2; c.strokeStyle = 'rgba(12,6,8,0.92)';
-    c.strokeText(b.name, px, py + 16);
+    c.strokeText(b.name, px, py + 16 * kD);
     c.fillStyle = alive ? '#ffc7b0' : '#9a96a0';
-    c.fillText(b.name, px, py + 16);
-    c.font = 'bold 9.5px Georgia, serif'; c.lineWidth = 2.6; c.strokeStyle = 'rgba(12,6,8,0.9)';
+    c.fillText(b.name, px, py + 16 * kD);
+    c.font = 'bold ' + fB2 + 'px Georgia, serif'; c.lineWidth = 2.6; c.strokeStyle = 'rgba(12,6,8,0.9)';
     var subB = alive ? (Math.round(b.hp) + '/' + b.maxHp + ' HP') : ('повержен · ' + fmtMins(Math.ceil((b.respawnAt || 0) / 60000) * 60000));
-    c.strokeText(subB, px, py + 29);
+    c.strokeText(subB, px, py + 29 * kD);
     c.fillStyle = alive ? 'rgba(255,190,170,0.9)' : 'rgba(170,170,180,0.8)';
-    c.fillText(subB, px, py + 29);
+    c.fillText(subB, px, py + 29 * kD);
   });
   // NPC-крепости: тёмный камень, багровые крыши, злая дымка — их видно сразу
   (mapCache.npcs || []).forEach(function(n){
-    var px = (n.x + 0.5) * cell, py = (n.y + 0.5) * cell + 8;
+    var px = (n.x + 0.5) * cell, py = (n.y + 0.5) * cell + 8 * kD;
     var selN = wmState.sel && wmState.sel.type === 'npc' && wmState.sel.npc === n.id;
-    var au = c.createRadialGradient(px, py - 8, 2, px, py - 8, 30);
+    var au = c.createRadialGradient(px, py - 8 * kD, 2, px, py - 8 * kD, 30 * kD);
     au.addColorStop(0, n.ready ? 'rgba(150,64,176,0.34)' : 'rgba(110,110,120,0.16)');
     au.addColorStop(1, 'rgba(70,20,90,0)');
-    c.fillStyle = au; c.beginPath(); c.ellipse(px, py - 6, 30, 16, 0, 0, Math.PI * 2); c.fill();
-    wmCastle(c, px, py - 2, 0.92,
+    c.fillStyle = au; c.beginPath(); c.ellipse(px, py - 6 * kD, 30 * kD, 16 * kD, 0, 0, Math.PI * 2); c.fill();
+    wmCastle(c, px, py - 2 * kD, 0.92 * kD,
       n.ready ? '#c9304f' : '#70707a',
       n.ready ? ['#5a5164', '#40384c', '#2a2433'] : ['#55555c', '#44444a', '#333338'],
       n.ready ? ['#7a2a4e', '#521938', '#341024'] : ['#4a4a52', '#3c3c42', '#2e2e34']);
     if (selN){
       c.strokeStyle = 'rgba(240,170,255,0.95)'; c.lineWidth = 2;
-      c.beginPath(); c.ellipse(px, py + 1, 22, 8.4, 0, 0, Math.PI * 2); c.stroke();
+      c.beginPath(); c.ellipse(px, py + 1 * kD, 22 * kD, 8.4 * kD, 0, 0, Math.PI * 2); c.stroke();
     }
-    c.font = 'bold 11px Georgia, serif'; c.textAlign = 'center'; c.textBaseline = 'top';
+    var fN1 = Math.max(8, Math.round(11 * kD)), fN2 = Math.max(8, Math.round(9.5 * kD));
+    c.font = 'bold ' + fN1 + 'px Georgia, serif'; c.textAlign = 'center'; c.textBaseline = 'top';
     c.lineWidth = 3.2; c.strokeStyle = 'rgba(10,6,12,0.92)';
-    var nl = py + 7;
+    var nl = py + 7 * kD;
     c.strokeText(n.name, px, nl);
     c.fillStyle = n.ready ? '#f0d2f5' : '#9a96a0';
     c.fillText(n.name, px, nl);
-    c.font = 'bold 9.5px Georgia, serif'; c.lineWidth = 2.6; c.strokeStyle = 'rgba(10,6,12,0.9)';
+    c.font = 'bold ' + fN2 + 'px Georgia, serif'; c.lineWidth = 2.6; c.strokeStyle = 'rgba(10,6,12,0.9)';
     var nsub = n.ready ? ('🏴 ~' + n.def) : 'разорена';
-    c.strokeText(nsub, px, nl + 13);
+    c.strokeText(nsub, px, nl + 13 * kD);
     c.fillStyle = n.ready ? 'rgba(255,190,210,0.9)' : 'rgba(170,170,180,0.8)';
-    c.fillText(nsub, px, nl + 13);
+    c.fillText(nsub, px, nl + 13 * kD);
   });
   // города — замки прямо на карте (свои/союзные/чужие), с разведением совпадающих клеток
   var used = {};
@@ -11914,48 +12020,52 @@ function wmRender(){
   cities.slice().sort(function(a, b){ return (a.y - b.y) || (a.x - b.x); }).forEach(function(ct){
     var key = ct.x + '_' + ct.y;
     var k2 = used[key] = (used[key] || 0) + 1;
-    var offx = k2 > 1 ? (k2 - 1) * 12 : 0, offy = k2 > 1 ? (k2 - 1) * 6 : 0;
-    var px = (ct.x + 0.5) * cell + offx, py = (ct.y + 0.5) * cell + 8 + offy;
+    var offx = k2 > 1 ? (k2 - 1) * 12 * kD : 0, offy = k2 > 1 ? (k2 - 1) * 6 * kD : 0;
+    var px = (ct.x + 0.5) * cell + offx, py = (ct.y + 0.5) * cell + 8 * kD + offy;
     var isMe = me && ct === me;
     var isAlly = S.alliance && ct.alliance === S.alliance;
     var shielded = (ct.shieldUntil || 0) > now;
     var selHere = wmState.sel && wmState.sel.type === 'city' && wmState.sel.city === ct.city;
-    var sc = isMe ? 1.05 : 0.92;
+    var sc = (isMe ? 1.05 : 0.92) * kD;
     // ореол принадлежности на земле
     if (isMe || isAlly){
       var gcol = isMe ? 'rgba(255,214,122,' : 'rgba(126,180,224,';
-      var hg = c.createRadialGradient(px, py - 6, 2, px, py - 6, 30);
+      var hg = c.createRadialGradient(px, py - 6 * kD, 2, px, py - 6 * kD, 30 * kD);
       hg.addColorStop(0, gcol + '0.30)'); hg.addColorStop(1, gcol + '0)');
-      c.fillStyle = hg; c.beginPath(); c.ellipse(px, py - 4, 30, 15, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = hg; c.beginPath(); c.ellipse(px, py - 4 * kD, 30 * kD, 15 * kD, 0, 0, Math.PI * 2); c.fill();
     }
     var flag = isMe ? '#ffd35e' : (isAlly ? '#6fa8e0' : '#c9483c');
     var stone = isMe ? ['#efe6c8', '#cdc3a2', '#9c9377'] : (isAlly ? ['#dfe4e6', '#b5bcc2', '#8a9198'] : ['#d8d1ba', '#b3ab92', '#8c856f']);
     var roof = isMe ? ['#b4553a', '#8c3f2c', '#6b2f22'] : (isAlly ? ['#4f6f96', '#3a5474', '#2a3d56'] : ['#9a4a3a', '#7a3628', '#5a271c']);
-    wmCastle(c, px, py - 2, sc, flag, stone, roof);
+    wmCastle(c, px, py - 2 * kD, sc, flag, stone, roof);
     // кольцо выбора
     if (selHere){
       c.strokeStyle = 'rgba(255,232,170,0.95)'; c.lineWidth = 2;
-      c.beginPath(); c.ellipse(px, py + 1, 22, 8.4, 0, 0, Math.PI * 2); c.stroke();
+      c.beginPath(); c.ellipse(px, py + 1 * kD, 22 * kD, 8.4 * kD, 0, 0, Math.PI * 2); c.stroke();
     }
     // щит города
     if (shielded){
       c.strokeStyle = 'rgba(120,220,255,0.9)'; c.lineWidth = 1.4;
-      c.beginPath(); c.ellipse(px, py + 1, 25, 10, 0, 0, Math.PI * 2); c.stroke();
+      c.beginPath(); c.ellipse(px, py + 1 * kD, 25 * kD, 10 * kD, 0, 0, Math.PI * 2); c.stroke();
     }
-    // подпись: имя (всегда) + уровень героя/герб для своих
-    c.font = 'bold ' + (isMe ? 12 : 11) + 'px Georgia, serif';
-    c.textAlign = 'center'; c.textBaseline = 'top';
-    c.lineWidth = 3.2; c.strokeStyle = 'rgba(12,10,6,0.92)';
-    var ly = py + 7;
-    c.strokeText(ct.city, px, ly);
-    c.fillStyle = isMe ? '#ffe9a8' : (isAlly ? '#d6e9ff' : '#f6d2c2');
-    c.fillText(ct.city, px, ly);
-    if (isMe){
-      c.font = 'bold 10px Georgia, serif';
-      c.lineWidth = 2.6; c.strokeStyle = 'rgba(12,10,6,0.9)';
-      var sub = '⚔ ' + (ct.armyPower ? ('~' + Math.round(ct.armyPower)) : ('герой ' + (ct.heroLvl || 1)));
-      c.strokeText(sub, px, ly + 13);
-      c.fillStyle = 'rgba(255,224,150,0.92)'; c.fillText(sub, px, ly + 13);
+    // подпись: на плотной карте — только свои, союзные, выбранный и недавно активные
+    var recent = (now - (ct.lastSeen || 0)) < 10 * 60000;
+    var showLabel = !dense || isMe || isAlly || selHere || recent;
+    if (showLabel){
+      c.font = 'bold ' + Math.max(8, Math.round((isMe ? 12 : 11) * kD)) + 'px Georgia, serif';
+      c.textAlign = 'center'; c.textBaseline = 'top';
+      c.lineWidth = 3.2; c.strokeStyle = 'rgba(12,10,6,0.92)';
+      var ly = py + 7 * kD;
+      c.strokeText(ct.city, px, ly);
+      c.fillStyle = isMe ? '#ffe9a8' : (isAlly ? '#d6e9ff' : '#f6d2c2');
+      c.fillText(ct.city, px, ly);
+      if (isMe){
+        c.font = 'bold ' + Math.max(8, Math.round(10 * kD)) + 'px Georgia, serif';
+        c.lineWidth = 2.6; c.strokeStyle = 'rgba(12,10,6,0.9)';
+        var sub = '⚔ ' + (ct.armyPower ? ('~' + Math.round(ct.armyPower)) : ('герой ' + (ct.heroLvl || 1)));
+        c.strokeText(sub, px, ly + 13 * kD);
+        c.fillStyle = 'rgba(255,224,150,0.92)'; c.fillText(sub, px, ly + 13 * kD);
+      }
     }
   });
   c.textAlign = 'right'; c.textBaseline = 'bottom'; c.font = 'bold 10px Georgia, serif';
@@ -13601,6 +13711,7 @@ setInterval(function(){
   if (panelDue){
     if (tab==='city') cityTick();
     else if (tab==='army') refreshArmy();
+    else if (tab==='artifacts') refreshArtifacts();
     else if (tab==='quests') refreshQuests();
     else if (tab==='hero') refreshHero();
     else if (tab==='shop') refreshShop();
@@ -13610,15 +13721,25 @@ setInterval(function(){
   draw();
 }, 250);
 setInterval(save, 5000);
+// Адаптивная синхронизация (снижает нагрузку на сервер при большом онлайне):
+// активный игрок — раз в 12 с, простаивает (нет ввода 45 с) — раз в 30 с, фоновая вкладка — раз в 60 с.
+var __lastActAt = Date.now(), __syncActiveNext = 0;
+['pointerdown','keydown','wheel','touchstart'].forEach(function(ev){
+  try { document.addEventListener(ev, function(){ __lastActAt = Date.now(); }, { passive: true }); } catch(e){}
+});
 setInterval(function(){
   if (!S) return;                                   // стартовый экран — S ещё не создан
-  // в фоновой вкладке синхронизируемся реже (раз в минуту), чтобы не грузить сервер впустую
+  var __now = Date.now();
   if (document.hidden){
-    if (Date.now() < __syncHiddenNext) return;
-    __syncHiddenNext = Date.now() + 60000;
+    if (__now < __syncHiddenNext) return;
+    __syncHiddenNext = __now + 60000;
+  } else {
+    var __active = (__now - __lastActAt) < 45000;
+    if (__now < __syncActiveNext) return;
+    __syncActiveNext = __now + (__active ? 12000 : 30000);
   }
   netSyncNow();
-}, 10000);
+}, 4000);
 // вернулись на вкладку — сразу догоняем сервер, не дожидаясь тика
 document.addEventListener('visibilitychange', function(){
   if (document.hidden){ __syncHiddenNext = Date.now() + 60000; return; }
