@@ -3832,11 +3832,65 @@ function dfxTorch(x, y, t){
   c.quadraticCurveTo(x + 2.4, y - 8 * fl, x + 2, y - 4);
   c.closePath(); c.fill();
 }
+// ==================== ИЛЛЮСТРАТИВНАЯ ОБРАБОТКА ФИГУР ====================
+// Фигуры боя рисуются процедурно в offscreen-слой, а затем «доводятся» как книжная
+// иллюстрация: тёмный контур по силуэту, мягкая тень под ногами и тёплый свет
+// сверху-слева с холодком снизу-справа. Так герой, враги и солдаты выглядят
+// нарисованными, а не собранными из плоских заливок.
+var FIG_A = null, FIG_B = null;
+function figFrame(drawFn, fx, fy, opt){
+  var A = FIG_A, B = FIG_B;
+  if (!A){ A = FIG_A = document.createElement('canvas'); B = FIG_B = document.createElement('canvas'); }
+  var fw = DSTAGE_W, fh = Math.max(DSTAGE_H, (typeof SG_H !== 'undefined' ? SG_H : 0)) + 10;
+  if (A.width !== fw || A.height !== fh){ A.width = B.width = fw; A.height = B.height = fh; }
+  var ac = A.getContext('2d'), bc = B.getContext('2d');
+  ac.setTransform(1, 0, 0, 1, 0, 0); ac.clearRect(0, 0, fw, fh);
+  var real = DCTX; DCTX = ac;
+  try { drawFn(); } finally { DCTX = real; }
+  // светотень по самой фигуре (source-atop — только по нарисованному)
+  try {
+    ac.setTransform(1, 0, 0, 1, 0, 0);
+    ac.globalCompositeOperation = 'source-atop';
+    var lg = ac.createLinearGradient(0, DSTAGE_H * 0.15, DSTAGE_W * 0.8, DSTAGE_H);
+    lg.addColorStop(0, 'rgba(255,232,178,0.16)'); lg.addColorStop(0.42, 'rgba(255,232,178,0)');
+    lg.addColorStop(0.6, 'rgba(20,24,52,0)'); lg.addColorStop(1, 'rgba(16,18,46,0.22)');
+    ac.fillStyle = lg; ac.fillRect(0, 0, fw, fh);
+    ac.globalCompositeOperation = 'source-over';
+  } catch(e){}
+  // силуэт для контура
+  bc.setTransform(1, 0, 0, 1, 0, 0);
+  bc.globalCompositeOperation = 'source-over'; bc.clearRect(0, 0, fw, fh);
+  bc.drawImage(A, 0, 0);
+  bc.globalCompositeOperation = 'source-in';
+  bc.fillStyle = 'rgba(16,11,20,0.95)'; bc.fillRect(0, 0, fw, fh);
+  bc.globalCompositeOperation = 'source-over';
+  // вывод на сцену: тень -> контур -> фигура
+  var ow = (opt && opt.ow) || 2.0;
+  real.save();
+  real.setTransform(1, 0, 0, 1, 0, 0);
+  if (!(opt && opt.noShadow)){
+    var sg = real.createRadialGradient(fx, fy + 2, 2, fx, fy + 2, 40);
+    sg.addColorStop(0, 'rgba(0,0,0,0.46)'); sg.addColorStop(0.55, 'rgba(0,0,0,0.22)'); sg.addColorStop(1, 'rgba(0,0,0,0)');
+    real.fillStyle = sg;
+    real.beginPath(); real.ellipse(fx, fy + 3, 40, 11, 0, 0, Math.PI * 2); real.fill();
+  }
+  real.globalAlpha = 0.62;
+  for (var a = 0; a < 8; a++){
+    var ang = a * Math.PI / 4;
+    real.drawImage(B, Math.cos(ang) * ow, Math.sin(ang) * ow);
+  }
+  real.globalAlpha = 1;
+  real.drawImage(A, 0, 0);
+  real.restore();
+}
 // ------- герой -------
 function dfxDrawHero(cx, gy, t){
-  DCTX.save();
-  DCTX.translate(cx, gy); DCTX.scale(1.72, 1.72); DCTX.translate(-cx, -gy);
-  try { dfxDrawHeroInner(cx, gy, t); } finally { DCTX.restore(); }
+  figFrame(function(){
+    var c = DCTX;
+    c.save();
+    c.translate(cx, gy); c.scale(1.72, 1.72); c.translate(-cx, -gy);
+    try { dfxDrawHeroInner(cx, gy, t); } finally { c.restore(); }
+  }, cx, gy);
 }
 function dfxDrawHeroInner(cx, gy, t){
   var c = DCTX, now = t;
@@ -4212,6 +4266,10 @@ function dfxDrawHeroHead(lx, hy, cls, hid, fac, aid, lean, t){
 }
 // ------- враги -------
 function dfxDrawEnemy(en, ex, gy, idx, t){
+  // смещение атаки/смерти считается внутри — для тени используем точку появления
+  figFrame(function(){ dfxDrawEnemyInner(en, ex, gy, idx, t); }, ex, gy, { ow: 2.0 });
+}
+function dfxDrawEnemyInner(en, ex, gy, idx, t){
   var c = DCTX, now = t;
   var kind = dungeonFloor();
   var isBoss = /БОСС/.test(en.n), isLead = /Вожак/.test(en.n);
@@ -10865,8 +10923,8 @@ function wmTerrainCanvas(SZ, N){
     var yt = Hm[Math.max(0, yy - 1) * R + xx], yb = Hm[Math.min(R - 1, yy + 1) * R + xx];
     var gx = (xr - xl) * 105, gy = (yb - yt) * 105;
     var lit = 1 + (gx * 0.62 + gy * 0.46);           // свет с северо-запада
-    lit = lit < 1 ? (1 - (1 - lit) * 1.55) : (1 + (lit - 1) * 1.15);
-    lit = Math.max(0.52, Math.min(1.42, lit));
+    lit = lit < 1 ? (1 - (1 - lit) * 1.30) : (1 + (lit - 1) * 1.05);
+    lit = Math.max(0.62, Math.min(1.30, lit));
     var col;
     if (h < 0.305){
       var dep = Math.max(0, Math.min(1, (h - 0.20) / 0.105));
@@ -10880,13 +10938,13 @@ function wmTerrainCanvas(SZ, N){
       lit = 0.92 + (lit - 1) * 0.6;
     } else {
       var forest = (m > 0.54 && h < 0.60);
-      var plains = [106, 131, 76];
-      var dry = [128, 134, 84];
-      col = mixc(plains, dry, Math.max(0, Math.min(1, (m - 0.45) * 1.5)));
-      if (forest) col = mixc(col, [56, 84, 50], 0.66);
-      if (h > 0.54) col = mixc(col, [132, 128, 86], Math.min(1, (h - 0.54) / 0.09));       // предгорья
-      if (h > 0.635) col = mixc(col, [132, 126, 112], Math.min(1, (h - 0.635) / 0.06));   // скалы
-      if (h > 0.735) col = mixc(col, [214, 214, 208], Math.min(1, (h - 0.735) / 0.04));   // снега
+      var plains = [110, 138, 82];
+      var dry = [136, 140, 92];
+      col = mixc(plains, dry, Math.max(0, Math.min(1, (m - 0.50) * 0.8)));
+      if (forest) col = mixc(col, [58, 88, 52], 0.60);
+      if (h > 0.60) col = mixc(col, [128, 128, 88], Math.min(1, (h - 0.60) / 0.10));       // предгорья
+      if (h > 0.715) col = mixc(col, [132, 126, 112], Math.min(1, (h - 0.715) / 0.07));   // скалы
+      if (h > 0.80) col = mixc(col, [214, 214, 208], Math.min(1, (h - 0.80) / 0.05));     // снега
     }
     // лёгкая насыщенность, чтобы цвета не «выцветали»
     var lum = (col[0] * 0.30 + col[1] * 0.59 + col[2] * 0.11);
@@ -10897,16 +10955,78 @@ function wmTerrainCanvas(SZ, N){
   c.putImageData(img, 0, 0);
   // лесные массивы: «шапочки» крон с бликом (видны при увеличении)
   var rnd = (function(){ var s0 = 1234567; return function(){ s0 = (s0 * 1103515245 + 12345) & 0x7fffffff; return s0 / 0x7fffffff; }; })();
-  for (var t = 0; t < 15000; t++){
+  for (var t = 0; t < 13000; t++){
     var px = Math.floor(rnd() * R), py = Math.floor(rnd() * R);
     var ii = py * R + px, hh = Hm[ii], mm = Mo[ii];
-    if (hh < 0.34 || hh > 0.60 || mm < 0.54) continue;
-    var sz = 1.0 + rnd() * 1.5;
-    c.fillStyle = 'rgba(30,52,30,' + (0.35 + rnd() * 0.25).toFixed(2) + ')';
-    c.beginPath(); c.arc(px + 0.7, py + 0.7, sz, 0, Math.PI * 2); c.fill();
-    c.fillStyle = 'rgba(96,132,68,' + (0.4 + rnd() * 0.3).toFixed(2) + ')';
-    c.beginPath(); c.arc(px, py, sz * 0.82, 0, Math.PI * 2); c.fill();
+    if (hh < 0.335 || hh > 0.58 || mm < 0.555) continue;
+    // ель: тёмная подложка-тень, крона двумя тонами (свет слева-сверху)
+    var sz = 1.7 + rnd() * 1.9;
+    c.fillStyle = 'rgba(18,30,18,0.55)';
+    c.beginPath(); c.moveTo(px - sz * 0.95, py + sz * 0.85); c.lineTo(px + sz * 1.0, py + sz * 0.85); c.lineTo(px + sz * 0.3, py - sz * 0.2); c.closePath(); c.fill();
+    c.fillStyle = (rnd() < 0.5) ? '#2c5228' : '#30572a';
+    c.beginPath(); c.moveTo(px, py - sz * 1.9); c.lineTo(px + sz * 0.95, py + sz * 0.55); c.lineTo(px - sz * 0.95, py + sz * 0.55); c.closePath(); c.fill();
+    c.fillStyle = '#4c7a3a';
+    c.beginPath(); c.moveTo(px, py - sz * 1.9); c.lineTo(px - sz * 0.9, py + sz * 0.45); c.lineTo(px - sz * 0.1, py + sz * 0.45); c.closePath(); c.fill();
+    if (rnd() < 0.35){   // ствол у подножия
+      c.fillStyle = 'rgba(60,40,22,0.8)'; c.fillRect(px - 0.5, py + sz * 0.5, 1, sz * 0.5);
+    }
   }
+  // реки: от высоких гряд вниз по склону к морю (как на рисованных картах)
+  (function(){
+    var sd = 24681357;
+    function rr2(){ sd = (sd * 1103515245 + 12345) & 0x7fffffff; return sd / 0x7fffffff; }
+    function stroke(pts2, w2, col){
+      c.strokeStyle = col; c.lineWidth = w2; c.lineCap = 'round'; c.lineJoin = 'round';
+      c.beginPath(); c.moveTo(pts2[0][0], pts2[0][1]);
+      for (var i = 1; i < pts2.length; i++) c.lineTo(pts2[i][0], pts2[i][1]);
+      c.stroke();
+    }
+    for (var rv = 0; rv < 3; rv++){
+      var sx0 = 0, sy0 = 0, ok = false;
+      for (var tr = 0; tr < 6000; tr++){
+        var tx0 = Math.floor(rr2() * R), ty0 = Math.floor(rr2() * R);
+        var hh0 = Hm[ty0 * R + tx0];
+        if (hh0 > 0.58 && hh0 < 0.80){ sx0 = tx0; sy0 = ty0; ok = true; break; }
+      }
+      if (!ok) continue;
+      var pts = [[sx0, sy0]], cxp = sx0, cyp = sy0;
+      for (var st = 0; st < 260; st++){
+        if (Hm[cyp * R + cxp] < 0.315) break;
+        var bdx = 0, bdy = 0, bh = 9;
+        for (var dy2 = -1; dy2 <= 1; dy2++) for (var dx2 = -1; dx2 <= 1; dx2++){
+          if (!dx2 && !dy2) continue;
+          var nx2 = cxp + dx2, ny2 = cyp + dy2;
+          if (nx2 < 3 || ny2 < 3 || nx2 >= R - 3 || ny2 >= R - 3) continue;
+          var hn = Hm[ny2 * R + nx2] + (rr2() - 0.5) * 0.010;
+          if (hn < bh){ bh = hn; bdx = dx2; bdy = dy2; }
+        }
+        if (!bdx && !bdy) break;
+        cxp += bdx; cyp += bdy;
+        pts.push([cxp, cyp]);
+      }
+      if (pts.length < 18) continue;
+      stroke(pts, 6.2, 'rgba(72,92,58,0.28)');   // тёмный берег
+      stroke(pts, 4.0, '#3a6486');                 // вода
+      stroke(pts, 1.7, '#6fa2c2');                 // блик по струе
+      // притоки: короткие ветки от русла
+      for (var br = 1; br < pts.length - 8; br += 46){
+        var bp0 = pts[br];
+        if (rr2() < 0.45) continue;
+        var bx0 = bp0[0], by0 = bp0[1], bpts = [[bx0, by0]];
+        var ang = rr2() * Math.PI * 2, bx1 = bx0, by1 = by0;
+        for (var bs = 0; bs < 9; bs++){
+          ang += (rr2() - 0.5) * 0.5;
+          bx1 += Math.cos(ang) * 1.2; by1 += Math.sin(ang) * 1.2;
+          if (bx1 < 2 || by1 < 2 || bx1 >= R - 2 || by1 >= R - 2) break;
+          bpts.push([bx1, by1]);
+        }
+        if (bpts.length > 4){
+          stroke(bpts, 1.8, '#446f90');
+          stroke(bpts, 0.8, '#7aa9c6');
+        }
+      }
+    }
+  })();
   // мягкая «зернистость» бумаги и тёплая рамка по краям
   var gr = c.getImageData(0, 0, R, R), gd = gr.data;
   for (var k = 0; k < gd.length; k += 4){
@@ -10918,6 +11038,72 @@ function wmTerrainCanvas(SZ, N){
   return cv;
 }
 
+// Замок на карте мира: рисованная крепостица с башнями, шатровыми крышами и флагом.
+// s — масштаб (1 ≈ 36 px в ширину), flagCol — цвет флага (свой/союзник/чужой).
+function wmCastle(c, px, py, s, flagCol, stone, roof){
+  stone = stone || ['#d8d1ba', '#b3ab92', '#8c856f'];
+  roof = roof || ['#b4553a', '#8c3f2c', '#6b2f22'];
+  c.save();
+  // тень у подножия
+  c.fillStyle = 'rgba(10,14,8,0.45)';
+  c.beginPath(); c.ellipse(px + 2 * s, py + 3 * s, 17 * s, 5.6 * s, 0, 0, Math.PI * 2); c.fill();
+  // земляной вал
+  c.fillStyle = 'rgba(96,84,54,0.55)';
+  c.beginPath(); c.ellipse(px, py + 1.5 * s, 16 * s, 5 * s, 0, 0, Math.PI * 2); c.fill();
+  function stoneGrad(x0, x1){
+    var g = c.createLinearGradient(x0, 0, x1, 0);
+    g.addColorStop(0, stone[0]); g.addColorStop(0.55, stone[1]); g.addColorStop(1, stone[2]);
+    return g;
+  }
+  // задняя куртина (стена) с зубцами
+  c.fillStyle = stoneGrad(px - 13 * s, px + 13 * s);
+  c.fillRect(px - 13 * s, py - 15 * s, 26 * s, 15 * s);
+  for (var i = 0; i < 7; i++){
+    var mx = px - 13 * s + i * 3.9 * s;
+    c.fillStyle = (i < 4) ? stone[0] : stone[1];
+    c.fillRect(mx, py - 17.6 * s, 2.5 * s, 2.8 * s);
+  }
+  // донжон (главная башня) со шатровой крышей
+  c.fillStyle = stoneGrad(px - 6 * s, px + 6 * s);
+  c.fillRect(px - 6 * s, py - 27 * s, 12 * s, 22 * s);
+  // окно-бойница
+  c.fillStyle = 'rgba(40,26,16,0.7)';
+  c.fillRect(px - 1.1 * s, py - 22 * s, 2.2 * s, 4.2 * s);
+  // шатёр донжона
+  var rg = c.createLinearGradient(px - 8 * s, py - 33 * s, px + 8 * s, py - 27 * s);
+  rg.addColorStop(0, roof[0]); rg.addColorStop(0.5, roof[1]); rg.addColorStop(1, roof[2]);
+  c.fillStyle = rg;
+  c.beginPath(); c.moveTo(px, py - 37 * s); c.lineTo(px + 8.4 * s, py - 26.6 * s); c.lineTo(px - 8.4 * s, py - 26.6 * s); c.closePath(); c.fill();
+  // флаг
+  c.strokeStyle = '#3a2c1a'; c.lineWidth = 1.1 * s;
+  c.beginPath(); c.moveTo(px, py - 37 * s); c.lineTo(px, py - 45 * s); c.stroke();
+  c.fillStyle = flagCol;
+  c.beginPath(); c.moveTo(px, py - 45 * s); c.lineTo(px + 8 * s, py - 42.6 * s); c.lineTo(px, py - 40.2 * s); c.closePath(); c.fill();
+  // боковые башни с шатрами
+  [ -11.5, 11.5 ].forEach(function(dx, ii){
+    var tx = px + dx * s;
+    c.fillStyle = stoneGrad(tx - 4.6 * s, tx + 4.6 * s);
+    c.fillRect(tx - 4.6 * s, py - 21 * s, 9.2 * s, 16 * s);
+    var tg = c.createLinearGradient(tx - 6 * s, py - 27 * s, tx + 6 * s, py - 21 * s);
+    tg.addColorStop(0, roof[0]); tg.addColorStop(0.55, roof[1]); tg.addColorStop(1, roof[2]);
+    c.fillStyle = tg;
+    c.beginPath(); c.moveTo(tx, py - 30.5 * s); c.lineTo(tx + 6.4 * s, py - 20.6 * s); c.lineTo(tx - 6.4 * s, py - 20.6 * s); c.closePath(); c.fill();
+    c.fillStyle = 'rgba(40,26,16,0.6)';
+    c.fillRect(tx - 0.9 * s, py - 17.5 * s, 1.8 * s, 3 * s);
+  });
+  // ворота в центре куртины
+  c.fillStyle = '#2a1c10';
+  c.beginPath();
+  c.moveTo(px - 3.2 * s, py); c.lineTo(px - 3.2 * s, py - 6 * s);
+  c.quadraticCurveTo(px, py - 10.6 * s, px + 3.2 * s, py - 6 * s);
+  c.lineTo(px + 3.2 * s, py); c.closePath(); c.fill();
+  c.fillStyle = 'rgba(120,82,40,0.9)';
+  c.fillRect(px - 2.2 * s, py - 5.4 * s, 2 * s, 5.4 * s); c.fillRect(px + 0.2 * s, py - 5.4 * s, 2 * s, 5.4 * s);
+  // тёплый блик слева
+  c.fillStyle = 'rgba(255,240,200,0.10)';
+  c.fillRect(px - 13 * s, py - 15 * s, 7 * s, 15 * s);
+  c.restore();
+}
 function wmRender(){
   if (!wmState.open) return;
   var cv = document.getElementById('wmc'); if (!cv) return;
@@ -10933,15 +11119,12 @@ function wmRender(){
   var hz = c.createRadialGradient(SZ * 0.5, SZ * 0.5, SZ * 0.30, SZ * 0.5, SZ * 0.5, SZ * 0.78);
   hz.addColorStop(0, 'rgba(20,24,14,0)'); hz.addColorStop(1, 'rgba(14,16,10,0.42)');
   c.fillStyle = hz; c.fillRect(0, 0, SZ, SZ);
-  // сетка и линейка
-  for (var g = 0; g <= N; g++){
-    c.strokeStyle = (g % 5 === 0) ? 'rgba(232,212,156,0.30)' : 'rgba(232,212,156,0.11)';
-    c.lineWidth = (g % 5 === 0) ? 1.15 : 1;
+  // сетка почти невидима (как на рисованных картах), только пятерки для ориентира
+  for (var g = 0; g <= N; g += 5){
+    c.strokeStyle = 'rgba(230,214,160,0.07)'; c.lineWidth = 1;
     c.beginPath(); c.moveTo(g * cell + 0.5, 0); c.lineTo(g * cell + 0.5, SZ); c.stroke();
     c.beginPath(); c.moveTo(0, g * cell + 0.5); c.lineTo(SZ, g * cell + 0.5); c.stroke();
   }
-  c.fillStyle = 'rgba(236,222,182,0.62)'; c.font = 'bold 10px Georgia, serif'; c.textAlign = 'left'; c.textBaseline = 'top';
-  for (var lab = 0; lab < N; lab += 5){ c.fillText(String(lab), lab * cell + 3, 2); c.fillText(String(lab), 2, lab * cell + 3); }
   // компас-роза в правом верхнем углу
   (function(){
     var rx = SZ - 40, ry = 40, rr = 22;
@@ -11012,31 +11195,54 @@ function wmRender(){
     c.strokeStyle = 'rgba(230,90,70,' + (0.45 + 0.45 * pulse) + ')'; c.lineWidth = 2.2;
     c.beginPath(); c.arc(px, py, 11 + pulse * 4, 0, Math.PI * 2); c.stroke();
   });
-  // города (с разведением совпадающих клеток)
+  // города — замки прямо на карте (свои/союзные/чужие), с разведением совпадающих клеток
   var used = {};
-  cities.forEach(function(ct){
+  // сначала далёкие (по y), затем ближние — как в изометрии
+  cities.slice().sort(function(a, b){ return (a.y - b.y) || (a.x - b.x); }).forEach(function(ct){
     var key = ct.x + '_' + ct.y;
     var k2 = used[key] = (used[key] || 0) + 1;
-    var offx = k2 > 1 ? (k2 - 1) * 6 : 0;
-    var px = (ct.x + 0.5) * cell + offx, py = (ct.y + 0.5) * cell - (k2 > 1 ? offx * 0.5 : 0);
+    var offx = k2 > 1 ? (k2 - 1) * 12 : 0, offy = k2 > 1 ? (k2 - 1) * 6 : 0;
+    var px = (ct.x + 0.5) * cell + offx, py = (ct.y + 0.5) * cell + 8 + offy;
     var isMe = me && ct === me;
     var isAlly = S.alliance && ct.alliance === S.alliance;
     var shielded = (ct.shieldUntil || 0) > now;
     var selHere = wmState.sel && wmState.sel.type === 'city' && wmState.sel.city === ct.city;
-    if (isMe){ c.fillStyle = 'rgba(255,214,122,0.22)'; c.beginPath(); c.arc(px, py, 15, 0, Math.PI * 2); c.fill(); }
-    else if (isAlly){ c.fillStyle = 'rgba(126,180,224,0.16)'; c.beginPath(); c.arc(px, py, 12, 0, Math.PI * 2); c.fill(); }
-    if (selHere){ c.strokeStyle = 'rgba(255,232,170,0.9)'; c.lineWidth = 2; c.beginPath(); c.arc(px, py, (isMe ? 12 : 10), 0, Math.PI * 2); c.stroke(); }
-    var rad = isMe ? 8 : 6.4;
-    c.beginPath(); c.arc(px, py, rad, 0, Math.PI * 2);
-    c.fillStyle = isMe ? '#ffd67a' : (isAlly ? '#8ec4ec' : '#d9846a'); c.fill();
-    c.lineWidth = 1.6; c.strokeStyle = isMe ? '#5a3d10' : 'rgba(16,10,5,0.9)'; c.stroke();
-    if (shielded){ c.strokeStyle = 'rgba(120,220,255,0.9)'; c.lineWidth = 1.4; c.beginPath(); c.arc(px, py, rad + 3.4, 0, Math.PI * 2); c.stroke(); }
-    if (isMe || isAlly || selHere){
-      c.font = 'bold 11px Georgia, serif'; c.textAlign = 'center'; c.textBaseline = 'bottom';
-      c.lineWidth = 3; c.strokeStyle = 'rgba(10,8,4,0.88)';
-      c.strokeText(ct.city, px, py - rad - 3);
-      c.fillStyle = isMe ? '#ffe9a8' : (isAlly ? '#cfe6ff' : '#f2c7b4');
-      c.fillText(ct.city, px, py - rad - 3);
+    var sc = isMe ? 1.05 : 0.92;
+    // ореол принадлежности на земле
+    if (isMe || isAlly){
+      var gcol = isMe ? 'rgba(255,214,122,' : 'rgba(126,180,224,';
+      var hg = c.createRadialGradient(px, py - 6, 2, px, py - 6, 30);
+      hg.addColorStop(0, gcol + '0.30)'); hg.addColorStop(1, gcol + '0)');
+      c.fillStyle = hg; c.beginPath(); c.ellipse(px, py - 4, 30, 15, 0, 0, Math.PI * 2); c.fill();
+    }
+    var flag = isMe ? '#ffd35e' : (isAlly ? '#6fa8e0' : '#c9483c');
+    var stone = isMe ? ['#efe6c8', '#cdc3a2', '#9c9377'] : (isAlly ? ['#dfe4e6', '#b5bcc2', '#8a9198'] : ['#d8d1ba', '#b3ab92', '#8c856f']);
+    var roof = isMe ? ['#b4553a', '#8c3f2c', '#6b2f22'] : (isAlly ? ['#4f6f96', '#3a5474', '#2a3d56'] : ['#9a4a3a', '#7a3628', '#5a271c']);
+    wmCastle(c, px, py - 2, sc, flag, stone, roof);
+    // кольцо выбора
+    if (selHere){
+      c.strokeStyle = 'rgba(255,232,170,0.95)'; c.lineWidth = 2;
+      c.beginPath(); c.ellipse(px, py + 1, 22, 8.4, 0, 0, Math.PI * 2); c.stroke();
+    }
+    // щит города
+    if (shielded){
+      c.strokeStyle = 'rgba(120,220,255,0.9)'; c.lineWidth = 1.4;
+      c.beginPath(); c.ellipse(px, py + 1, 25, 10, 0, 0, Math.PI * 2); c.stroke();
+    }
+    // подпись: имя (всегда) + уровень героя/герб для своих
+    c.font = 'bold ' + (isMe ? 12 : 11) + 'px Georgia, serif';
+    c.textAlign = 'center'; c.textBaseline = 'top';
+    c.lineWidth = 3.2; c.strokeStyle = 'rgba(12,10,6,0.92)';
+    var ly = py + 7;
+    c.strokeText(ct.city, px, ly);
+    c.fillStyle = isMe ? '#ffe9a8' : (isAlly ? '#d6e9ff' : '#f6d2c2');
+    c.fillText(ct.city, px, ly);
+    if (isMe){
+      c.font = 'bold 10px Georgia, serif';
+      c.lineWidth = 2.6; c.strokeStyle = 'rgba(12,10,6,0.9)';
+      var sub = '⚔ ' + (ct.armyPower ? ('~' + Math.round(ct.armyPower)) : ('герой ' + (ct.heroLvl || 1)));
+      c.strokeText(sub, px, ly + 13);
+      c.fillStyle = 'rgba(255,224,150,0.92)'; c.fillText(sub, px, ly + 13);
     }
   });
   c.textAlign = 'right'; c.textBaseline = 'bottom'; c.font = 'bold 10px Georgia, serif';
