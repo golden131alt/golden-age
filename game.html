@@ -810,7 +810,7 @@ function freshState(faction){
     activeComp: null,
     army: {inf:3, cav:0, mage:0, treb:0},
     unitLvl: {inf:1, cav:1, mage:1, treb:1},
-    hero: {lvl:1, xp:0, hp:100, maxhp:100, atk:14, potions:3, artifacts:0, cls:null, clsChosen:false, sp:0, skills:{}, ultLvl:{tank:0,warrior:0,mage:0,archer:0}, stats:{hp:0,atk:0,def:0,crit:0,critdmg:0}},
+    hero: {lvl:1, xp:0, hp:100, maxhp:100, atk:14, potions:3, artifacts:0, cls:null, clsChosen:false, sp:0, skills:{}, ultLvl:{tank:0,warrior:0,mage:0,archer:0}, stats:{hp:0,atk:0,def:0,crit:0,critdmg:0}, orders:{}},
     dukats: 0,
     shields: {h8: 0, h12: 0, h24: 0},
     shieldUntil: 0,
@@ -2731,7 +2731,8 @@ function openSiege(cityName, info, ap){
     gar: { hp: garMax, maxhp: garMax, atk: garAtk },
     ap: apStart, apMax: apStart, apStart: apStart, srv: !!bp,
     atkMul: 1 + (S.buff.atk||0), dmgMul: 1 - (S.buff.def||0),
-    heroHp: S.hero.hp, turn: 0
+    heroHp: S.hero.hp, turn: 0,
+    ord: { warcry: 1, shield: 1, second: 1 }, ordWarcry: 0, ordShield: 0
   };
   if (S.buff.atk || S.buff.def){
     sglog('(зелья: +' + Math.round((S.buff.atk||0)*100) + '% атаки, −' + Math.round((S.buff.def||0)*100) + '% урона)');
@@ -2753,11 +2754,39 @@ function openSiege(cityName, info, ap){
   renderSg();
 }
 function heroAtkS(){ return Math.round(heroAtk() * (SG? SG.atkMul : 1)); }
+function siegeOrder(id){
+  if (!SG) return;
+  var lv = orderLvl(id);
+  if (!lv){ sglog('Этот приказ ещё не изучен — вкладка «Герой»'); renderSg(); return; }
+  if (!SG.ord) SG.ord = { warcry: 1, shield: 1, second: 1 };
+  if (!SG.ord[id]){ sglog('Этот приказ уже использован в этой осаде'); renderSg(); return; }
+  SG.ord[id] = 0;
+  if (id === 'warcry'){
+    SG.ordWarcry = 2;
+    sglog('📣 Боевой клич! Следующие 2 удара на +' + Math.round((orderWarcryMul(lv)-1)*100) + '% сильнее.');
+  } else if (id === 'shield'){
+    SG.ordShield = 2;
+    sglog('🛡 Щит веры: 2 хода вражеский огонь слабее на ' + Math.round((1-orderShieldMul(lv))*100) + '%.');
+  } else {
+    var heal = Math.round(heroMaxHp() * (0.15 + 0.10 * lv));
+    SG.heroHp = Math.min(heroMaxHp(), SG.heroHp + heal);
+    sglog('💚 Второе дыхание: герой + ' + heal + ' HP.');
+  }
+  SND.levelUp && SND.levelUp();
+  renderSg(); save();
+}
 function siegeStrike(){
   // общий удар по гарнизону: армия + герой (пока стены стоят — на 70% слабее)
   var armyDmg = Math.round(SG.ap * 0.45 * (0.85+Math.random()*0.3));
   var heroDmg = Math.round(heroAtkS() * (0.8+Math.random()*0.4));
   var mul = SG.wall > 0? 0.3 : 1;
+  // «Боевой клич» усиливает удар и тратит один из двух зарядов
+  if (SG.ordWarcry > 0){
+    var om = orderWarcryMul(orderLvl('warcry'));
+    armyDmg = Math.round(armyDmg * om); heroDmg = Math.round(heroDmg * om);
+    SG.ordWarcry--;
+    sglog('📣 Боевой клич: удар усилен ×' + om.toFixed(2));
+  }
   var dmg = Math.round((armyDmg + heroDmg) * mul);
   SG.gar.hp -= dmg;
   SND.clash();
@@ -2814,6 +2843,7 @@ function siegeEnemyTurn(){
   if (SG.wall > 0){
     // стрелы с стен: бьют по войску, часть — по герою
     eDmg = Math.round((SG.gar.atk*1.4 + SG.wall/12) * (0.7+Math.random()*0.6) * SG.dmgMul);
+    if (SG.ordShield > 0){ eDmg = Math.round(eDmg * orderShieldMul(orderLvl('shield'))); SG.ordShield--; sglog('🛡 Щит веры смягчает стрелу со стены.'); }
     SG.ap = Math.max(0, SG.ap - eDmg/6);
     var heroPart = Math.round(eDmg*0.25);
     SG.heroHp -= heroPart;
@@ -2822,6 +2852,7 @@ function siegeEnemyTurn(){
     sgxPlayEnemy(eDmg, heroPart, true);
   } else {
     eDmg = Math.round(SG.gar.atk * (0.8+Math.random()*0.5) * SG.dmgMul);
+    if (SG.ordShield > 0){ eDmg = Math.round(eDmg * orderShieldMul(orderLvl('shield'))); SG.ordShield--; sglog('🛡 Щит веры смягчает контратаку.'); }
     SG.ap = Math.max(0, SG.ap - eDmg/5);
     SG.heroHp -= Math.round(eDmg*0.35);
     SND.clash();
@@ -2925,6 +2956,16 @@ function renderSg(){
   var b2 = document.createElement('button'); b2.textContent='🏰 Таранить стены ('+S.army.treb+' 🎯)';
   b2.disabled = SG.wall<=0;
   b2.onclick = siegeBreach; btns.appendChild(b2);
+  ORDERS.forEach(function(o){
+    var lv = orderLvl(o.id); if (!lv) return;
+    var left = (SG.ord && SG.ord[o.id]) || 0;
+    var bo = document.createElement('button');
+    bo.textContent = o.icon + ' ' + o.name + ' ур.' + lv + (left ? '' : ' (использован)');
+    bo.title = o.desc(lv);
+    bo.disabled = !left;
+    bo.onclick = function(){ siegeOrder(o.id); };
+    btns.appendChild(bo);
+  });
   var pots = 0; for (var pk in S.potionsInv) pots += S.potionsInv[pk];
   var b3 = document.createElement('button'); b3.textContent='🧪 Зелье ('+pots+')';
   b3.disabled = pots<=0;
@@ -3355,6 +3396,7 @@ function openEndless(){
   SND.setScene('battle');
   D = { endless:true, wave:0, enemies:[], target:0, hero:{hp:S.hero.hp, cds:{}, shield:1, shieldTurns:0},
         atkMul: 1 + (S.buff.atk||0), dmgMul: 1 - (S.buff.def||0), rageMul:0, rageTurns:0, ult:0 };
+  ordersReset(D);
   if (S.buff.atk || S.buff.def){
     dlog('(зелья: +' + Math.round((S.buff.atk||0)*100) + '% атаки, −' + Math.round((S.buff.def||0)*100) + '% урона)');
     S.buff = {atk:0, def:0};
@@ -3390,6 +3432,7 @@ function endlessNextWave(){
   D.enemies = [];
   for (var i=0;i<count;i++) D.enemies.push(makeEnemyE(floor, i, bossWave));
   D.target = 0;
+  ordersReset(D);
   dlog('⚠ Волна ' + w + ': ' + D.enemies.map(function(e){ return e.n + ' (' + e.hp + ' HP, сила ' + e.atk + ')'; }).join(', '));
   renderD(); save();
 }
@@ -4512,6 +4555,7 @@ function openDungeon(){
   D = { stage:1, stages:3, hero:{hp:S.hero.hp, skillCd:0, cds:{}, shieldTurns:0},
         enemy: makeEnemy(S.dungeon, 1), base: MONSTERS[dungeonFloor()-1],
         atkMul: 1 + (S.buff.atk||0), dmgMul: 1 - (S.buff.def||0), rageMul:0, rageTurns:0 };
+  ordersReset(D);
   if (S.buff.atk || S.buff.def){
     dlog('(зелья: +' + Math.round((S.buff.atk||0)*100) + '% атаки, −' + Math.round((S.buff.def||0)*100) + '% урона)');
     S.buff = {atk:0, def:0};
@@ -4574,7 +4618,7 @@ function dAttack(cid){
     if (!noDmg) for (var h=0; h<hits; h++){
       var base = sk? skillMul(sk, lvl) : 2.2;
       if (!sk && S.hero.cls) base = 1.6; // класс выбран, «Сила» больше недоступна
-      var dmg1 = Math.round(heroAtk()*base*(0.85+Math.random()*0.3));
+      var dmg1 = Math.round(heroAtk()*base*(0.85+Math.random()*0.3) * ((D.orderWarcry && D.orderWarcry.turns > 0) ? D.orderWarcry.mul : 1));
       var critTxt = '';
       if (sk && sk.crit && Math.random() < sk.crit){ dmg1 = Math.round(dmg1*2); critTxt = ' 💥КРИТ!'; }
        else if (Math.random() < heroCritChance()){ dmg1 = Math.round(dmg1*heroCritMul()); critTxt = ' 💥КРИТ ×' + heroCritMul().toFixed(2) + '!'; }
@@ -4597,7 +4641,7 @@ function dAttack(cid){
     fxPlayHeroAttack(sk, true, dmgs, crits);
     if (tgt.hp<=0){ dSurvKill(); return; }
   } else {
-    dmg = Math.round(heroAtk()*(0.75+Math.random()*0.5) * (D.rageMul || 1));
+    dmg = Math.round(heroAtk()*(0.75+Math.random()*0.5) * (D.rageMul || 1) * ((D.orderWarcry && D.orderWarcry.turns > 0) ? D.orderWarcry.mul : 1));
     var critTxt2 = '';
     if (Math.random() < heroCritChance()){ dmg = Math.round(dmg*heroCritMul()); critTxt2 = ' 💥КРИТ ×' + heroCritMul().toFixed(2) + '!'; }
     tgt.hp -= dmg;
@@ -4605,6 +4649,8 @@ function dAttack(cid){
     fxPlayHeroAttack(null, false, [dmg], [!!critTxt2]);
     if (tgt.hp<=0){ dSurvKill(); return; }
   }
+  // «Боевой клич»: каждый удар героя (обычный или умением) расходует один из двух зарядов
+  if (D.orderWarcry && D.orderWarcry.turns > 0){ D.orderWarcry.turns--; if (!D.orderWarcry.turns) D.orderWarcry = null; }
   // заряд ульты: обычная атака сильнее заряжает, умение слабее
   var oldCharge = D.ult||0;
   D.ult = Math.min(100, oldCharge + (skill? 14 : 22));
@@ -4622,6 +4668,7 @@ function enemyDown(){
     S.hero.hp = Math.min(heroMaxHp(), S.hero.hp + Math.round(heroMaxHp()*healPct));
     D.hero.hp = S.hero.hp;
     D.enemy = makeEnemy(S.dungeon, D.stage);
+    ordersReset(D);
     dlog('Следующий враг: ' + D.enemy.n + ' (' + D.enemy.hp + ' HP)');
     renderD(); return;
   }
@@ -4665,6 +4712,7 @@ function enemyTurn(){
       var eDmg = Math.round(D.enemy.atk*(0.8+Math.random()*0.4) * (D.dmgMul||1) * (S.army.inf>0? 0.85:1));
       eDmg = Math.round(eDmg * heroDefMul());
       if (D.hero.shieldTurns){ eDmg = Math.round(eDmg * D.hero.shield); D.hero.shieldTurns--; dlog('🛡 Щит гасит удар!'); }
+      if (D.orderShield && D.orderShield.turns > 0){ eDmg = Math.round(eDmg * D.orderShield.mul); D.orderShield.turns--; if (!D.orderShield.turns) D.orderShield = null; dlog('🛡 Щит веры смягчает удар.'); }
       D.hero.hp -= eDmg;
       D.ult = Math.min(100, (D.ult||0) + 9);
       dlog('💢 ' + D.enemy.n + ' отвечает: ' + eDmg + ' урона.');
@@ -4680,6 +4728,7 @@ function enemyTurn(){
       var eDmg2 = Math.round(en.atk*(0.8+Math.random()*0.4) * (D.dmgMul||1) * (S.army.inf>0? 0.85:1));
       eDmg2 = Math.round(eDmg2 * heroDefMul());
       if (D.hero.shieldTurns){ eDmg2 = Math.round(eDmg2 * D.hero.shield); D.hero.shieldTurns--; dlog('🛡 Щит гасит удар ' + en.n + '!'); }
+      if (D.orderShield && D.orderShield.turns > 0){ eDmg2 = Math.round(eDmg2 * D.orderShield.mul); D.orderShield.turns--; if (!D.orderShield.turns) D.orderShield = null; dlog('🛡 Щит веры смягчает удар ' + en.n + '.'); }
       D.hero.hp -= eDmg2;
       dlog('💢 ' + en.n + ' отвечает: ' + eDmg2 + ' урона.');
       fxHits.push({ idx:ei, x: fxEnemyPos(ei), dmg: eDmg2, delay: fxDelay }); fxDelay += 420;
@@ -4711,6 +4760,29 @@ var ULTS = {
   archer: { name:'🏹 Град стрел',
     desc:function(l){ var n = 4+(l-1)*2; return n + ' стрел по 75% атаки (' + (n*75) + '% суммарно)'; } }
 };
+// Приказ героя в бою подземелья: тратит ход (как умение), но даёт заметный перелом
+function useOrder(id){
+  if (!D) return;
+  var lv = orderLvl(id);
+  if (!lv){ dlog('Этот приказ ещё не изучен — вкладка «Герой»'); return; }
+  if (!D.ord) D.ord = { warcry: 1, shield: 1, second: 1 };
+  if (!D.ord[id]){ dlog('Приказ «' + id + '» уже использован в этом бою'); return; }
+  D.ord[id] = 0;
+  if (id === 'warcry'){
+    D.orderWarcry = { turns: 2, mul: orderWarcryMul(lv) };
+    dlog('📣 Боевой клич! Герой бьёт на +' + Math.round((orderWarcryMul(lv)-1)*100) + '% сильнее — 2 удара.');
+  } else if (id === 'shield'){
+    D.orderShield = { turns: 2, mul: orderShieldMul(lv) };
+    dlog('🛡 Щит веры: входящий урон ниже на ' + Math.round((1-orderShieldMul(lv))*100) + '% — 2 хода.');
+  } else if (id === 'second'){
+    var heal = Math.round(heroMaxHp() * (0.15 + 0.10 * lv));
+    D.hero.hp = Math.min(heroMaxHp(), D.hero.hp + heal);
+    S.hero.hp = D.hero.hp;
+    dlog('💚 Второе дыхание: +' + heal + ' HP.');
+  }
+  SND.levelUp && SND.levelUp();
+  enemyTurn();
+}
 function dUlt(){
   if (!D) return;
   var cid = S.hero.cls;
@@ -4857,6 +4929,17 @@ function renderD(){
     bu.onclick = dUlt;
     btns.appendChild(bu);
   }
+  // приказы героя: по одному заряду на бой, активация занимает ход
+  ORDERS.forEach(function(o){
+    var lv = orderLvl(o.id); if (!lv) return;
+    var left = (D.ord && D.ord[o.id]) || 0;
+    var bo = document.createElement('button'); bo.className = 'gold';
+    bo.textContent = o.icon + ' ' + o.name + ' ур.' + lv + (left ? '' : ' (использован)');
+    bo.title = o.desc(lv);
+    bo.disabled = !left;
+    bo.onclick = function(){ useOrder(o.id); };
+    btns.appendChild(bo);
+  });
   // сваренные зелья из инвентаря — прямо в бою
   var kinds = [{k:'heal',l:'❤'},{k:'war',l:'⚔'},{k:'def',l:'🛡'}];
   kinds.forEach(function(kind){
@@ -9688,6 +9771,8 @@ function refreshHero(){
   btns.innerHTML = '';
   renderClassPanel(body, btns);
   renderTalentPanel(body);
+  renderOrderPanel(body);
+  renderExchangePanel(body);
   // главные действия героя — первыми
   var b1 = document.createElement('button'); b1.className='gold';
   b1.textContent = '🗡 В подземелье (ур. ' + S.dungeon + (S.dungeon%5===0? ', ⚠ БОСС' : '') + ')';
@@ -9764,8 +9849,46 @@ var TALENTS = [
   { id:'cap',   icon:'🐎', name:'Вербовщик',     desc:function(l){ return '+' + (2*l) + ' к пределу войска'; } },
   { id:'loot',  icon:'🎁', name:'Кладоискатель', desc:function(l){ return '+' + (4*l) + '% золота и еды из подземелий, волн и набегов'; } }
 ];
-var TALENT_MAX = 5;
+// ==================== ПРИКАЗЫ ГЕРОЯ (активные умения за ✨) ====================
+// Три приказа по 3 уровня (2/3/5 ✨ за уровень). В бою и в осаде у каждого приказа свой
+// заряд (обновляется перед каждым врагом/осадой); в подземелье активация тратит ход.
+var ORDERS = [
+  { id:'warcry', icon:'📣', name:'Боевой клич', max:3,
+    desc:function(l){ return '2 хода герой бьёт на +' + Math.round((0.25 + 0.15*l)*100) + '% сильнее (в осаде — 2 удара)'; } },
+  { id:'shield', icon:'🛡', name:'Щит веры', max:3,
+    desc:function(l){ return '2 хода входящий урон по герою ниже на ' + Math.round((0.15 + 0.15*l)*100) + '% (в осаде — по войску и герою)'; } },
+  { id:'second', icon:'💚', name:'Второе дыхание', max:3,
+    desc:function(l){ return 'Раз за бой: +' + (15 + 10*l) + '% здоровья герою'; } }
+];
+function orderLvl(id){ return Math.max(0, Math.min(3, (S.hero.orders && S.hero.orders[id]) || 0)); }
+function orderCost(next){ return next <= 1 ? 2 : next === 2 ? 3 : 5; }
+function orderWarcryMul(l){ return 1.25 + 0.15 * l; }
+function orderShieldMul(l){ return 1 - Math.min(0.85, 0.15 + 0.15 * l); }
+function ordersReset(d){ if (d) d.ord = { warcry: 1, shield: 1, second: 1 }; }
+// ---------- обмен ✨ у совета гильдии (предохранитель, чтобы очки не лежали мёртвыми) ----------
+var EXCHANGES = [
+  { id:'potion', icon:'🧪', name:'Зелье в обоз', cost:2,
+    desc:'Сваренное зелье I ступени (случайное) — сразу в походный обоз',
+    apply:function(){ var ids = ['heal1','war1','def1']; var id = ids[Math.floor(Math.random()*3)];
+      S.potionsInv[id] = (S.potionsInv[id]||0) + 1; return BREW[id.indexOf('heal')===0 ? 'heal' : (id.indexOf('war')===0 ? 'war' : 'def')].filter(function(r){ return r.id === id; })[0].name; } },
+  { id:'bless', icon:'⚔', name:'Благословение', cost:3,
+    desc:'+25% урона героя в следующем подземелье или осаде (суммируется до +75%)',
+    apply:function(){ S.buff.atk = Math.min(0.75, (S.buff.atk||0) + 0.25); return null; } },
+  { id:'heal', icon:'❤', name:'Плата лекарям', cost:3,
+    desc:'Полностью восстановить здоровье героя в городе',
+    apply:function(){ S.hero.hp = heroMaxHp(); return null; } },
+  { id:'guard', icon:'🛡', name:'Дозор на стенах', cost:4,
+    desc:'Щит города на 8 часов (защищает от набегов игроков)',
+    apply:function(){ S.shieldUntil = Math.max(Date.now(), S.shieldUntil||0) + 8*3600000; return null; } }
+];
+var EXCH_LIMIT = 5;
+function exchKey(){ var d = new Date(); return d.getFullYear() + '-' + (d.getMonth()+1) + '-' + d.getDate(); }
+function exchLeft(){ if (!S.exch || S.exch.day !== exchKey()) S.exch = { day: exchKey(), n: 0 }; return Math.max(0, EXCH_LIMIT - (S.exch.n||0)); }
+var TALENT_MAX = 10;
 var talentOpen = true;
+// Цена следующего уровня: 1–5 ур. — 1 ✨, 6–7 — 2 ✨, 8–9 — 3 ✨, 10 — 5 ✨.
+// Один талант до максимума — 20 ✨, все десять — 200 ✨.
+function talentCost(next){ return next <= 5 ? 1 : next <= 7 ? 2 : next <= 9 ? 3 : 5; }
 function tal(id){ return Math.min(TALENT_MAX, Math.max(0, Math.round((S.hero.tal && S.hero.tal[id]) || 0))); }
 function legacyLvl(){ return Math.max(0, Math.round(S.hero.legacy || 0)); }
 // доли бонуса к добыче по ресурсам (таланты + наследие) — те же числа уходят на сервер
@@ -9780,7 +9903,7 @@ function renderTalentPanel(body){
   var hd = document.createElement('div'); hd.style.cssText = 'cursor:pointer; user-select:none; margin-top:8px;';
   function head(){
     var used = 0; TALENTS.forEach(function(t){ used += tal(t.id); });
-    hd.innerHTML = '<b style="color:#ffe9a8">🌟 Таланты</b> <span class="cost">(свободных очков: ' + (S.hero.sp||0) + ' ✨ • вложено ' + used + '/' + (TALENTS.length*TALENT_MAX) + ' • 1 ✨ за уровень) — нажми, чтобы ' + (talentOpen? 'свернуть' : 'развернуть') + '</span>';
+    hd.innerHTML = '<b style="color:#ffe9a8">🌟 Таланты</b> <span class="cost">(свободных очков: ' + (S.hero.sp||0) + ' ✨ • вложено ' + used + '/' + (TALENTS.length*TALENT_MAX) + ' • цена: 1–5 ур. — 1 ✨, 6–7 — 2 ✨, 8–9 — 3 ✨, 10 — 5 ✨) — нажми, чтобы ' + (talentOpen? 'свернуть' : 'развернуть') + '</span>';
   }
   head();
   var list = document.createElement('div'); list.style.display = talentOpen ? 'block' : 'none';
@@ -9796,15 +9919,95 @@ function renderTalentPanel(body){
     row.appendChild(info);
     var bb = document.createElement('button'); bb.className = 'small'; bb.style.cssText = 'flex:0 0 auto;';
     if (lv < TALENT_MAX){
-      bb.textContent = 'Улучшить (1 ✨)';
+      var tcost = talentCost(lv + 1);
+      bb.textContent = 'Улучшить (' + tcost + ' ✨)';
       bb.onclick = function(){
-        if ((S.hero.sp||0) < 1){ toast('Нужны очки умений ✨ — повышайте уровень героя'); return; }
-        S.hero.sp--; if (!S.hero.tal) S.hero.tal = {}; S.hero.tal[t.id] = lv + 1;
+        if ((S.hero.sp||0) < tcost){ toast('Нужно ' + tcost + ' ✨ — свободно ' + (S.hero.sp||0) + '. Повышайте уровень героя'); return; }
+        S.hero.sp -= tcost; if (!S.hero.tal) S.hero.tal = {}; S.hero.tal[t.id] = lv + 1;
         SND.levelUp();
         log('🌟 Талант «' + t.name + '» до ур.' + (lv + 1) + ': ' + t.desc(lv + 1), 'lgood');
         refreshUI(); save();
       };
     } else { bb.textContent = 'Максимум'; bb.disabled = true; }
+    row.appendChild(bb);
+    list.appendChild(row);
+  });
+  body.parentNode.insertBefore(wrap, body.nextSibling);
+}
+var orderOpen = true, exchOpen = false;
+// ---------- панель «Приказы героя» ----------
+function renderOrderPanel(body){
+  var prev = document.getElementById('orderPanel'); if (prev && prev.parentNode) prev.parentNode.removeChild(prev);
+  var wrap = document.createElement('div'); wrap.id = 'orderPanel';
+  var hd = document.createElement('div'); hd.style.cssText = 'cursor:pointer; user-select:none; margin-top:8px;';
+  function head(){
+    var used = 0; ORDERS.forEach(function(o){ used += orderLvl(o.id); });
+    hd.innerHTML = '<b style="color:#ffe9a8">📜 Приказы героя</b> <span class="cost">(свободных очков: ' + (S.hero.sp||0) + ' ✨ • изучено ' + used + '/' + (ORDERS.length*3) + ' • 3 уровня: 2 ✨ / 3 ✨ / 5 ✨ — работают в бою и в осаде) — нажми, чтобы ' + (orderOpen? 'свернуть' : 'развернуть') + '</span>';
+  }
+  head();
+  var list = document.createElement('div'); list.style.display = orderOpen ? 'block' : 'none';
+  hd.onclick = function(){ orderOpen = !orderOpen; list.style.display = orderOpen ? 'block' : 'none'; head(); };
+  wrap.appendChild(hd); wrap.appendChild(list);
+  ORDERS.forEach(function(o){
+    var lv = orderLvl(o.id);
+    var row = document.createElement('div');
+    row.style.cssText = 'border-top:1px solid rgba(147,113,47,0.35); padding:5px 0; display:flex; align-items:center; gap:8px; flex-wrap:wrap;';
+    var info = document.createElement('div'); info.style.cssText = 'flex:1 1 auto; min-width:0;';
+    info.innerHTML = '<b>' + o.icon + ' ' + o.name + '</b> <span class="caravan">ур.' + lv + '/3</span><br><span class="muted">' +
+      (lv ? o.desc(lv) + (lv < 3 ? ' → след.: ' + o.desc(lv + 1) : '') : 'не изучен — ' + o.desc(1)) + '</span>';
+    row.appendChild(info);
+    var bb = document.createElement('button'); bb.className = 'small'; bb.style.cssText = 'flex:0 0 auto;';
+    if (lv < 3){
+      var c = orderCost(lv + 1);
+      bb.textContent = (lv ? 'Улучшить до ур.' + (lv+1) : 'Изучить') + ' (' + c + ' ✨)';
+      bb.onclick = function(){
+        if ((S.hero.sp||0) < c){ toast('Нужно ' + c + ' ✨ — свободно ' + (S.hero.sp||0)); return; }
+        S.hero.sp -= c; if (!S.hero.orders) S.hero.orders = {}; S.hero.orders[o.id] = lv + 1;
+        SND.levelUp();
+        log('📜 Приказ «' + o.name + '» — ур.' + (lv + 1) + ': ' + o.desc(lv + 1), 'lgood');
+        toast('📜 ' + o.icon + ' ' + o.name + ' ур.' + (lv + 1));
+        refreshUI(); save();
+      };
+    } else { bb.textContent = 'Максимум'; bb.disabled = true; }
+    row.appendChild(bb);
+    list.appendChild(row);
+  });
+  var note = document.createElement('div'); note.className = 'cost'; note.style.cssText = 'padding:4px 0 2px;';
+  note.textContent = 'Приказы — заряды на один бой (в осаде — на одну осаду). В подземелье включение приказа занимает ход.';
+  list.appendChild(note);
+  body.parentNode.insertBefore(wrap, body.nextSibling);
+}
+// ---------- панель «Совет гильдии»: обмен ✨ ----------
+function renderExchangePanel(body){
+  var prev = document.getElementById('exchPanel'); if (prev && prev.parentNode) prev.parentNode.removeChild(prev);
+  var wrap = document.createElement('div'); wrap.id = 'exchPanel';
+  var hd = document.createElement('div'); hd.style.cssText = 'cursor:pointer; user-select:none; margin-top:8px;';
+  function head(){
+    hd.innerHTML = '<b style="color:#ffe9a8">🏛 Совет гильдии</b> <span class="cost">(обменять ✨ на пользу: свободных ' + (S.hero.sp||0) + ' ✨ • сегодня осталось ' + exchLeft() + '/' + EXCH_LIMIT + ') — нажми, чтобы ' + (exchOpen? 'свернуть' : 'развернуть') + '</span>';
+  }
+  head();
+  var list = document.createElement('div'); list.style.display = exchOpen ? 'block' : 'none';
+  hd.onclick = function(){ exchOpen = !exchOpen; list.style.display = exchOpen ? 'block' : 'none'; head(); };
+  wrap.appendChild(hd); wrap.appendChild(list);
+  EXCHANGES.forEach(function(ex){
+    var row = document.createElement('div');
+    row.style.cssText = 'border-top:1px solid rgba(147,113,47,0.35); padding:5px 0; display:flex; align-items:center; gap:8px; flex-wrap:wrap;';
+    var info = document.createElement('div'); info.style.cssText = 'flex:1 1 auto; min-width:0;';
+    info.innerHTML = '<b>' + ex.icon + ' ' + ex.name + '</b> <span class="caravan">' + ex.cost + ' ✨</span><br><span class="muted">' + ex.desc + '</span>';
+    row.appendChild(info);
+    var bb = document.createElement('button'); bb.className = 'small'; bb.style.cssText = 'flex:0 0 auto;';
+    bb.textContent = 'Обменять (' + ex.cost + ' ✨)';
+    var left = exchLeft();
+    if ((S.hero.sp||0) < ex.cost || left <= 0) bb.disabled = true;
+    bb.onclick = function(){
+      if (exchLeft() <= 0){ toast('Сегодня совет уже не принимает: лимит ' + EXCH_LIMIT + ' обменов в сутки'); return; }
+      if ((S.hero.sp||0) < ex.cost){ toast('Нужно ' + ex.cost + ' ✨'); return; }
+      S.hero.sp -= ex.cost; S.exch.n = (S.exch.n||0) + 1;
+      var extra = ex.apply();
+      log('🏛 Совет гильдии: «' + ex.name + '» за ' + ex.cost + ' ✨' + (extra ? ' — ' + extra : ''), 'lgood');
+      toast('🏛 ' + ex.icon + ' ' + ex.name + (extra ? ' — ' + extra : ''));
+      refreshUI(); save();
+    };
     row.appendChild(bb);
     list.appendChild(row);
   });
