@@ -184,6 +184,66 @@ function allyPerk(name, perk){
 }
 // Ссылка города на альянс, которого нет (например, сервер перезапустился без диска, и data/ пуст) —
 // снимаем, чтобы клиент не висел в «фантомном» альянсе.
+// ---------- NPC-крепости, особые отряды и странствующий торговец ----------
+// На карте мира стоят нейтральные крепости (не игроки). За победу над ними дают
+// «особые отряды» (SPEC_UNITS) — их нельзя нанять в казарме. С шансом 1% в разорённой
+// крепости находится странствующий торговец: если игрок правильно проведёт разговор,
+// торговец поселяется в городе и открывает наёмную лавку (MERC_UNITS).
+const NPCS = [
+  { id:'bandits',  name:'Логово разбойников', x:7,  y:6,  def:700,  walls:900,  unit:'berserker',   count:6, cd:6*3600000,
+    desc:'Лагерь лесных разбойников за частоколом: костры, награбленное добро, пленные купцы.' },
+  { id:'griffins', name:'Гнездо грифонов',    x:32, y:8,  def:1400, walls:1500, unit:'griffin',     count:4, cd:8*3600000,
+    desc:'Скалистое гнездо на отрогах: грифоны кружат над башней, не подпуская чужаков.' },
+  { id:'mercs',    name:'Лагерь наёмников',   x:21, y:13, def:1200, walls:1100, unit:'landsknecht', count:6, cd:6*3600000,
+    desc:'Шатры вольных отрядов: продают шпаги тому, кто заплатит, — или тому, кто сильнее.' },
+  { id:'warlock',  name:'Башня колдуна',      x:11, y:31, def:2100, walls:2400, unit:'warlock',     count:5, cd:10*3600000,
+    desc:'Чёрная башня над оврагом: по ночам оттуда тянет холодом и слышен шёпот.' },
+  { id:'undead',   name:'Курган нежити',      x:30, y:32, def:2600, walls:2600, unit:'cataphract',  count:5, cd:10*3600000,
+    desc:'Древний курган: кости в ржавой броне поднимаются на защиту усыпальницы.' },
+  { id:'frost',    name:'Ледяная застава',    x:5,  y:21, def:3400, walls:3400, unit:'frost',       count:3, cd:12*3600000,
+    desc:'Застава на северном склоне: снег, лёд и великаны, что спят под ним.' }
+];
+const SPEC_UNITS = {
+  berserker:  { name:'Берсерк',              power:26 },
+  griffin:    { name:'Наездник на грифоне',  power:34 },
+  landsknecht:{ name:'Ландскнехт',           power:22 },
+  warlock:    { name:'Тёмный маг',           power:30 },
+  cataphract: { name:'Катафракт',            power:30 },
+  frost:      { name:'Ледяной великан',      power:46 }
+};
+const MERC_UNITS = {
+  landsknecht:{ name:'Ландскнехт',            power:22, gold:120 },
+  crossbow:   { name:'Наёмный арбалетчик',    power:20, gold:100 },
+  condottiere:{ name:'Кондотьер',             power:30, gold:240 }
+};
+let NPC_STATE = {};
+try { NPC_STATE = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'npcs.json'), 'utf8')) || {}; } catch(e){ NPC_STATE = {}; }
+function saveNpcState(){ try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(path.join(DATA_DIR, 'npcs.json'), JSON.stringify(NPC_STATE)); } catch(e){} }
+function npcInfo(n){
+  const st = NPC_STATE[n.id] || {};
+  const cdEff = process.env.GA_TEST ? 3000 : (n.cd || 6*3600000);   // на стенде крепости восстанавливаются быстро
+  const readyAt = (st.clearedAt || 0) + cdEff;
+  return { id:n.id, name:n.name, x:n.x, y:n.y, def:n.def, walls:n.walls, unit:n.unit, count:n.count, desc:n.desc,
+           ready: Date.now() >= readyAt, nextAt: Math.max(0, readyAt - Date.now()) };
+}
+function npcUnitsNorm(pl){ if (!pl.units || typeof pl.units !== 'object') pl.units = {}; }
+// ЧЕРТЕЖИ секретных юнитов: за победу над NPC-крепостью с шансом 1–5% (тем выше, чем
+// сильнее крепость) выпадает обрывок чертежа случайного секретного юнита. Собрав все
+// части (BP_PARTS), игрок может бесплатно нанимать этих юнитов в лавке странствующего
+// торговца по BP_HIRE_COUNT за раз — не больше BP_HIRES_PER_DAY наймов в сутки.
+const BP_PARTS = 3;
+const BP_HIRE_COUNT = 3;
+const BP_HIRES_PER_DAY = 10;
+function bpNorm(pl){
+  if (!pl.bp || typeof pl.bp !== 'object') pl.bp = {};
+  if (!pl.bpHires || typeof pl.bpHires !== 'object') pl.bpHires = { day: '', used: 0 };
+}
+function bpDropChance(def){
+  // 700 → 1%, 3400 → 5%
+  const t = Math.max(0, Math.min(1, (def - 700) / 2700));
+  return 0.01 + 0.04 * t;
+}
+
 function allyHeal(pl){
   if (!pl || !pl.alliance) return false;
   if (alliances[keyOf(pl.alliance)]) return false;
@@ -850,7 +910,8 @@ function emptyPlayer(city){
   const x = h[0] % 40, y = h[1] % 40;
   return { city: city, x: x, y: y, heroLvl: 1, dungeon: 1, wave: 0, rep: 0,
            endlessBest: 0, ducats: 0, armyPower: 0, wall: 1,
-           gold: 0, food: 0, updated: Date.now(), banned: false };
+           gold: 0, food: 0, updated: Date.now(), banned: false,
+           units: {}, merchant: 0, merchantPending: 0, npcWins: 0, bp: {}, bpHires: { day: '', used: 0 } };
 }
 function pushChat(city, text, sys, tag){
   chat.push({ id: chat.length ? chat[chat.length-1].id + 1 : 1,
@@ -1087,6 +1148,8 @@ const server = http.createServer(async (req, res) => {
         city: cityView(pl),
         saved: { gold: pl.gold || 0, food: pl.food || 0, ducats: pl.ducats || 0, gems: pl.gems || 0, heroLvl: pl.heroLvl || 1, dungeon: pl.dungeon || 1, wave: pl.wave || 0, rep: pl.rep || 0, endlessBest: pl.endlessBest || 0, wall: pl.wall || 0, shieldUntil: pl.shieldUntil || 0, alliance: pl.alliance || null, armyPower: pl.armyPower || 0 },
         ally: pl.alliance ? { name: pl.alliance, perks: allyPerksOf(pl.alliance), perkProg: allyProgressOf(pl.alliance), leader: (alliances[keyOf(pl.alliance)] || {}).leader || null, open: !!(alliances[keyOf(pl.alliance)] || {}).open } : null,
+        units: (npcUnitsNorm(pl), bpNorm(pl), pl.units), merchant: !!pl.merchant, npcWins: pl.npcWins || 0,
+        bp: pl.bp, bpHires: pl.bpHires, bpCfg: { parts: BP_PARTS, count: BP_HIRE_COUNT, perDay: BP_HIRES_PER_DAY },
         invites: (pl.invites && Object.keys(pl.invites).length) ? Object.keys(pl.invites).map(n => pl.invites[n]) : null,
         clientVersion: getClientVer(),
         donateGrant: (function(){ const ds = clampInt(b.donateSeen, 0, 1e15) || 0; const arr = Object.values(donateDone).filter(g => g.city === pl.city && g.ts > ds); return arr.length ? arr.map(g => ({ ts: g.ts, ducats: g.ducats })) : null; })() });
@@ -1553,7 +1616,8 @@ const server = http.createServer(async (req, res) => {
         initiator: r.initiator, members: r.members.map(m => m.city),
         count: r.members.length, max: RAID_MAX, end: r.end }));
       const me = viewer ? { x: viewer.x, y: viewer.y, alliance: viewer.alliance || null, moveAt: viewer.moveAt || 0, moveCd: MOVE_CD } : null;
-      return send(res, 200, { cities: arr, raids: raidArr, world: { size: WORLD_SIZE, secPerCell: MARCH_SEC_PER_CELL, perkMax: ALLY_PERK_MAX }, me: me });
+      return send(res, 200, { cities: arr, raids: raidArr, world: { size: WORLD_SIZE, secPerCell: MARCH_SEC_PER_CELL, perkMax: ALLY_PERK_MAX }, me: me,
+        npcs: NPCS.map(npcInfo), spec: SPEC_UNITS, merc: MERC_UNITS });
     }
     // ---------- разведка чужого города ----------
     // Успех, если лагерь разведчиков разведчика не ниже, чем у цели. После удачи
@@ -2187,6 +2251,115 @@ const server = http.createServer(async (req, res) => {
         members: a.members.length, power: a.members.reduce((s, mk) => s + (players[mk] ? (players[mk].armyPower || 0) : 0), 0) }))
         .sort((a, b) => b.power - a.power).slice(0, 30);
       return send(res, 200, { alliances: arr });
+    }
+
+    // ---------- NPC-крепости: штурм, награда, торговец, наёмники ----------
+    if (req.method === 'GET' && p === '/api/npc/list'){
+      return send(res, 200, { npcs: NPCS.map(npcInfo), spec: SPEC_UNITS, merc: MERC_UNITS });
+    }
+    if (req.method === 'POST' && p === '/api/npc/siege'){
+      const b = await body(req);
+      const k = keyOf(b.city || ''); const pl = players[k];
+      if (!pl || pl.banned) return send(res, 403, { error: 'Подключитесь к серверу' });
+      if (!ownerGuard(res, req, pl)) return;
+      const n = NPCS.find(x => x.id === b.id);
+      if (!n) return send(res, 404, { error: 'Крепость не найдена' });
+      const inf = npcInfo(n);
+      if (!inf.ready) return send(res, 400, { error: 'Крепость разорена — защитники вернутся через ' + Math.ceil(inf.nextAt / 60000) + ' мин' });
+      const wallLvl = 4 + Math.round(n.walls / 800);
+      return send(res, 200, { ok: true, npc: inf,
+        siege: { wallMax: n.walls, wall: wallLvl, garHp: Math.round(n.def * 0.9), garAtk: Math.round(14 + n.def / 120), apStart: 0 },
+        def: n.def, loot: { gold: Math.round(n.def * 8), food: Math.round(n.def * 5) } });
+    }
+    if (req.method === 'POST' && p === '/api/npc/win'){
+      const b = await body(req);
+      const k = keyOf(b.city || ''); const pl = players[k];
+      if (!pl || pl.banned) return send(res, 403, { error: 'Подключитесь к серверу' });
+      if (!ownerGuard(res, req, pl)) return;
+      const n = NPCS.find(x => x.id === b.id);
+      if (!n) return send(res, 404, { error: 'Крепость не найдена' });
+      const inf = npcInfo(n);
+      if (!inf.ready) return send(res, 400, { error: 'Крепость уже разорена — защитники ещё не вернулись' });
+      NPC_STATE[n.id] = { clearedAt: Date.now(), by: pl.city };
+      saveNpcState();
+      npcUnitsNorm(pl);
+      bpNorm(pl);
+      pl.units[n.unit] = (pl.units[n.unit] || 0) + n.count;
+      pl.npcWins = (pl.npcWins || 0) + 1;
+      // обрывок чертежа: шанс 1–5% в зависимости от силы крепости, только по несобранным
+      let bpDrop = null;
+      const pool = Object.keys(SPEC_UNITS).filter(u => (pl.bp[u] || 0) < BP_PARTS);
+      const bpChance = bpDropChance(n.def);
+      if (pool.length && (process.env.GA_TEST ? true : Math.random() < bpChance)){
+        const u = process.env.GA_TEST ? pool[0] : pool[Math.floor(Math.random() * pool.length)];
+        pl.bp[u] = Math.min(BP_PARTS, (pl.bp[u] || 0) + 1);
+        bpDrop = { unit: u, name: (SPEC_UNITS[u] || {}).name || u, part: pl.bp[u], parts: BP_PARTS, done: pl.bp[u] >= BP_PARTS, chance: Math.round(bpChance * 100) };
+      }
+      // 1%: в разорённой крепости прятался странствующий торговец
+      let merchantRoll = false;
+      if (!pl.merchant && !pl.merchantPending && (process.env.GA_TEST ? true : Math.random() < 0.01)){ merchantRoll = true; pl.merchantPending = 1; }
+      savePlayers();
+      pushChat('', '🏴 «' + pl.city + '» разорил ' + n.name + ' — добыча: ' + ((SPEC_UNITS[n.unit] || {}).name || n.unit) + ' ×' + n.count, true);
+      return send(res, 200, { ok: true, unit: n.unit, count: n.count, units: pl.units, npcWins: pl.npcWins, merchantRoll: merchantRoll,
+        bp: bpDrop, bpAll: pl.bp, bpChance: Math.round(bpChance * 100) });
+    }
+    if (req.method === 'POST' && p === '/api/merchant/accept'){
+      const b = await body(req);
+      const k = keyOf(b.city || ''); const pl = players[k];
+      if (!pl || pl.banned) return send(res, 403, { error: 'Подключитесь к серверу' });
+      if (!ownerGuard(res, req, pl)) return;
+      if (!pl.merchantPending && !pl.merchant) return send(res, 400, { error: 'Торговца нет' });
+      pl.merchant = 1; pl.merchantPending = 0; savePlayers();
+      pushChat('', '🧳 Странствующий торговец поселился в городе «' + pl.city + '» — открыта наёмная лавка', true);
+      return send(res, 200, { ok: true, merchant: true });
+    }
+    if (req.method === 'POST' && p === '/api/merchant/decline'){
+      const b = await body(req);
+      const k = keyOf(b.city || ''); const pl = players[k];
+      if (!pl) return send(res, 404, { error: 'Город не найден' });
+      if (!ownerGuard(res, req, pl)) return;
+      pl.merchantPending = 0; savePlayers();
+      return send(res, 200, { ok: true });
+    }
+    if (req.method === 'POST' && p === '/api/merchant/blueprint/hire'){
+      const b = await body(req);
+      const k = keyOf(b.city || ''); const pl = players[k];
+      if (!pl || pl.banned) return send(res, 403, { error: 'Подключитесь к серверу' });
+      if (!ownerGuard(res, req, pl)) return;
+      if (!pl.merchant) return send(res, 400, { error: 'Сначала найдите странствующего торговца' });
+      bpNorm(pl);
+      const uid = String(b.unit || '');
+      if (!SPEC_UNITS[uid]) return send(res, 400, { error: 'Неизвестный чертёж' });
+      if ((pl.bp[uid] || 0) < BP_PARTS) return send(res, 400, { error: 'Чертёж «' + SPEC_UNITS[uid].name + '» ещё не собран (' + (pl.bp[uid] || 0) + ' из ' + BP_PARTS + ' частей)' });
+      const today = new Date().toISOString().slice(0, 10);
+      if (pl.bpHires.day !== today) pl.bpHires = { day: today, used: 0 };
+      if (pl.bpHires.used >= BP_HIRES_PER_DAY) return send(res, 400, { error: 'Лимит найма по чертежам на сегодня исчерпан (' + pl.bpHires.used + ' из ' + BP_HIRES_PER_DAY + ')' });
+      pl.bpHires.used += 1;
+      npcUnitsNorm(pl);
+      pl.units[uid] = (pl.units[uid] || 0) + BP_HIRE_COUNT;
+      savePlayers();
+      pushChat('', '📜 «' + pl.city + '» нанял по чертежу ' + SPEC_UNITS[uid].name + ' ×' + BP_HIRE_COUNT + ' (бесплатно)', true);
+      return send(res, 200, { ok: true, unit: uid, added: BP_HIRE_COUNT, count: pl.units[uid], units: pl.units, bpHires: pl.bpHires, perDay: BP_HIRES_PER_DAY });
+    }
+    if (req.method === 'POST' && p === '/api/merchant/hire'){
+      const b = await body(req);
+      const k = keyOf(b.city || ''); const pl = players[k];
+      if (!pl || pl.banned) return send(res, 403, { error: 'Подключитесь к серверу' });
+      if (!ownerGuard(res, req, pl)) return;
+      if (!pl.merchant) return send(res, 400, { error: 'Сначала найдите странствующего торговца' });
+      const uid = String(b.unit || '');
+      const u = MERC_UNITS[uid];
+      if (!u) return send(res, 400, { error: 'Неизвестный наёмник' });
+      const cnt = clampInt(b.count || 1, 1, 20);
+      const t = cityTick(pl, Date.now());
+      const price = u.gold * cnt;
+      if ((t.res.gold || 0) + 1e-6 < price) return send(res, 400, { error: 'Не хватает золота: нужно ' + price + ', в казне ' + Math.floor(t.res.gold || 0) });
+      t.res.gold = Math.max(0, (t.res.gold || 0) - price);
+      pl.gold = Math.floor(t.res.gold);
+      npcUnitsNorm(pl);
+      pl.units[uid] = (pl.units[uid] || 0) + cnt;
+      savePlayers();
+      return send(res, 200, { ok: true, unit: uid, count: pl.units[uid], gold: pl.gold, price: price, units: pl.units });
     }
 
     // ---------- админ ----------

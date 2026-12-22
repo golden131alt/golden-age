@@ -810,6 +810,7 @@ function freshState(faction){
     activeComp: null,
     army: {inf:3, cav:0, mage:0, treb:0},
     unitLvl: {inf:1, cav:1, mage:1, treb:1},
+    units: {}, merchant: false, npcWins: 0, bp: {}, bpHires: { day: '', used: 0 },
     hero: {lvl:1, xp:0, hp:100, maxhp:100, atk:14, potions:3, artifacts:0, cls:null, clsChosen:false, sp:0, skills:{}, ultLvl:{tank:0,warrior:0,mage:0,archer:0}, stats:{hp:0,atk:0,def:0,crit:0,critdmg:0}, orders:{}},
     dukats: 0,
     shields: {h8: 0, h12: 0, h24: 0},
@@ -859,6 +860,11 @@ function load(){
         if (!S.unitLvl) S.unitLvl = {inf:1, cav:1, mage:1, treb:1};
         ['inf','cav','mage','treb'].forEach(function(u){ if (!(u in S.unitLvl)) S.unitLvl[u] = 1; });
         if (S.rep === undefined) S.rep = 50;
+        if (!S.units || typeof S.units !== 'object') S.units = {};
+        if (S.merchant === undefined) S.merchant = false;
+        if (S.npcWins === undefined) S.npcWins = 0;
+        if (!S.bp || typeof S.bp !== 'object') S.bp = {};
+        if (!S.bpHires || typeof S.bpHires !== 'object') S.bpHires = { day: '', used: 0 };
         if (S.waveBoss === undefined) S.waveBoss = 0;   // волна, за которую уже выдан боссовый бонус
         if (!S.nextEvent) S.nextEvent = Date.now() + 60*1000;
         if (!S.caravans) S.caravans = [];
@@ -933,8 +939,36 @@ function troopCap(){
   return cap + 2 * tal('cap');   // талант «Вербовщик»
 }
 function armyCount(){ return S.army.inf + S.army.cav + S.army.mage + S.army.treb; }
+// ---- Особые отряды: не продаются в казарме. Добываются в NPC-крепостях и у странствующего торговца ----
+var SPEC_UNITS = {
+  berserker:  { name:'Берсерк',             icon:'🪓', power:26, desc:'Неудержим в ближнем бою — идёт вперёд, не считая ран.' },
+  griffin:    { name:'Наездник на грифоне', icon:'🦅', power:34, desc:'Воздушная конница: атакует первой и ломает строй лучников.' },
+  landsknecht:{ name:'Ландскнехт',          icon:'🗡', power:22, gold:120, desc:'Вольный пехотинец с алебардой: надёжен в осаде.' },
+  warlock:    { name:'Тёмный маг',          icon:'🔮', power:30, desc:'Бьёт по площади, не знает преград.' },
+  cataphract: { name:'Катафракт',           icon:'🐴', power:30, desc:'Тяжёлая бронированная конница.' },
+  frost:      { name:'Ледяной великан',     icon:'❄', power:46, desc:'Живая осадная башня: сокрушает стены и ворота.' },
+  crossbow:   { name:'Наёмный арбалетчик',  icon:'🏹', power:20, gold:100, desc:'Стреляет с двух рук, пробивает броню.' },
+  condottiere:{ name:'Кондотьер',           icon:'⚔', power:30, gold:240, desc:'Конный капитан наёмной дружины.' }
+};
+var MERC_LIST = ['landsknecht', 'crossbow', 'condottiere'];
+// Чертежи секретных юнитов: обрывок выпадает за победу над NPC-крепостью (1–5%),
+// все части собраны → бесплатный наём у торговца (×count за найм, до perDay в сутки).
+var BP_CFG = { parts: 3, count: 3, perDay: 10 };
+function bpParts(t){ return (S.bp && S.bp[t]) || 0; }
+function bpDone(t){ return bpParts(t) >= (BP_CFG.parts || 3); }
+function bpHiresToday(){ if (!S.bpHires) return 0; var td = new Date().toISOString().slice(0, 10); return (S.bpHires.day === td) ? (S.bpHires.used || 0) : 0; }
+function bpLeftToday(){ return Math.max(0, (BP_CFG.perDay || 10) - bpHiresToday()); }
+function specPower(){ var p = 0; for (var t in (S.units || {})){ var u = SPEC_UNITS[t]; if (u) p += (S.units[t] || 0) * u.power; } return p; }
+function specCount(){ var n = 0; for (var t in (S.units || {})) n += (S.units[t] || 0); return n; }
+function specRowHtml(){
+  var rows = [];
+  for (var t in (S.units || {})){ if (S.units[t] > 0 && SPEC_UNITS[t]) rows.push(SPEC_UNITS[t].icon + ' ' + SPEC_UNITS[t].name + ' ×' + S.units[t] + ' (сила ' + (S.units[t] * SPEC_UNITS[t].power) + ')'); }
+  return rows.length ? '<br><span class="cost" style="color:#e3c3ff">⚜ Особые отряды: ' + rows.join(' • ') + '</span>' : '';
+}
+function mercPrice(t){ return Math.round((SPEC_UNITS[t] && SPEC_UNITS[t].gold) || 100); }
 function armyPower(){
   var p = S.army.inf*unitPower('inf') + S.army.cav*unitPower('cav') + S.army.mage*unitPower('mage') + S.army.treb*unitPower('treb');
+  p += specPower();                                        // особые отряды (NPC-крепости/наёмники)
   p += S.hero.artifacts*0.05*p;
   var comp = activeComp();
   if (comp && comp.army) p *= (1+comp.army);
@@ -1989,6 +2023,11 @@ function netSyncNow(cb){
       if (j.ally && j.ally.name) S.alliance = j.ally.name;
       else if (j.ally === null && S.alliance && (Date.now() - (S.allianceAt || 0) > 5000)) allyClearLocal();
       if (j.invites !== undefined) S.invites = j.invites || [];
+    if (j.units && typeof j.units === 'object') S.units = j.units;
+    if (j.merchant !== undefined) S.merchant = !!j.merchant;
+    if (j.bp && typeof j.bp === 'object') S.bp = j.bp;
+    if (j.bpHires && typeof j.bpHires === 'object') S.bpHires = j.bpHires;
+    if (j.bpCfg) BP_CFG = j.bpCfg;
       if (cb) cb(j);
       return;
     }
@@ -2006,6 +2045,11 @@ function netSyncNow(cb){
     if (j.ally && j.ally.name) S.alliance = j.ally.name;
     else if (j.ally === null && S.alliance && (Date.now() - (S.allianceAt || 0) > 5000)) allyClearLocal();
     if (j.invites !== undefined) S.invites = j.invites || [];
+    if (j.units && typeof j.units === 'object') S.units = j.units;
+    if (j.merchant !== undefined) S.merchant = !!j.merchant;
+    if (j.bp && typeof j.bp === 'object') S.bp = j.bp;
+    if (j.bpHires && typeof j.bpHires === 'object') S.bpHires = j.bpHires;
+    if (j.bpCfg) BP_CFG = j.bpCfg;
     if (j.city) adoptServerCity(j.city);
     // потери в PvP сервер списывает сам — подгоняем отряды под серверную силу
     if (j.saved && typeof j.saved.armyPower === 'number') applyArmyPowerCap(j.saved.armyPower);
@@ -2883,6 +2927,7 @@ function siegeEnemyTurn(){
   }
   if (SG.gar.hp <= 0){
     // победа: грабёж
+    if (SG.npc){ netNpcWin(); return; }
     if (SG.pvp){ netPvpResult(true); endSiege(true); return; }
     var lm = lootMul();
     var taken = {};
@@ -8853,8 +8898,10 @@ function bldMetrics(type, level){
 // объект, стоящий между лампой и землёй, закрывает свет и оставляет за собой тень.
 // Ночью слои выводятся поверх затемнения в режиме «сложение» (lighter).
 var LIGHTS_CV = null, LIGHTS_SIG = '';
+var LIT_CV = null;          // «подсвеченный» кадр города (дневные слои × тёплый свет огней)
 function lightsBuild(){
   LIGHTS_SIG = sceneSig();
+  LIT_CV = null;
   var cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   var x = cv.getContext('2d');
   function rgrad(g, gx, gy, r, stops){
@@ -9025,6 +9072,53 @@ function lightsBuild(){
   });
   LIGHTS_CV = cv;
   LIGHTS_META = { key: keyLights, gate: { x: gmx, y: gmy - 46 } };
+
+  // ---- 5) световая карта построек ----
+  // Берём дневной кадр (земля + все статические слои + динамические постройки) и умножаем
+  // на тёплую маску: вокруг каждого огня — почти дневная яркость в тёплом тоне, вдали — чёрный.
+  // Ночью этот слой выводится в режиме «screen» поверх затемнения: стены, крыши и башни
+  // у огней снова видны, фактура спрайтов читается, а дальние дома остаются в темноте.
+  try {
+    var lc = document.createElement('canvas'); lc.width = W; lc.height = H;
+    var lx = lc.getContext('2d');
+    if (typeof SC_GROUND !== 'undefined' && SC_GROUND) lx.drawImage(SC_GROUND, 0, 0);
+    if (typeof SC_LAYERS !== 'undefined'){
+      for (var li2 = 0; li2 < SC_LAYERS.length; li2++){
+        var LY = SC_LAYERS[li2]; if (LY && LY.cv) lx.drawImage(LY.cv, LY.x, LY.y);
+      }
+    }
+    if (typeof SC_SEGS !== 'undefined'){
+      for (var si3 = 0; si3 < SC_SEGS.length; si3++){
+        var sg3 = SC_SEGS[si3];
+        if (sg3 && sg3.fn){ var prevCtx = ctx; try { ctx = lx; sg3.fn(Date.now()); } catch(e){} finally { ctx = prevCtx; } }
+      }
+    }
+    // маска света
+    var mc = document.createElement('canvas'); mc.width = W; mc.height = H;
+    var mx = mc.getContext('2d');
+    mx.fillStyle = '#000'; mx.fillRect(0, 0, W, H);
+    function mspot(gx, gy, r, s0){
+      var g = mx.createRadialGradient(gx, gy, 0.5, gx, gy, r);
+      g.addColorStop(0, 'rgba(255,214,150,' + s0 + ')');
+      g.addColorStop(0.22, 'rgba(196,142,82,' + (s0 * 0.62).toFixed(3) + ')');
+      g.addColorStop(0.52, 'rgba(88,60,32,' + (s0 * 0.30).toFixed(3) + ')');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      mx.fillStyle = g; mx.beginPath(); mx.arc(gx, gy, r, 0, Math.PI * 2); mx.fill();
+    }
+    lights.forEach(function(L){
+      mspot(L.x, L.y, 84 + L.bw * 0.24, 0.78);         // стена около окна
+      mspot(L.x + 5, L.gy - 4, 56, 0.62);              // низ стены и мостовая у подошвы
+    });
+    keyLights.forEach(function(L){
+      var big = (L.kind === 'gate') ? 3.2 : (L.kind === 'torch' ? 2.7 : 2.2);
+      mspot(L.x, L.y, L.r * big, 1);
+      mspot(L.x, L.gy + 10, L.r * 1.7, 0.72);
+    });
+    lx.globalCompositeOperation = 'multiply';
+    lx.drawImage(mc, 0, 0);
+    lx.globalCompositeOperation = 'source-over';
+    LIT_CV = lc;
+  } catch(e){ LIT_CV = null; }
 }
 var LIGHTS_META = null;
 
@@ -9037,6 +9131,16 @@ function drawAtmosphere(now){
     ctx.save(); ctx.globalAlpha = k; ctx.drawImage(atmCanvas('night'), 0, 0); ctx.restore();
     // ночные огни: окна, башни, ворота — объёмное сложение поверх тьмы
     if (!LIGHTS_CV || LIGHTS_SIG !== SC_SIG){ try { lightsBuild(); } catch(e){} }
+    // подсвеченные огнями постройки: возвращаем стенам и крышам цвет и фактуру рядом с огнём
+    if (LIT_CV){
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.imageSmoothingQuality = 'high';
+      var lf = 0.94 + 0.05 * Math.sin(now / 380) + 0.03 * Math.sin(now / 157 + 0.9);
+      ctx.globalAlpha = Math.min(1, k * 0.74) * lf;
+      ctx.drawImage(LIT_CV, 0, 0);
+      ctx.restore();
+    }
     if (LIGHTS_CV){
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
@@ -9804,10 +9908,221 @@ function refreshCity(){
   } catch(e){}
 }
 
+// ================= NPC-крепости, особые отряды и странствующий торговец =================
+function netNpcSiege(id){
+  var npc = (mapCache.npcs || []).filter(function(n){ return n.id === id; })[0];
+  if (!npc) return;
+  if (!npc.ready){ toast('🏴 Крепость разорена — защитники вернутся позже'); return; }
+  if (!(S.net && S.net.url)){ toast('Крепости доступны только на сервере'); return; }
+  if (armyCount() < 1){ toast('В городе нет войска'); return; }
+  fetchTO(S.net.url + '/api/npc/siege', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ city: S.cityName, id: id }) }, 20000)
+    .then(function(r){ return r.json(); }).then(function(j){
+      if (!j.ok){ toast('⚠ ' + (j.error || 'Ошибка')); return; }
+      openNpcSiege(j);
+    }).catch(function(){ toast('⚠ Сервер не ответил'); });
+}
+function openNpcSiege(j){
+  var ap = Math.max(20, Math.round(armyPower() * 0.85));
+  var info = { def: j.def, loot: j.loot, siege: j.siege };
+  openSiege(j.npc.name, info, ap);
+  SG.npc = j.npc.id;
+  SG.ap = ap; SG.apMax = ap; SG.apStart = ap;
+  var un = SPEC_UNITS[j.npc.unit] || { icon: '⚜', name: j.npc.unit, power: 0 };
+  sglog('🏴 Это логово врагов, а не город игрока: за победу — особый отряд ' + un.icon + ' ' + un.name + ' ×' + j.npc.count + ' (в казарме таких не нанять).');
+  renderSg();
+}
+function netNpcWin(){
+  var id = SG.npc;
+  if (!(S.net && S.net.url)){ endSiege(true); return; }
+  fetchTO(S.net.url + '/api/npc/win', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ city: S.cityName, id: id }) }, 20000)
+    .then(function(r){ return r.json(); }).then(function(j){
+      if (!j.ok){ sglog('⚠ ' + (j.error || 'Награда не получена')); endSiege(true); return; }
+      S.units = j.units || S.units || {};
+      if (j.bpAll) S.bp = j.bpAll;
+      var u = SPEC_UNITS[j.unit] || { icon: '⚜', name: j.unit, power: 0 };
+      addXp(80);
+      sglog('🏆 Крепость разорена! Награда: ' + u.icon + ' ' + u.name + ' ×' + j.count + ' — сила отряда +' + (j.count * u.power) + ' (особый отряд, в казарме не нанять)');
+      log('🏴 ' + SG.city + ' разорено! Особый отряд: ' + u.icon + ' ' + u.name + ' ×' + j.count + ', +80 опыта', 'lgold');
+      var toastTxt = '🏴 Победа! ' + u.name + ' ×' + j.count;
+      if (j.bp){
+        var bpu = SPEC_UNITS[j.bp.unit] || { icon: '📜', name: j.bp.name || j.bp.unit };
+        sglog('📜 В тайнике найден обрывок чертежа: ' + bpu.icon + ' ' + bpu.name + ' — часть ' + j.bp.part + ' из ' + j.bp.parts +
+          (j.bp.done ? '. ЧЕРТЁЖ СОБРАН — можно бесплатно нанять в лавке торговца!' : ' (шанс выпадения ' + (j.bp.chance || j.bpChance || 1) + '%)'));
+        log('📜 Обрывок чертежа: ' + bpu.icon + ' ' + bpu.name + ' (' + j.bp.part + '/' + j.bp.parts + ')' + (j.bp.done ? ' — чертёж собран!' : ''), 'lgold');
+        toastTxt += ' • 📜 ' + (j.bp.done ? 'чертёж собран: ' : 'обрывок чертежа: ') + bpu.name;
+      }
+      toast(toastTxt);
+      var roll = !!j.merchantRoll;
+      endSiege(true);
+      if (roll) showMerchantDialog();
+    }).catch(function(){ endSiege(true); });
+}
+// ---- Диалог со странствующим торговцем (шанс 1% после победы над крепостью) ----
+var MERCH_STEPS = [
+  { who:'🧳 Странствующий торговец',
+    text:'В развалинах крепости, за перевёрнутой повозкой, сидит человек в потрёпанном плаще. У ног — огромный тюк, в руке нож. «Не подходи! Я ничего не брал…»',
+    opts:[ {t:'Я не трону тебя. Ты голоден? У меня есть хлеб и вода.', ok:true},
+           {t:'Отдай тюк — и расходимся по-хорошему.', ok:false},
+           {t:'Стража! Связать его!', ok:false} ] },
+  { who:'🧳 Странствующий торговец',
+    text:'Он опускает нож и жадно ест. «Двадцать лет вожу товар по дорогам. Разбойники сожгли повозку, товарищей перебили… Мне бы место, где перевести дух и открыть лавку».',
+    opts:[ {t:'Оставайся в моём городе: накормлю, защищу, а за лавку — договоримся.', ok:true},
+           {t:'Защита нынче дорога. Плати вперёд — тогда поговорим.', ok:false},
+           {t:'Мне не нужны лишние рты. Иди своей дорогой.', ok:false} ] },
+  { who:'🧳 Странствующий торговец',
+    text:'«Справедливо. Тогда уговор: я ставлю лавку у рынка, привожу оружие и людей с юга, а ты берёшь четверть с прибыли и не спрашиваешь, откуда товар. По рукам?»',
+    opts:[ {t:'По рукам! Добро пожаловать в город.', ok:true},
+           {t:'Половина с прибыли — и это не обсуждается.', ok:false},
+           {t:'Сначала покажи товар, потом решим.', ok:false} ] }
+];
+function drawMerchPortrait(el){
+  if (!el) return;
+  var c = document.createElement('canvas'); c.width = 64; c.height = 64; el.appendChild(c);
+  var g = c.getContext('2d');
+  var bg = g.createLinearGradient(0, 0, 0, 64); bg.addColorStop(0, '#4a3b24'); bg.addColorStop(1, '#1d160d'); g.fillStyle = bg; g.fillRect(0, 0, 64, 64);
+  g.fillStyle = '#5a3f2a'; g.beginPath(); g.moveTo(8, 64); g.quadraticCurveTo(14, 38, 32, 36); g.quadraticCurveTo(50, 38, 56, 64); g.closePath(); g.fill();
+  g.fillStyle = '#6e4e33'; g.beginPath(); g.moveTo(20, 64); g.quadraticCurveTo(24, 44, 32, 42); g.quadraticCurveTo(40, 44, 44, 64); g.closePath(); g.fill();
+  g.fillStyle = '#e0b48a'; g.beginPath(); g.ellipse(32, 26, 9.5, 11.5, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#6b5338'; g.beginPath(); g.moveTo(23, 30); g.quadraticCurveTo(26, 44, 32, 44); g.quadraticCurveTo(38, 44, 41, 30); g.quadraticCurveTo(36, 35, 32, 35); g.quadraticCurveTo(28, 35, 23, 30); g.fill();
+  g.fillStyle = '#3c2e1c'; g.beginPath(); g.ellipse(32, 16, 17, 4.4, 0, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.moveTo(22, 16); g.quadraticCurveTo(24, 4, 32, 3); g.quadraticCurveTo(40, 4, 42, 16); g.closePath(); g.fill();
+  g.fillStyle = '#8a6a3c'; g.fillRect(22, 13.4, 20, 2.2);
+  g.fillStyle = '#2a1d10'; g.beginPath(); g.arc(28.4, 25.6, 1.2, 0, Math.PI * 2); g.arc(35.6, 25.6, 1.2, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = 'rgba(110,74,44,0.8)'; g.lineWidth = 1.1; g.beginPath(); g.moveTo(32, 26); g.lineTo(31.2, 30.6); g.stroke();
+}
+function showMerchantDialog(){
+  var old = document.getElementById('merchdlg'); if (old) old.remove();
+  var step = 0;
+  var d = document.createElement('div'); d.id = 'merchdlg';
+  d.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(8,6,4,0.74);display:flex;align-items:center;justify-content:center;';
+  var box = document.createElement('div');
+  box.style.cssText = 'max-width:540px;width:92%;background:linear-gradient(#2c2216,#1b150e);border:1px solid #7a6236;border-radius:12px;padding:18px 20px;color:#f0e2c2;box-shadow:0 18px 60px rgba(0,0,0,0.65);font-family:inherit;';
+  d.appendChild(box);
+  function draw(){
+    var st = MERCH_STEPS[step];
+    box.innerHTML = '<div style="display:flex;gap:12px;align-items:center;margin-bottom:10px">' +
+      '<div id="mport" style="width:64px;height:64px;flex:0 0 64px;border-radius:8px;overflow:hidden;border:1px solid #6b5a38;background:#15110b"></div>' +
+      '<div><div style="font-weight:700;color:#ffd98a;font-size:16px">' + st.who + '</div><div style="font-size:12px;color:#b9a67c">разговор · шаг ' + (step + 1) + ' из ' + MERCH_STEPS.length + '</div></div></div>' +
+      '<div style="font-size:14px;line-height:1.45;margin-bottom:14px">' + st.text + '</div>';
+    drawMerchPortrait(document.getElementById('mport'));
+    st.opts.forEach(function(o){
+      var b = document.createElement('button');
+      b.style.cssText = 'display:block;width:100%;text-align:left;margin:6px 0;padding:9px 12px;border-radius:8px;border:1px solid #6b5a38;background:#33281a;color:#f2e4c4;cursor:pointer;font-size:13px;font-family:inherit;';
+      b.textContent = '— ' + o.t;
+      b.onmouseenter = function(){ b.style.background = '#47361f'; };
+      b.onmouseleave = function(){ b.style.background = '#33281a'; };
+      b.onclick = function(){ pick(o); };
+      box.appendChild(b);
+    });
+  }
+  function finish(ok){
+    d.remove();
+    if (!(S.net && S.net.url)) return;
+    if (ok){
+      fetchTO(S.net.url + '/api/merchant/accept', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ city: S.cityName }) }, 20000)
+        .then(function(r){ return r.json(); }).then(function(j){
+          if (j.ok){
+            S.merchant = true;
+            log('🧳 Странствующий торговец поселился в вашем городе! Во вкладке «Войска» открылась наёмная лавка.', 'lgold');
+            toast('🧳 Торговец поселился в городе — наёмники доступны');
+            save(); refreshUI();
+          } else toast('⚠ ' + (j.error || 'Ошибка'));
+        }).catch(function(){ toast('⚠ Сервер не ответил'); });
+    } else {
+      fetchTO(S.net.url + '/api/merchant/decline', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ city: S.cityName }) }, 20000).catch(function(){});
+      log('🧳 Странствующий торговец покачал головой, взвалил тюк на спину и ушёл в темноту.', '');
+      toast('Торговец ушёл…');
+    }
+  }
+  function pick(o){
+    if (!o.ok){ finish(false); return; }
+    if (step < MERCH_STEPS.length - 1){ step++; draw(); return; }
+    finish(true);
+  }
+  document.body.appendChild(d); draw();
+}
+// ---- Наёмная лавка (вкладка «Войска») ----
+function renderMercBlock(parent){
+  if (!S.merchant) return;
+  var h = document.createElement('div'); h.className = 'brow'; h.style.marginTop = '10px';
+  h.innerHTML = '<span class="name">🧳 Наёмная лавка странствующего торговца</span><br><span class="cost">Наёмники не продаются в казарме — только здесь, за золото. Они сразу входят в силу войска.</span>';
+  parent.appendChild(h);
+  MERC_LIST.forEach(function(t){
+    var u = SPEC_UNITS[t]; if (!u) return;
+    var row = document.createElement('div'); row.className = 'brow';
+    var sp = document.createElement('span');
+    sp.innerHTML = '<span class="name">' + u.icon + ' ' + u.name + ' × ' + ((S.units || {})[t] || 0) + '</span><br><span class="cost">сила ' + u.power + ' • цена ' + mercPrice(t) + ' 🪙 • ' + (u.desc || '') + '</span>';
+    var dd = document.createElement('div');
+    [1, 5].forEach(function(n){
+      var b = document.createElement('button'); b.className = (n === 5 ? 'gold' : '');
+      b.textContent = 'Нанять ×' + n; b.onclick = function(){ hireMerc(t, n); };
+      dd.appendChild(b);
+    });
+    row.appendChild(sp); row.appendChild(dd); parent.appendChild(row);
+  });
+  // 📜 Чертежи секретных юнитов
+  var bh = document.createElement('div'); bh.className = 'brow'; bh.style.marginTop = '12px';
+  bh.innerHTML = '<span class="name">📜 Чертежи секретных юнитов</span><br><span class="cost">Обрывки чертежей выпадают за победу над NPC-крепостями (шанс 1–5%: выше у сильных крепостей). Собрав все ' + (BP_CFG.parts || 3) + ' части, юнита можно нанять здесь бесплатно — ×' + (BP_CFG.count || 3) + ' за найм, не больше ' + (BP_CFG.perDay || 10) + ' наймов в сутки. Наймов сегодня: ' + bpHiresToday() + ' / ' + (BP_CFG.perDay || 10) + '.</span>';
+  parent.appendChild(bh);
+  var bpShown = 0;
+  Object.keys(SPEC_UNITS).forEach(function(t){
+    var u = SPEC_UNITS[t]; if (!u) return;
+    var parts = bpParts(t); if (parts <= 0) return;
+    bpShown++;
+    var done = parts >= (BP_CFG.parts || 3);
+    var row = document.createElement('div'); row.className = 'brow';
+    var sp = document.createElement('span');
+    sp.innerHTML = '<span class="name">' + u.icon + ' ' + u.name + ' × ' + ((S.units || {})[t] || 0) + '</span><br><span class="cost">чертёж ' + parts + '/' + (BP_CFG.parts || 3) + (done ? ' — собран' : ' — не хватает ' + ((BP_CFG.parts || 3) - parts)) + ' • сила ' + u.power + (done ? ' • бесплатный наём ×' + (BP_CFG.count || 3) : '') + '</span>';
+    var dd = document.createElement('div');
+    if (done){
+      var b = document.createElement('button'); b.className = 'gold';
+      if (bpLeftToday() <= 0){ b.textContent = 'Лимит на сегодня'; b.disabled = true; }
+      else { b.textContent = 'Нанять ×' + (BP_CFG.count || 3) + ' бесплатно'; b.onclick = function(){ hireBlueprint(t); }; }
+      dd.appendChild(b);
+    }
+    row.appendChild(sp); row.appendChild(dd); parent.appendChild(row);
+  });
+  if (!bpShown){
+    var e = document.createElement('div'); e.className = 'brow';
+    e.innerHTML = '<span class="cost">Пока нет ни одного обрывка чертежа — разоряйте NPC-крепости на карте мира.</span>';
+    parent.appendChild(e);
+  }
+}
+function hireBlueprint(t){
+  if (!S.merchant){ toast('Сначала найдите странствующего торговца'); return; }
+  if (!(S.net && S.net.url)){ toast('Чертежи доступны только на сервере'); return; }
+  if (!bpDone(t)){ toast('Чертёж ещё не собран'); return; }
+  if (bpLeftToday() <= 0){ toast('Лимит найма по чертежам на сегодня исчерпан'); return; }
+  fetchTO(S.net.url + '/api/merchant/blueprint/hire', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ city: S.cityName, unit: t }) }, 20000)
+    .then(function(r){ return r.json(); }).then(function(j){
+      if (!j.ok){ toast('⚠ ' + (j.error || 'Ошибка')); return; }
+      S.units = j.units || S.units || {};
+      if (j.bpHires) S.bpHires = j.bpHires;
+      if (j.perDay) BP_CFG.perDay = j.perDay;
+      log('📜 По чертежу нанято: ' + SPEC_UNITS[t].icon + ' ' + SPEC_UNITS[t].name + ' ×' + j.added + ' (бесплатно)', 'lgood');
+      toast('📜 ' + SPEC_UNITS[t].name + ' ×' + j.added + ' в строю • наймов сегодня ' + bpHiresToday() + '/' + (BP_CFG.perDay || 10));
+      save(); refreshUI();
+    }).catch(function(){ toast('⚠ Сервер не ответил'); });
+}
+function hireMerc(t, n){
+  if (!S.merchant){ toast('Сначала найдите странствующего торговца'); return; }
+  if (!(S.net && S.net.url)){ toast('Наёмники доступны только на сервере'); return; }
+  var price = mercPrice(t) * n;
+  if ((S.res.gold || 0) < price){ toast('Не хватает золота: нужно ' + price + ' 🪙'); return; }
+  fetchTO(S.net.url + '/api/merchant/hire', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ city: S.cityName, unit: t, count: n }) }, 20000)
+    .then(function(r){ return r.json(); }).then(function(j){
+      if (!j.ok){ toast('⚠ ' + (j.error || 'Ошибка')); return; }
+      S.units = j.units || S.units || {};
+      if (typeof j.gold === 'number') S.res.gold = j.gold;
+      log('🧳 Нанято: ' + SPEC_UNITS[t].icon + ' ' + SPEC_UNITS[t].name + ' ×' + n + ' за ' + price + ' 🪙', 'lgood');
+      toast('🧳 ' + SPEC_UNITS[t].name + ' ×' + n + ' в строю');
+      save(); refreshUI();
+    }).catch(function(){ toast('⚠ Сервер не ответил'); });
+}
 function refreshArmy(){
   var body = document.getElementById('armybody');
   var btns = document.getElementById('armybtns');
-  body.innerHTML =        '⚔ Войско: ' + armyCount() + ' из ' + troopCap() + ' • Сила: <b style="color:#ffe9a8">' + armyPower() + '</b> • 🛡 Башни: +' + towersPower() + ' • ⚖ ' + repLabel().r + '<br><span class="cost">Следующая волна разбойников: сила ' + Math.round(raidPower()*(S.wave%5===0?1.6:1)) + (S.wave%5===0? ' (босс)' : '') + '</span>' + armyBreakHtml();
+  body.innerHTML =        '⚔ Войско: ' + armyCount() + ' из ' + troopCap() + ' • Сила: <b style="color:#ffe9a8">' + armyPower() + '</b> • 🛡 Башни: +' + towersPower() + ' • ⚖ ' + repLabel().r + '<br><span class="cost">Следующая волна разбойников: сила ' + Math.round(raidPower()*(S.wave%5===0?1.6:1)) + (S.wave%5===0? ' (босс)' : '') + '</span>' + armyBreakHtml() + specRowHtml();
   btns.innerHTML = '';
   Object.keys(UNITS).forEach(function(u){
     var un = UNITS[u];
@@ -9844,6 +10159,7 @@ function refreshArmy(){
   var wt = document.createElement('div'); wt.className='muted';
   wt.textContent = '⚔ Волна ' + S.wave + (S.wave%5===0? ' ⚠ БОСС' : '') + ' разбойников придёт через ' + fmtTime(left);
   btns.appendChild(wavebar); btns.appendChild(wt);
+  renderMercBlock(btns);
 }
 
 function refreshQuests(){
@@ -10784,6 +11100,7 @@ function wmLoad(force){
       wmState.loading = false;
       mapCache.cities = j.cities || [];
       mapCache.raids = j.raids || [];
+      mapCache.npcs = j.npcs || [];
       if (j.world) mapCache.world = j.world;
       if (j.me){ mapCache.me = j.me; S.myX = j.me.x; S.myY = j.me.y; }
       mapCache.ts = Date.now();
@@ -10820,7 +11137,9 @@ function wmOnClick(ev){
   var y = Math.floor((ev.clientY - r.top) / r.height * N);
   if (x < 0 || y < 0 || x >= N || y >= N) return;
   var ct = cityAt(x, y);
-  wmState.sel = ct ? { type: 'city', city: ct.city } : { type: 'cell', x: x, y: y };
+  var np = null;
+  (mapCache.npcs || []).forEach(function(n){ if (n.x === x && n.y === y) np = n; });
+  wmState.sel = ct ? { type: 'city', city: ct.city } : (np ? { type: 'npc', npc: np.id } : { type: 'cell', x: x, y: y });
   wmRender();
 }
 // действие из карточки города на карте: a = atk|coop|scout|reinf
@@ -11195,6 +11514,34 @@ function wmRender(){
     c.strokeStyle = 'rgba(230,90,70,' + (0.45 + 0.45 * pulse) + ')'; c.lineWidth = 2.2;
     c.beginPath(); c.arc(px, py, 11 + pulse * 4, 0, Math.PI * 2); c.stroke();
   });
+  // NPC-крепости: тёмный камень, багровые крыши, злая дымка — их видно сразу
+  (mapCache.npcs || []).forEach(function(n){
+    var px = (n.x + 0.5) * cell, py = (n.y + 0.5) * cell + 8;
+    var selN = wmState.sel && wmState.sel.type === 'npc' && wmState.sel.npc === n.id;
+    var au = c.createRadialGradient(px, py - 8, 2, px, py - 8, 30);
+    au.addColorStop(0, n.ready ? 'rgba(150,64,176,0.34)' : 'rgba(110,110,120,0.16)');
+    au.addColorStop(1, 'rgba(70,20,90,0)');
+    c.fillStyle = au; c.beginPath(); c.ellipse(px, py - 6, 30, 16, 0, 0, Math.PI * 2); c.fill();
+    wmCastle(c, px, py - 2, 0.92,
+      n.ready ? '#c9304f' : '#70707a',
+      n.ready ? ['#5a5164', '#40384c', '#2a2433'] : ['#55555c', '#44444a', '#333338'],
+      n.ready ? ['#7a2a4e', '#521938', '#341024'] : ['#4a4a52', '#3c3c42', '#2e2e34']);
+    if (selN){
+      c.strokeStyle = 'rgba(240,170,255,0.95)'; c.lineWidth = 2;
+      c.beginPath(); c.ellipse(px, py + 1, 22, 8.4, 0, 0, Math.PI * 2); c.stroke();
+    }
+    c.font = 'bold 11px Georgia, serif'; c.textAlign = 'center'; c.textBaseline = 'top';
+    c.lineWidth = 3.2; c.strokeStyle = 'rgba(10,6,12,0.92)';
+    var nl = py + 7;
+    c.strokeText(n.name, px, nl);
+    c.fillStyle = n.ready ? '#f0d2f5' : '#9a96a0';
+    c.fillText(n.name, px, nl);
+    c.font = 'bold 9.5px Georgia, serif'; c.lineWidth = 2.6; c.strokeStyle = 'rgba(10,6,12,0.9)';
+    var nsub = n.ready ? ('🏴 ~' + n.def) : 'разорена';
+    c.strokeText(nsub, px, nl + 13);
+    c.fillStyle = n.ready ? 'rgba(255,190,210,0.9)' : 'rgba(170,170,180,0.8)';
+    c.fillText(nsub, px, nl + 13);
+  });
   // города — замки прямо на карте (свои/союзные/чужие), с разведением совпадающих клеток
   var used = {};
   // сначала далёкие (по y), затем ближние — как в изометрии
@@ -11258,7 +11605,22 @@ function wmRenderSide(){
   if (sub) sub.textContent = 'клеток: ' + ((worldCfg().size || 40) + '×' + (worldCfg().size || 40)) + ' • 1 клетка = ' + (worldCfg().secPerCell || 20) + ' с пути • городов на карте: ' + (mapCache.cities || []).length;
   var h = '';
   var ct = (wmState.sel && wmState.sel.type === 'city') ? cityPos(wmState.sel.city) : null;
-  if (ct){
+  var npcSel = (wmState.sel && wmState.sel.type === 'npc') ? (mapCache.npcs || []).filter(function(n){ return n.id === wmState.sel.npc; })[0] : null;
+  if (npcSel){
+    var un = SPEC_UNITS[npcSel.unit] || { icon: '⚜', name: npcSel.unit, power: 0 };
+    h += '<div class="wm-card"><h4>🏴 ' + npcSel.name + '</h4>';
+    h += '<div class="cost">' + (npcSel.desc || '') + '</div>';
+    h += 'Клетка: <b>(' + npcSel.x + ', ' + npcSel.y + ')</b><br>';
+    h += 'Защитники: <b>~' + npcSel.def + '</b> силы • стены <b>' + npcSel.walls + '</b><br>';
+    h += 'Награда: <b style="color:#e3c3ff">' + un.icon + ' ' + un.name + ' ×' + npcSel.count + '</b><br><span class="cost">Особый отряд — в казарме таких не нанять.</span><br>';
+    h += '<div class="rowb">';
+    if (npcSel.ready){
+      h += '<button class="gold" onclick="__wm.npc(\'' + npcSel.id + '\')">⚔ Штурмовать крепость</button>';
+    } else {
+      h += '<span class="muted">Крепость разорена — защитники вернутся через ' + fmtMins(Math.ceil((npcSel.nextAt || 0) / 60000) * 60000) + '</span>';
+    }
+    h += '</div><div class="wm-legend" style="margin-top:6px">Крепость нейтральна — войско выступает сразу. С шансом 1–5% (выше у сильных крепостей) в тайнике находится обрывок чертежа секретного юнита; с шансом 1% — странствующий торговец: если разговор с ним пройдёт правильно, он поселится в вашем городе и откроет наёмную лавку.</div></div>';
+  } else if (ct){
     var isMe = me && ct === me;
     var isAlly = !!(S.alliance && ct.alliance === S.alliance);
     var cells = (me && !isMe) ? distCells(me, ct) : null;
@@ -11581,7 +11943,9 @@ try {
     reloc: function(x, y){ netRelocate(x, y); },
     ally: function(){ allyMenuOpen(); },
     map: function(){ worldMapOpen(); },
-    near: function(){ wmRelocateNearAllies(); }
+    near: function(){ wmRelocateNearAllies(); },
+    npc: function(id){ netNpcSiege(id); },
+    merch: function(){ showMerchantDialog(); }
   };
 } catch(e){}
 // привязка обработчиков оверлеев
@@ -11602,7 +11966,7 @@ try {
 // ==================== ГЛОБАЛЬНАЯ КАРТА И PvP ====================
 // Кэш сетевых данных карты: не дёргаем сервер чаще раза в 5 секунд,
 // и не перерисовываем панель, если данные не изменились (иначе мигает и теряются клики)
-var mapCache = { cities: null, ts: 0, allies: null, allyTs: 0, raids: null };
+var mapCache = { cities: null, ts: 0, allies: null, allyTs: 0, raids: null, npcs: null };
 var lastMapRender = 0, lastMapSnap = '';
 function mapSnap(){
   return JSON.stringify([
