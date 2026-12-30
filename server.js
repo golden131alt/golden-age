@@ -671,6 +671,20 @@ function heroInit(pl){
     const v = h.equip[slot];
     h.equip[slot] = (typeof v === 'string' && v) ? v.slice(0, 24) : null;
   }
+  h.hp = clampInt(h.hp, 0, 1000000);
+  if (!h.skills || typeof h.skills !== 'object') h.skills = {};
+  const sk = {}; let skSum = 0;
+  for (const id in SKILL_IDS_SRV) { sk[id] = clampInt(h.skills[id], 0, 3); skSum += sk[id]; }
+  if (skSum > 3 * h.lvl) for (const id in sk) sk[id] = Math.min(sk[id], 3);   // не больше 3 очков на умение, суммарно ограничено уровнем ниже
+  h.skills = sk;
+  if (!h.ultLvl || typeof h.ultLvl !== 'object') h.ultLvl = {};
+  const ul = {};
+  for (const c in HERO_CLASSES_SRV) ul[c] = clampInt(h.ultLvl[c], 0, 3);
+  h.ultLvl = ul;
+  if (!h.orders || typeof h.orders !== 'object') h.orders = {};
+  const od = {};
+  for (const id of ORDERS_SRV) od[id] = clampInt(h.orders[id], 0, 3);
+  h.orders = od;
   return h;
 }
 // Статы героя: база уровня + наследие + очки характеристик × класс, затем снаряжение/наборы/альянс.
@@ -689,6 +703,279 @@ function heroStatsOf(pl){
   const a = Math.round((Math.round((heroBaseAtk(h.lvl) + h.lvl * 3 + h.legacy * 3) * c.atk * (1 + 0.06 * h.stats.atk)) + eq.atk) * eq.set_atk_mul * allyAtk);
   const dm = Math.round(c.def * eq.def_mul * (1 - 0.03 * h.stats.def) * 1000) / 1000;
   return { maxhp: hp, atk: a, defMul: dm };
+}
+
+
+// ==================== ПОДЗЕМЕЛЬЕ: серверный бой (порт hero.gd/rules.gd) ====================
+const MON_SRV = [
+  { n: 'Гоблин-разбойник', hp: 40, atk: 8 }, { n: 'Лесной паук', hp: 55, atk: 12 },
+  { n: 'Орк-берсерк', hp: 80, atk: 18 }, { n: 'Нежить-рыцарь', hp: 110, atk: 24 },
+  { n: 'Тролль-владыка', hp: 160, atk: 28 }, { n: 'Дракон пепла', hp: 260, atk: 40 },
+  { n: 'Костяной дракон', hp: 260, atk: 40, kHp: 0.90, kAtk: 1.12 },
+  { n: 'Демон бездны', hp: 260, atk: 40, kHp: 1.10, kAtk: 0.92 },
+  { n: 'Владыка пепла', hp: 260, atk: 40, kHp: 0.85, kAtk: 1.20 },
+  { n: 'Ледяной исполин', hp: 260, atk: 40, kHp: 1.25, kAtk: 0.85 },
+  { n: 'Тень короля', hp: 260, atk: 40, kHp: 0.95, kAtk: 1.15 },
+  { n: 'Хранитель Бездны', hp: 260, atk: 40, kHp: 1.30, kAtk: 1.05 }
+];
+function monsterIdxSrv(f){ f = Math.max(1, f); if (f <= 6) return f - 1; return 5 + Math.min(6, Math.ceil((f - 6) / 10)); }
+function makeEnemySrv(floor, stage){
+  const base = MON_SRV[monsterIdxSrv(floor)], anchorM = MON_SRV[5];
+  const mult = 1 + Math.max(0, floor - 6) * 0.25 + (stage - 1) * 0.25;
+  const isBoss = floor % 5 === 0 && stage === 3;
+  const hpMul = mult * (isBoss ? 1.6 : 1.0), atkMul = mult * (isBoss ? 1.15 : 1.0);
+  const bhp = floor <= 6 ? base.hp : anchorM.hp * (base.kHp || 1.0);
+  const batk = floor <= 6 ? base.atk : anchorM.atk * (base.kAtk || 1.0);
+  const nm = base.n + (isBoss ? ' ⚠ БОСС' : (stage === 3 ? ' — Вожак' : ''));
+  return { n: nm, maxhp: Math.round(bhp * hpMul), hp: Math.round(bhp * hpMul), atk: Math.round(batk * atkMul), frozen: 0 };
+}
+function floorRewardSrv(floor, lootMul){
+  lootMul = lootMul || 1.0;
+  const isBoss = floor % 5 === 0, bm = isBoss ? 3 : 1;
+  return { xp: (40 + floor * 26) * (isBoss ? 2 : 1), gold: Math.round((50 + floor * 25) * lootMul * bm),
+    food: Math.round((30 + floor * 15) * lootMul * bm), gems: (1 + Math.trunc(floor / 3)) * (isBoss ? 3 : 1), is_boss: isBoss };
+}
+const SKILLS_SRV = {
+  tank: [{ id: 'wall', cd: 3, per: 0.08, type: 'def' }, { id: 'ram', cd: 4, mul: 1.6, per: 0.3, stun: 1 }],
+  warrior: [{ id: 'slash', cd: 3, mul: 2.4, per: 0.35 }, { id: 'rage', cd: 5, per: 0.12, type: 'buff' }],
+  mage: [{ id: 'fireball', cd: 3, mul: 2.8, per: 0.35 }, { id: 'ice', cd: 4, mul: 1.6, per: 0.3, freeze: 1 }],
+  archer: [{ id: 'volley', cd: 3, mul: 1.4, hits: 2, per: 0.2 }, { id: 'aim', cd: 4, mul: 1.8, per: 0.25, crit: 0.4 }],
+  paladin: [{ id: 'smite', cd: 3, mul: 1.9, per: 0.3, stun: 1 }, { id: 'aegis', cd: 4, per: 0.08, type: 'def' }],
+  ranger: [{ id: 'rvolley', cd: 3, mul: 1.3, hits: 3, per: 0.18 }, { id: 'rsnipe', cd: 4, mul: 1.9, per: 0.25, crit: 0.5 }],
+  necromancer: [{ id: 'plague', cd: 3, mul: 2.9, per: 0.35 }, { id: 'drain', cd: 4, mul: 1.8, per: 0.3, freeze: 1 }],
+  dragonborn: [{ id: 'breath', cd: 3, mul: 2.8, per: 0.35 }, { id: 'claw', cd: 4, mul: 2.4, per: 0.4, stun: 1 }]
+};
+const SKILL_IDS_SRV = (() => { const o = {}; for (const c in SKILLS_SRV) for (const s of SKILLS_SRV[c]) o[s.id] = 1; return o; })();
+const ORDERS_SRV = ['warcry', 'shield', 'second'];
+const ORDER_WARCRY = l => 1.25 + 0.15 * l;
+const ORDER_SHIELD = l => 1.0 - Math.min(0.85, 0.15 + 0.15 * l);
+
+// Детерминированный ГПСЧ сессии (mulberry32), состояние — в pl.dungeonRun.rngState
+function rngNext(D){
+  D.rngState = (D.rngState + 0x6D2B79F5) | 0;
+  let t = D.rngState;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+function rollSrv(D, lo, hi){ return lo + rngNext(D) * (hi - lo); }
+function heroHpSrv(pl){
+  const h = heroInit(pl), mx = heroStatsOf(pl).maxhp;
+  if (!(h.hp > 0)) h.hp = mx;
+  h.hp = Math.min(mx, h.hp);
+  return h.hp;
+}
+function heroCritChanceSrv(pl){ return 0.05 + 0.02 * heroInit(pl).stats.crit; }
+function heroCritMulSrv(pl){ return 1.5 + 0.15 * heroInit(pl).stats.critdmg; }
+function heroAtkBattle(pl, D){
+  let a = heroStatsOf(pl).atk;
+  if ((D.rage_turns || 0) > 0) a *= D.rage_mul;
+  if ((D.warcry_turns || 0) > 0) a *= D.warcry_mul;
+  return Math.round(a);
+}
+function dungeonEnemyTurn(pl, D, lines){
+  if ((D.hero.skill_cd || 0) > 0) D.hero.skill_cd -= 1;
+  for (const k in D.hero.cds) if (D.hero.cds[k] > 0) D.hero.cds[k] -= 1;
+  if ((D.rage_turns || 0) > 0){ D.rage_turns -= 1; if (D.rage_turns === 0) D.rage_mul = 0; }
+  const en = D.enemy;
+  if ((en.frozen || 0) > 0){ en.frozen -= 1; lines.push('❄ ' + en.n + ' скован льдом — пропускает ход.'); return; }
+  const infRed = ((pl.army && pl.army.inf) || 0) > 0 ? 0.85 : 1.0;
+  let eDmg = Math.round(en.atk * rollSrv(D, 0.8, 1.2) * (D.dmg_mul || 1.0) * infRed);
+  eDmg = Math.round(eDmg * heroStatsOf(pl).defMul);
+  if ((D.hero.shield_turns || 0) > 0){
+    eDmg = Math.round(eDmg * D.hero.shield); D.hero.shield_turns -= 1;
+    lines.push('🛡 Щит гасит удар!');
+  }
+  if ((D.oshield_turns || 0) > 0){
+    eDmg = Math.round(eDmg * D.oshield_mul); D.oshield_turns -= 1;
+    lines.push('🛡 Щит веры смягчает удар.');
+  }
+  D.hero.hp -= eDmg;
+  D.ult = Math.min(100, (D.ult || 0) + 9);
+  lines.push('💢 ' + en.n + ' отвечает: ' + eDmg + ' урона.');
+}
+function dungeonHeroDied(pl, D, res, lines){
+  D.hero.hp = 0; D.over = true; D.result = 'dead'; res.result = 'dead';
+  heroInit(pl).hp = 1;
+  lines.push('💀 Герой пал в подземелье ур. ' + D.floor);
+  return res;
+}
+function dungeonAddXpSrv(pl, n){
+  const h = heroInit(pl), ups = [];
+  h.xp += Math.max(0, n | 0);
+  while (h.lvl < HERO_MAX_LVL && h.xp >= heroXpNeed(h.lvl)){
+    h.xp -= heroXpNeed(h.lvl); h.lvl += 1; h.sp += 1; ups.push(h.lvl);
+  }
+  if (h.lvl >= HERO_MAX_LVL){
+    const need = heroXpNeed(HERO_MAX_LVL), lg = Math.floor(h.xp / need);
+    if (lg > 0){ h.legacy = Math.min(HERO_LEGACY_MAX, (h.legacy || 0) + lg); h.xp -= lg * need; }
+  }
+  if (ups.length) { h.hp = heroStatsOf(pl).maxhp; pl.heroLvl = Math.max(pl.heroLvl || 1, h.lvl); }
+  return ups;
+}
+function dungeonEnemyDown(pl, D, res, lines){
+  res.killed = true;
+  if (D.stage < D.stages){
+    D.stage += 1;
+    const mx = heroStatsOf(pl).maxhp, h = heroInit(pl);
+    h.hp = Math.min(mx, (D.hero.hp || 0) + Math.round(mx * 0.25));
+    D.hero.hp = h.hp;
+    D.enemy = makeEnemySrv(D.floor, D.stage);
+    D.ord = { warcry: 1, shield: 1, second: 1 };
+    lines.push('Следующий враг: ' + D.enemy.n + ' (' + D.enemy.hp + ' HP)');
+    res.result = 'stage';
+    return res;
+  }
+  // этаж пройден: награды
+  const fl = D.floor, h = heroInit(pl), mx = heroStatsOf(pl).maxhp;
+  const reward = floorRewardSrv(fl, 1.0);
+  h.hp = Math.min(mx, Math.round((D.hero.hp || 0) * 0.6 + mx * 0.25));
+  D.hero.hp = h.hp;
+  // золото/еда — в городскую казну (с потолком), кристаллы и опыт — герою
+  const t = cityTick(pl, Date.now());
+  t.res.gold = Math.min(cityCap(t, 'gold', pl), (t.res.gold || 0) + reward.gold);
+  t.res.food = Math.min(cityCap(t, 'food', pl), (t.res.food || 0) + reward.food);
+  pl.gold = Math.floor(t.res.gold || 0); pl.food = Math.floor(t.res.food || 0);
+  pl.gems = clampInt((pl.gems || 0) + reward.gems, 0, 1e8);
+  const ups = dungeonAddXpSrv(pl, reward.xp);
+  if (ups.length) reward.levels = ups;
+  if ((reward.is_boss || rollSrv(D, 0, 1) < 0.45) && (h.artifacts || 0) < 10){ h.artifacts = (h.artifacts || 0) + 1; reward.artifact = true; }
+  else reward.artifact = false;
+  if (rollSrv(D, 0, 1) < 0.6){ h.potions = Math.min(HERO_POT_MAX, (h.potions || 0) + 1); reward.potion = true; }
+  else reward.potion = false;
+  if (fl >= (pl.dungeon || 1)){ pl.dungeon = fl + 1; pl.dungeonAt = Date.now(); }
+  D.over = true; D.result = 'floor'; res.result = 'floor'; res.reward = reward;
+  return res;
+}
+// Один ход героя. action: '' — обычная атака, id умения, '__ult', '__order:<id>', '__potion'
+function dungeonAct(pl, D, action){
+  const lines = [], res = { lines: lines, result: 'ongoing', reward: {}, killed: false };
+  const h = heroInit(pl);
+  if (D.over){ res.result = D.result || 'ongoing'; return res; }
+  if (action === '__order:warcry' || action === '__order:shield' || action === '__order:second')
+    return dungeonOrder(pl, D, action.slice(8), res, lines);
+  if (action === '__potion') return dungeonPotion(pl, D, res, lines);
+  if (action === '__ult') return dungeonUlt(pl, D, res, lines);
+  const cid = h.cls, skList = SKILLS_SRV[cid] || [];
+  let skill = null, skillLvl = 1;
+  if (action){
+    skill = skList.find(x => x.id === action) || null;
+    if (!skill){ lines.push('Нет такого умения'); return res; }
+    skillLvl = clampInt(h.skills[action] || 0, 0, 3);
+    if (skillLvl <= 0){ lines.push('Умение ещё не изучено — вкладка «Герой»'); return res; }
+    if ((D.hero.cds[action] || 0) > 0){ lines.push('«' + action + '» ещё перезаряжается (' + D.hero.cds[action] + ')'); return res; }
+  }
+  const atk = heroAtkBattle(pl, D), tgt = D.enemy;
+  const hits = skill && skill.hits ? skill.hits : 1;
+  const isDef = skill && skill.type === 'def';
+  let total = 0;
+  if (!isDef){
+    let anyCrit = false;
+    for (let i = 0; i < hits; i++){
+      const base = skill ? (skill.mul + (skill.per || 0) * (skillLvl - 1)) : 1.0;
+      let dmg = Math.round(atk * base * rollSrv(D, 0.75, 1.25));
+      let crit = false;
+      if (skill && skill.crit && rollSrv(D, 0, 1) < skill.crit){ dmg = Math.round(dmg * 2.0); crit = true; }
+      else if (rollSrv(D, 0, 1) < heroCritChanceSrv(pl)){ dmg = Math.round(dmg * heroCritMulSrv(pl)); crit = true; }
+      if (crit) anyCrit = true;
+      tgt.hp -= dmg; total += dmg;
+      if (hits > 1) lines.push('⚔ удар ' + (i + 1) + ' — ' + dmg + ' урона' + (crit ? ' 💥КРИТ!' : ''));
+    }
+    lines.push(hits > 1 ? ('⚔ Всего ' + total + ' урона.') : ('⚔ ' + (skill ? action : 'Герой наносит мощный удар') + ': ' + total + ' урона' + (anyCrit ? ' 💥КРИТ!' : '')));
+  } else {
+    lines.push('🛡 Защитная стойка.');
+  }
+  if (skill){
+    D.hero.cds[skill.id] = skill.cd;
+    if (skill.freeze){ tgt.frozen = (tgt.frozen || 0) + 1; lines.push('❄ ' + tgt.n + ' заморожен — пропустит ответный ход!'); }
+    if (skill.stun){ tgt.frozen = (tgt.frozen || 0) + 1; lines.push('💫 ' + tgt.n + ' оглушён — пропустит ответный ход!'); }
+    if (skill.type === 'buff'){ D.rage_mul = 1.5 + (skill.per || 0) * (skillLvl - 1); D.rage_turns = 2; lines.push('🩸 Ярость! Обычные удары усилены на 2 хода.'); }
+    if (skill.type === 'def'){ D.hero.shield = Math.max(0.1, 0.35 - (skill.per || 0) * (skillLvl - 1)); D.hero.shield_turns = 1; lines.push('🛡 Щит поднят: следующий удар врага ослаблен.'); }
+    if (skill.id === 'aegis'){
+      const healA = Math.round(heroStatsOf(pl).maxhp * (0.10 + 0.04 * (skillLvl - 1)));
+      D.hero.hp = Math.min(heroStatsOf(pl).maxhp, D.hero.hp + healA);
+      lines.push('💚 Эгида: +' + healA + ' HP');
+    }
+  } else D.hero.skill_cd = 2;
+  if ((D.warcry_turns || 0) > 0) D.warcry_turns -= 1;
+  const oldUlt = D.ult || 0;
+  D.ult = Math.min(100, oldUlt + (skill ? 14 : 22));
+  if (D.ult >= 100 && oldUlt < 100) lines.push('⚡ УЛЬТА ЗАРЯЖЕНА — жми!');
+  if (tgt.hp <= 0){ lines.push('☠ ' + tgt.n + ' побеждён!'); return dungeonEnemyDown(pl, D, res, lines); }
+  dungeonEnemyTurn(pl, D, lines);
+  if (D.hero.hp <= 0) return dungeonHeroDied(pl, D, res, lines);
+  return res;
+}
+function dungeonOrder(pl, D, id, res, lines){
+  const h = heroInit(pl), lv = clampInt((h.orders || {})[id] || 0, 0, 3);
+  if (lv <= 0){ lines.push('Этот приказ ещё не изучен — вкладка «Герой»'); return res; }
+  if ((D.ord[id] || 0) <= 0){ lines.push('Приказ «' + id + '» уже использован в этом бою'); return res; }
+  D.ord[id] = 0;
+  if (id === 'warcry'){ D.warcry_turns = 2; D.warcry_mul = ORDER_WARCRY(lv); lines.push('📣 Боевой клич! Герой бьёт сильнее — 2 удара.'); }
+  else if (id === 'shield'){ D.oshield_turns = 2; D.oshield_mul = ORDER_SHIELD(lv); lines.push('🛡 Щит веры: входящий урон ниже — 2 хода.'); }
+  else {
+    const heal = Math.round(heroStatsOf(pl).maxhp * (0.15 + 0.10 * lv));
+    D.hero.hp = Math.min(heroStatsOf(pl).maxhp, D.hero.hp + heal);
+    h.hp = D.hero.hp;
+    lines.push('💚 Второе дыхание: +' + heal + ' HP.');
+  }
+  dungeonEnemyTurn(pl, D, lines);
+  if (D.hero.hp <= 0) return dungeonHeroDied(pl, D, res, lines);
+  return res;
+}
+function dungeonPotion(pl, D, res, lines){
+  const h = heroInit(pl), mx = heroStatsOf(pl).maxhp;
+  if ((h.potions || 0) <= 0){ lines.push('Зелья закончились'); return res; }
+  h.potions -= 1;
+  const heal = Math.round(mx * 0.4);
+  D.hero.hp = Math.min(mx, D.hero.hp + heal);
+  lines.push('🧪 Зелье выпито: +' + heal + ' HP');
+  return res;
+}
+function dungeonUlt(pl, D, res, lines){
+  const h = heroInit(pl), cid = h.cls, lv = clampInt((h.ultLvl || {})[cid] || 0, 0, 3);
+  if (lv <= 0){ lines.push('Ульта ещё не изучена — смотрите вкладку «Герой»'); return res; }
+  if ((D.ult || 0) < 100){ lines.push('⚡ Ульта заряжена на ' + Math.trunc(D.ult || 0) + '% — продолжайте бой'); return res; }
+  D.ult = 0;
+  const atk = heroAtkBattle(pl, D), b = lv - 1, tgt = D.enemy, mx = heroStatsOf(pl).maxhp;
+  if (cid === 'tank'){
+    D.hero.shield = 1.0 - (0.35 + b * 0.10); D.hero.shield_turns = 3;
+    const heal = Math.round(mx * (0.15 + b * 0.05)); D.hero.hp = Math.min(mx, D.hero.hp + heal);
+    lines.push('🛡 БАСТИОН! Щит на 3 хода, герой восстановил ' + heal + ' HP');
+  } else if (cid === 'warrior'){
+    const d1 = Math.round(atk * (2.4 + b * 0.6) * rollSrv(D, 0.85, 1.15)); tgt.hp -= d1; tgt.frozen = (tgt.frozen || 0) + 1;
+    lines.push('⚡ РАСКОЛ ЩИТА! ' + d1 + ' урона, враг оглушён');
+  } else if (cid === 'mage'){
+    const d2 = Math.round(atk * (2.8 + b * 0.7) * rollSrv(D, 0.85, 1.15)); tgt.hp -= d2;
+    lines.push('☄ МЕТЕОР! ' + d2 + ' урона');
+  } else if (cid === 'archer' || cid === 'ranger'){
+    const n = (cid === 'archer' ? 4 : 3) + b * 2, k = cid === 'archer' ? 0.75 : 0.8;
+    let total = 0;
+    for (let i = 0; i < n; i++){ const d3 = Math.round(atk * k * rollSrv(D, 0.85, 1.15)); tgt.hp -= d3; total += d3; }
+    lines.push('🏹 ГРАД СТРЕЛ! ' + n + ' стрел, всего ' + total + ' урона');
+  } else if (cid === 'paladin'){
+    D.hero.shield = 1.0 - (0.30 + b * 0.10); D.hero.shield_turns = 2;
+    const heal2 = Math.round(mx * (0.25 + b * 0.08)); D.hero.hp = Math.min(mx, D.hero.hp + heal2);
+    lines.push('✨ БЛАГОСЛОВЕНИЕ! Щит на 2 хода, герой восстановил ' + heal2 + ' HP');
+  } else if (cid === 'necromancer'){
+    const d5 = Math.round(atk * (2.4 + b * 0.6) * rollSrv(D, 0.85, 1.15)); tgt.hp -= d5;
+    const nh = Math.round(d5 * 0.2); D.hero.hp = Math.min(mx, D.hero.hp + nh);
+    lines.push('💀 АРМИЯ МЁРТВЫХ! ' + d5 + ' урона, герой впитал ' + nh + ' HP');
+  } else {
+    const d6 = Math.round(atk * (3.0 + b * 0.8) * rollSrv(D, 0.85, 1.15)); tgt.hp -= d6;
+    lines.push('🐲 ПЛАМЯ ДРАКОНА! ' + d6 + ' урона');
+  }
+  if (tgt.hp <= 0){ lines.push('☠ ' + tgt.n + ' побеждён!'); return dungeonEnemyDown(pl, D, res, lines); }
+  dungeonEnemyTurn(pl, D, lines);
+  if (D.hero.hp <= 0) return dungeonHeroDied(pl, D, res, lines);
+  return res;
+}
+function dungeonStateView(pl, D){
+  const h = heroInit(pl), mx = heroStatsOf(pl).maxhp;
+  return { floor: D.floor, stage: D.stage, stages: D.stages,
+    hero: { hp: Math.max(0, D.hero.hp), maxhp: mx, skill_cd: D.hero.skill_cd || 0, cds: D.hero.cds, shield: D.hero.shield, shield_turns: D.hero.shield_turns || 0 },
+    enemy: D.enemy, ult: D.ult || 0, rage_turns: D.rage_turns || 0, ord: D.ord,
+    warcry_turns: D.warcry_turns || 0, oshield_turns: D.oshield_turns || 0, over: !!D.over, result: D.result || '', potions: h.potions || 0 };
 }
 const UNIT_COST_SRV = {
   inf: { gold: 10, food: 5 }, mage: { gold: 40, food: 15 },
@@ -1582,6 +1869,13 @@ const server = http.createServer(async (req, res) => {
           for (const k of ['hp', 'atk', 'def', 'crit', 'critdmg']) h.stats[k] = clampInt(b.hero.stats[k], 0, 100);
         if (b.hero.tal && typeof b.hero.tal === 'object')
           for (const id of HERO_TALENTS) h.tal[id] = clampInt(b.hero.tal[id], 0, HERO_TALENT_MAX);
+        h.hp = clampInt(b.hero.hp, 0, 1000000);
+        if (b.hero.skills && typeof b.hero.skills === 'object')
+          for (const id in SKILL_IDS_SRV) h.skills[id] = clampInt(b.hero.skills[id], 0, 3);
+        if (b.hero.ultLvl && typeof b.hero.ultLvl === 'object')
+          for (const c in HERO_CLASSES_SRV) h.ultLvl[c] = clampInt(b.hero.ultLvl[c], 0, 3);
+        if (b.hero.orders && typeof b.hero.orders === 'object')
+          for (const id of ORDERS_SRV) h.orders[id] = clampInt(b.hero.orders[id], 0, 3);
         if (b.hero.equip && typeof b.hero.equip === 'object')
           {
             eliteNorm(pl);
@@ -1782,7 +2076,8 @@ const server = http.createServer(async (req, res) => {
         city: cityView(pl),
         saved: { gold: pl.gold || 0, food: pl.food || 0, ducats: pl.ducats || 0, gems: pl.gems || 0, heroLvl: pl.heroLvl || 1, dungeon: pl.dungeon || 1, wave: pl.wave || 0, rep: pl.rep || 0, endlessBest: pl.endlessBest || 0, wall: pl.wall || 0, shieldUntil: pl.shieldUntil || 0, alliance: pl.alliance || null, armyPower: pl.armyPower || 0,
           hero: (heroInit(pl), { lvl: pl.hero.lvl, xp: pl.hero.xp, cls: pl.hero.cls, sp: pl.hero.sp, legacy: pl.hero.legacy,
-            atk: heroStatsOf(pl).atk, maxhp: heroStatsOf(pl).maxhp, defMul: heroStatsOf(pl).defMul }) },
+            atk: heroStatsOf(pl).atk, maxhp: heroStatsOf(pl).maxhp, defMul: heroStatsOf(pl).defMul,
+            hp: ((() => { const hx = heroInit(pl); return hx.hp; })()) }) },
         ally: pl.alliance ? { name: pl.alliance, perks: allyPerksOf(pl.alliance), perkProg: allyProgressOf(pl.alliance), leader: (alliances[keyOf(pl.alliance)] || {}).leader || null, open: !!(alliances[keyOf(pl.alliance)] || {}).open } : null,
         units: (npcUnitsNorm(pl), bpNorm(pl), eliteNorm(pl), pl.units), merchant: !!pl.merchant, npcWins: pl.npcWins || 0,
         elite: pl.elite, eliteLvl: (eliteNorm(pl), pl.eliteLvl),
@@ -1932,6 +2227,76 @@ const server = http.createServer(async (req, res) => {
     }
 
     // ---------- глобальная карта и PvP ----------
+    // ---------- подземелье: бой считает сервер (сессия в pl.dungeonRun) ----------
+    if (p === '/api/dungeon/start' && req.method === 'POST'){
+      const b = await body(req);
+      const name = validName(b.city);
+      if (!name) return send(res, 400, { error: 'Не указан город' });
+      const k = keyOf(name), pl = players[k];
+      if (!pl) return send(res, 404, { error: 'Город не найден' });
+      if (pl.banned) return send(res, 403, { error: 'Город забанен' });
+      if (!ownerGuard(res, req, pl)) return;
+      if (!rateLimit(req, 'dunstart:' + k, 30, 10000)) return send(res, 429, { error: 'Слишком часто' });
+      const h = heroInit(pl);
+      if (!h.cls) return send(res, 400, { error: 'Сначала выберите класс героя' });
+      const floor = clampInt(b.floor, 1, 500);
+      if (floor < 1 || floor > (pl.dungeon || 1)) return send(res, 400, { error: 'Этот этаж ещё закрыт' });
+      const mx = heroStatsOf(pl).maxhp, hp = heroHpSrv(pl);
+      if (hp < Math.round(mx * 0.5)) return send(res, 400, { error: 'Герой не готов — нужно хотя бы 50% здоровья' });
+      const D = { floor: floor, stage: 1, stages: 3,
+        hero: { hp: hp, skill_cd: 0, cds: {}, shield: 1.0, shield_turns: 0 },
+        enemy: makeEnemySrv(floor, 1), ult: 0, rage_mul: 0, rage_turns: 0,
+        ord: { warcry: 1, shield: 1, second: 1 }, warcry_turns: 0, warcry_mul: 1.0, oshield_turns: 0, oshield_mul: 1.0,
+        atk_mul: 1.0, dmg_mul: 1.0, over: false, result: '',
+        rngState: ((Date.now() & 0x7fffffff) ^ ((Math.random() * 0x7fffffff) | 0)) | 0 };
+      pl.dungeonRun = D;
+      savePlayers();
+      return send(res, 200, { ok: true, state: dungeonStateView(pl, D),
+        lines: ['⚔ Этаж ' + floor + ': ' + D.enemy.n + ' (' + D.enemy.hp + ' HP, атака ' + D.enemy.atk + ')'] });
+    }
+    if (p === '/api/dungeon/act' && req.method === 'POST'){
+      const b = await body(req);
+      const name = validName(b.city);
+      if (!name) return send(res, 400, { error: 'Не указан город' });
+      const k = keyOf(name), pl = players[k];
+      if (!pl) return send(res, 404, { error: 'Город не найден' });
+      if (pl.banned) return send(res, 403, { error: 'Город забанен' });
+      if (!ownerGuard(res, req, pl)) return;
+      if (!rateLimit(req, 'dunact:' + k, 240, 60000)) return send(res, 429, { error: 'Слишком часто' });
+      const D = pl.dungeonRun;
+      if (!D) return send(res, 409, { error: 'Бой не начат', code: 'no_battle' });
+      const actStr = String(b.action || '').slice(0, 24);
+      const okAct = !actStr || SKILL_IDS_SRV[actStr] || ['__ult', '__potion', '__order:warcry', '__order:shield', '__order:second'].indexOf(actStr) >= 0;
+      if (!okAct) return send(res, 400, { error: 'Неизвестное действие' });
+      const R = dungeonAct(pl, D, actStr);
+      const h = heroInit(pl), mx = heroStatsOf(pl).maxhp;
+      if (D.over){
+        h.hp = Math.max(1, Math.min(mx, D.hero.hp > 0 ? D.hero.hp : 1));
+        delete pl.dungeonRun;
+      } else {
+        h.hp = Math.max(1, Math.min(mx, D.hero.hp));
+      }
+      savePlayers();
+      return send(res, 200, { ok: true, lines: R.lines, result: R.result, reward: R.reward || null,
+        state: D.over ? null : dungeonStateView(pl, D),
+        hero: { lvl: h.lvl, xp: h.xp, sp: h.sp, hp: h.hp, atk: heroStatsOf(pl).atk, maxhp: mx } });
+    }
+    if (p === '/api/dungeon/abort' && req.method === 'POST'){
+      const b = await body(req);
+      const name = validName(b.city);
+      if (!name) return send(res, 400, { error: 'Не указан город' });
+      const k = keyOf(name), pl = players[k];
+      if (!pl) return send(res, 404, { error: 'Город не найден' });
+      if (!ownerGuard(res, req, pl)) return;
+      if (pl.dungeonRun){
+        const h = heroInit(pl);
+        h.hp = Math.max(1, Math.min(heroStatsOf(pl).maxhp, (pl.dungeonRun.hero && pl.dungeonRun.hero.hp) || 1));
+        delete pl.dungeonRun;
+        savePlayers();
+      }
+      return send(res, 200, { ok: true });
+    }
+
     // ---------- опыт героя: уровни/очки считает сервер ----------
     if (p === '/api/hero/xp' && req.method === 'POST'){
       const b = await body(req);
