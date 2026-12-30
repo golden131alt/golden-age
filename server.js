@@ -567,6 +567,23 @@ function armyCapOf(pl){
   return 5 + townSumOf(pl, 'house') * 5 + townSumOf(pl, 'barracks') * 6 + 20;
 }
 function unitPowSrv(k, rank){ return Math.round(UNIT_SRV[k].power * (1 + 0.12 * (Math.max(1, rank) - 1))); }
+const UNIT_COST_SRV = {
+  inf: { gold: 10, food: 5 }, mage: { gold: 40, food: 15 },
+  cav: { gold: 45, food: 18 }, treb: { gold: 50, wood: 60, stone: 60 }
+};
+const UNIT_REQ_SRV = { inf: 1, mage: 2, cav: 3, treb: 4 };
+// Состав/ранги/сила по типам: приводим к полному виду (для старых записей).
+function armyInit(pl){
+  if (!pl.army || typeof pl.army !== 'object') pl.army = {};
+  if (!pl.armyRank || typeof pl.armyRank !== 'object') pl.armyRank = {};
+  if (!pl.armyP || typeof pl.armyP !== 'object') pl.armyP = {};
+  for (const k of UNIT_KEYS){
+    pl.army[k] = clampInt(pl.army[k], 0, 1000000);
+    pl.armyRank[k] = clampInt(pl.armyRank[k] || 1, 1, UNIT_RANK_MAX);
+    pl.armyP[k] = clampInt(pl.armyP[k], 0, 1e9);
+  }
+}
+function armyRecountP(pl, k){ pl.armyP[k] = (pl.army[k] || 0) * unitPowSrv(k, pl.armyRank[k] || 1); }
 // средний контр-множитель стороны A (состав aP) против состава врага bP
 function counterMul(aP, bP){
   const at = armyPSum(aP);
@@ -1745,6 +1762,71 @@ const server = http.createServer(async (req, res) => {
     }
 
     // ---------- глобальная карта и PvP ----------
+    // ---------- найм и грейд войск: проверяет и списывает сервер ----------
+    if (p === '/api/army/hire' && req.method === 'POST'){
+      const b = await body(req);
+      const name = validName(b.city);
+      if (!name) return send(res, 400, { error: 'Не указан город' });
+      const k = keyOf(name), pl = players[k];
+      if (!pl) return send(res, 404, { error: 'Город не найден' });
+      if (pl.banned) return send(res, 403, { error: 'Город забанен' });
+      if (!ownerGuard(res, req, pl)) return;
+      if (!rateLimit(req, 'armyhire:' + k, 60, 10000)) return send(res, 429, { error: 'Слишком часто' });
+      const unit = String(b.unit || '');
+      if (!UNIT_SRV[unit]) return send(res, 400, { error: 'Неизвестный тип войск' });
+      const t = cityTick(pl, Date.now());
+      const bar = townLvlOf(pl, 'barracks');
+      if (!bar) return send(res, 400, { error: 'Постройте казармы' });
+      if (bar < (UNIT_REQ_SRV[unit] || 1)) return send(res, 400, { error: 'Нужны казармы ур.' + UNIT_REQ_SRV[unit] + ' и выше' });
+      const cost = UNIT_COST_SRV[unit];
+      armyInit(pl); npcUnitsNorm(pl);
+      let cur = 0;
+      for (const kk of UNIT_KEYS) cur += pl.army[kk] || 0;
+      for (const kk in (pl.units || {})) cur += pl.units[kk] || 0;
+      const canByCap = Math.max(0, armyCapOf(pl) - cur);
+      let canByRes = Infinity;
+      for (const r in cost) canByRes = Math.min(canByRes, Math.floor((t.res[r] || 0) / cost[r]));
+      const n = Math.min(clampInt(b.count, 1, 10000), canByCap, canByRes);
+      if (n <= 0){
+        if (canByCap <= 0) return send(res, 400, { error: 'Предел войска достигнут — постройте дома или улучшите казармы', res: floorRes(t.res) });
+        return send(res, 400, { error: 'Не хватает средств', res: floorRes(t.res) });
+      }
+      for (const r in cost) t.res[r] = Math.max(0, (t.res[r] || 0) - cost[r] * n);
+      pl.army[unit] = (pl.army[unit] || 0) + n;
+      armyRecountP(pl, unit);
+      pl.gold = Math.floor(t.res.gold || 0); pl.food = Math.floor(t.res.food || 0);
+      savePlayers();
+      return send(res, 200, { ok: true, hired: n, unit: unit, army: pl.army, armyRank: pl.armyRank, armyP: pl.armyP, res: floorRes(t.res) });
+    }
+    if (p === '/api/army/upgrade' && req.method === 'POST'){
+      const b = await body(req);
+      const name = validName(b.city);
+      if (!name) return send(res, 400, { error: 'Не указан город' });
+      const k = keyOf(name), pl = players[k];
+      if (!pl) return send(res, 404, { error: 'Город не найден' });
+      if (pl.banned) return send(res, 403, { error: 'Город забанен' });
+      if (!ownerGuard(res, req, pl)) return;
+      if (!rateLimit(req, 'armyup:' + k, 60, 10000)) return send(res, 429, { error: 'Слишком часто' });
+      const unit = String(b.unit || '');
+      if (!UNIT_SRV[unit]) return send(res, 400, { error: 'Неизвестный тип войск' });
+      const t = cityTick(pl, Date.now());
+      const bar = townLvlOf(pl, 'barracks');
+      if (!bar) return send(res, 400, { error: 'Постройте казармы' });
+      armyInit(pl);
+      const lv = clampInt(pl.armyRank[unit] || 1, 1, UNIT_RANK_MAX);
+      if (lv >= UNIT_RANK_MAX) return send(res, 400, { error: 'Максимальный ранг достигнут' });
+      const maxRank = Math.min(UNIT_RANK_MAX, Math.max(1, bar * 2));
+      if (lv >= maxRank) return send(res, 400, { error: 'Для следующего ранга нужны казармы ур.' + Math.ceil((lv + 1) / 2) });
+      const cost = { gold: 250 * lv, food: 60 * lv };
+      for (const r in cost) if ((t.res[r] || 0) + 1e-6 < cost[r]) return send(res, 400, { error: 'Не хватает средств на грейд', res: floorRes(t.res) });
+      for (const r in cost) t.res[r] = Math.max(0, (t.res[r] || 0) - cost[r]);
+      pl.armyRank[unit] = lv + 1;
+      armyRecountP(pl, unit);
+      pl.gold = Math.floor(t.res.gold || 0); pl.food = Math.floor(t.res.food || 0);
+      savePlayers();
+      return send(res, 200, { ok: true, unit: unit, rank: lv + 1, rankFrom: lv, army: pl.army, armyRank: pl.armyRank, armyP: pl.armyP, res: floorRes(t.res) });
+    }
+
     // ---------- награды клиента (подземелья, квесты) ----------
     if (p === '/api/econ/grant' && req.method === 'POST'){
       const b = await body(req);
