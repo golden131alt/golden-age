@@ -570,10 +570,72 @@ function unitPowSrv(k, rank){ return Math.round(UNIT_SRV[k].power * (1 + 0.12 * 
 
 // ---------- ГЕРОЙ: серверная модель и формулы (зеркало клиентских rules.gd/hero.gd) ----------
 const HERO_CLASSES_SRV = {
-  tank: { hp: 1.60, atk: 0.75 }, warrior: { hp: 1.00, atk: 1.30 }, mage: { hp: 0.92, atk: 1.60 },
-  archer: { hp: 1.03, atk: 1.28 }, paladin: { hp: 1.35, atk: 1.10 }, ranger: { hp: 0.95, atk: 1.25 },
-  necromancer: { hp: 0.80, atk: 1.55 }, dragonborn: { hp: 1.20, atk: 1.45 }
+  tank: { hp: 1.60, def: 0.60, atk: 0.75 }, warrior: { hp: 1.00, def: 0.85, atk: 1.30 },
+  mage: { hp: 0.92, def: 0.98, atk: 1.60 }, archer: { hp: 1.03, def: 0.84, atk: 1.28 },
+  paladin: { hp: 1.35, def: 0.72, atk: 1.10 }, ranger: { hp: 0.95, def: 0.88, atk: 1.25 },
+  necromancer: { hp: 0.80, def: 1.05, atk: 1.55 }, dragonborn: { hp: 1.20, def: 0.75, atk: 1.45 }
 };
+// Элитные артефакты (снаряжение героя) и наборы — зеркало rules.gd ELITE / ELITE_SETS.
+const ELITE_SRV = {
+  el_axe:     { atk: 45, army: 0.05 }, el_halberd: { atk: 55, hp: 60 },
+  el_horn:    { atk: 25, loot: 0.2, army: 0.05 }, el_tome: { atk: 45, loot: 0.25 },
+  el_helm:    { hp: 200, defMul: 0.85, army: 0.05 }, el_heart: { atk: 70, hp: 160, army: 0.1 },
+  bs_crown:   { atk: 60, hp: 250, defMul: 0.85, army: 0.12 }, bs_scepter: { atk: 90, loot: 0.3, army: 0.08 },
+  bs_heart:   { hp: 400, loot: 0.15, army: 0.15 }
+};
+const ELITE_SETS_SRV = [
+  { items: ['el_axe', 'el_helm'], army: 0.08, heroAtk: 0.10 },
+  { items: ['el_tome', 'el_heart'], loot: 0.25, heroAtk: 0.15 },
+  { items: ['el_halberd', 'el_horn', 'el_helm', 'el_heart'], army: 0.15, heroAtk: 0.20, loot: 0.10 }
+];
+const ELITE_SLOT_MAX_LVL = 5;
+function eliteItemSrv(id, lvl){
+  const b = ELITE_SRV[id];
+  if (!b) return null;
+  const lv = clampInt(lvl, 1, ELITE_SLOT_MAX_LVL), k = 1 + 0.25 * (lv - 1);
+  return {
+    atk: Math.round((b.atk || 0) * k), hp: Math.round((b.hp || 0) * k),
+    loot: Math.round((b.loot || 0) * k * 100) / 100, army: Math.round((b.army || 0) * k * 100) / 100,
+    defMul: b.defMul === undefined ? 1.0 : b.defMul
+  };
+}
+function eliteSetsActiveSrv(equip){
+  const out = { army: 0, heroAtk: 0, loot: 0 };
+  const worn = {};
+  for (const sl in equip) if (equip[sl]) worn[String(equip[sl])] = true;
+  for (const st of ELITE_SETS_SRV){
+    let ok = true;
+    for (const it of st.items) if (!worn[it]) { ok = false; break; }
+    if (ok){ out.army += st.army || 0; out.heroAtk += st.heroAtk || 0; out.loot += st.loot || 0; }
+  }
+  return out;
+}
+// Суммарные бонусы надетого (только реально добытые артефакты и их серверные уровни)
+function equipTotalsSrv(pl){
+  const out = { atk: 0, hp: 0, loot: 0.0, army_mul: 1.0, def_mul: 1.0, set_atk_mul: 1.0 };
+  const eq = (pl.hero && pl.hero.equip) || {};
+  eliteNorm(pl);
+  for (const slot of ['weapon', 'helm', 'armor', 'amulet', 'ring']){
+    const id = eq[slot];
+    if (!id || !ELITE_SRV[id]) continue;
+    if (pl.elite.indexOf(id) < 0) continue;         // предметом не владеет — не считается
+    const it = eliteItemSrv(id, pl.eliteLvl[id] || 1);
+    if (!it) continue;
+    out.atk += it.atk; out.hp += it.hp; out.loot += it.loot;
+    out.army_mul *= (1 + it.army); out.def_mul *= it.defMul;
+  }
+  const sets = eliteSetsActiveSrv(eq);
+  out.army_mul *= (1 + sets.army);
+  out.set_atk_mul = 1.0 + sets.heroAtk;
+  out.loot += sets.loot;
+  return out;
+}
+function allyBonusSrv(pl, perk){
+  if (!pl || !pl.alliance) return 0;
+  const P = ALLY_PERKS[perk];
+  if (!P) return 0;
+  return allyPerk(pl.alliance, perk) * P.per;
+}
 const HERO_TALENTS = ['wood','stone','food','gold','army','build','ram','tower','cap','loot'];
 const HERO_MAX_LVL = 100, HERO_LEGACY_MAX = 100, HERO_TALENT_MAX = 10, HERO_ART_MAX = 40, HERO_POT_MAX = 50;
 function heroXpNeed(lvl){ return 55 + lvl * 45; }
@@ -611,13 +673,22 @@ function heroInit(pl){
   }
   return h;
 }
-// Статы героя: база уровня + наследие + очки характеристик + множители класса
+// Статы героя: база уровня + наследие + очки характеристик × класс, затем снаряжение/наборы/альянс.
 function heroStatsOf(pl){
   const h = heroInit(pl);
-  const c = HERO_CLASSES_SRV[h.cls || 'warrior'];
-  const maxhp = Math.round((heroBaseHp(h.lvl) + h.legacy * 25) * c.hp * (1 + 0.06 * h.stats.hp));
-  const atk = Math.round((heroBaseAtk(h.lvl) + h.lvl * 3 + h.legacy * 3) * c.atk * (1 + 0.06 * h.stats.atk));
-  return { maxhp: maxhp, atk: atk };
+  const eq = equipTotalsSrv(pl);
+  const allyDef = 1 + allyBonusSrv(pl, 'heroDef');
+  const allyAtk = 1 + allyBonusSrv(pl, 'heroAtk');
+  if (!h.cls){
+    const hp0 = Math.round((heroBaseHp(h.lvl) + eq.hp) * allyDef);
+    const a0 = Math.round(((heroBaseAtk(h.lvl) + h.lvl * 3 + h.legacy * 3) + eq.atk) * eq.set_atk_mul * allyAtk);
+    return { maxhp: hp0, atk: a0, defMul: eq.def_mul };
+  }
+  const c = HERO_CLASSES_SRV[h.cls];
+  const hp = Math.round((Math.round((heroBaseHp(h.lvl) + h.legacy * 25) * c.hp * (1 + 0.06 * h.stats.hp)) + eq.hp) * allyDef);
+  const a = Math.round((Math.round((heroBaseAtk(h.lvl) + h.lvl * 3 + h.legacy * 3) * c.atk * (1 + 0.06 * h.stats.atk)) + eq.atk) * eq.set_atk_mul * allyAtk);
+  const dm = Math.round(c.def * eq.def_mul * (1 - 0.03 * h.stats.def) * 1000) / 1000;
+  return { maxhp: hp, atk: a, defMul: dm };
 }
 const UNIT_COST_SRV = {
   inf: { gold: 10, food: 5 }, mage: { gold: 40, food: 15 },
@@ -1512,9 +1583,14 @@ const server = http.createServer(async (req, res) => {
         if (b.hero.tal && typeof b.hero.tal === 'object')
           for (const id of HERO_TALENTS) h.tal[id] = clampInt(b.hero.tal[id], 0, HERO_TALENT_MAX);
         if (b.hero.equip && typeof b.hero.equip === 'object')
-          for (const slot of ['weapon','armor','amulet','ring','helm','boots','shield','cloak']){
-            const v = b.hero.equip[slot];
-            h.equip[slot] = (typeof v === 'string' && v) ? v.slice(0, 24) : null;
+          {
+            eliteNorm(pl);
+            for (const slot of ['weapon','armor','amulet','ring','helm','boots','shield','cloak']){
+              const v = b.hero.equip[slot];
+              // надеть можно только реально добытый артефакт и в его слот
+              const okItem = (typeof v === 'string' && ELITE_SRV[v] && pl.elite.indexOf(v) >= 0);
+              h.equip[slot] = okItem ? v : null;
+            }
           }
         heroInit(pl);
       }
@@ -1706,7 +1782,7 @@ const server = http.createServer(async (req, res) => {
         city: cityView(pl),
         saved: { gold: pl.gold || 0, food: pl.food || 0, ducats: pl.ducats || 0, gems: pl.gems || 0, heroLvl: pl.heroLvl || 1, dungeon: pl.dungeon || 1, wave: pl.wave || 0, rep: pl.rep || 0, endlessBest: pl.endlessBest || 0, wall: pl.wall || 0, shieldUntil: pl.shieldUntil || 0, alliance: pl.alliance || null, armyPower: pl.armyPower || 0,
           hero: (heroInit(pl), { lvl: pl.hero.lvl, xp: pl.hero.xp, cls: pl.hero.cls, sp: pl.hero.sp, legacy: pl.hero.legacy,
-            atk: heroStatsOf(pl).atk, maxhp: heroStatsOf(pl).maxhp }) },
+            atk: heroStatsOf(pl).atk, maxhp: heroStatsOf(pl).maxhp, defMul: heroStatsOf(pl).defMul }) },
         ally: pl.alliance ? { name: pl.alliance, perks: allyPerksOf(pl.alliance), perkProg: allyProgressOf(pl.alliance), leader: (alliances[keyOf(pl.alliance)] || {}).leader || null, open: !!(alliances[keyOf(pl.alliance)] || {}).open } : null,
         units: (npcUnitsNorm(pl), bpNorm(pl), eliteNorm(pl), pl.units), merchant: !!pl.merchant, npcWins: pl.npcWins || 0,
         elite: pl.elite, eliteLvl: (eliteNorm(pl), pl.eliteLvl),
@@ -1889,7 +1965,7 @@ const server = http.createServer(async (req, res) => {
       savePlayers();
       const st = heroStatsOf(pl);
       return send(res, 200, { ok: true, lvl: h.lvl, xp: h.xp, sp: h.sp, legacy: h.legacy,
-        levelUps: ups, need: heroXpNeed(Math.min(h.lvl, HERO_MAX_LVL)), atk: st.atk, maxhp: st.maxhp });
+        levelUps: ups, need: heroXpNeed(Math.min(h.lvl, HERO_MAX_LVL)), atk: st.atk, maxhp: st.maxhp, defMul: st.defMul });
     }
 
     // ---------- найм и грейд войск: проверяет и списывает сервер ----------
