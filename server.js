@@ -541,6 +541,32 @@ function normArmyP(a){
   return out;
 }
 function armyPSum(a){ let s = 0; for (const k of UNIT_KEYS) s += (a && a[k]) || 0; return s; }
+
+// ---------- армия: состав и ранги проверяет сервер (зеркало клиентских UNITS/RANKS) ----------
+const UNIT_SRV = { inf: { power: 14 }, mage: { power: 14 }, cav: { power: 14 }, treb: { power: 16 } };
+const UNIT_RANK_MAX = 10;          // RANKS[u].length = 10 у всех типов
+function townLvlOf(pl, type){
+  let m = 0;
+  try {
+    const cells = pl && pl.town && pl.town.cells;
+    if (cells) for (const k in cells){ const c = cells[k]; if (c && c.type === type) m = Math.max(m, clampInt(c.level, 1, 30)); }
+  } catch(e){}
+  return m;
+}
+function townSumOf(pl, type){
+  let sum = 0;
+  try {
+    const cells = pl && pl.town && pl.town.cells;
+    if (cells) for (const k in cells){ const c = cells[k]; if (c && c.type === type) sum += clampInt(c.level, 0, 30); }
+  } catch(e){}
+  return sum;
+}
+// Предел войска: 5 + дома×5 + казармы×6 + до 20 за талант «Обоз» (клиентская формула).
+function armyCapOf(pl){
+  if (!(pl && pl.town && pl.town.cells && Object.keys(pl.town.cells).length)) return 60;
+  return 5 + townSumOf(pl, 'house') * 5 + townSumOf(pl, 'barracks') * 6 + 20;
+}
+function unitPowSrv(k, rank){ return Math.round(UNIT_SRV[k].power * (1 + 0.12 * (Math.max(1, rank) - 1))); }
 // средний контр-множитель стороны A (состав aP) против состава врага bP
 function counterMul(aP, bP){
   const at = armyPSum(aP);
@@ -1397,7 +1423,31 @@ const server = http.createServer(async (req, res) => {
       if (typeof b.comp === 'string' && b.comp) pl.comp = (b.comp === 'gnome' ? 'gnome' : b.comp.slice(0, 16));
       else if (b.comp === null) pl.comp = null;
       // состав войска по типам (сила отрядов каждого типа) — нужен для контр-множителей
-      if (b.armyP && typeof b.armyP === 'object') pl.armyP = normArmyP(b.armyP);
+      if (b.army && typeof b.army === 'object'){
+        // Состав и ранги пришли от клиента — проверяем по СВОЕМУ городу (дома/казармы)
+        // и сами считаем armyP для контр-множителей; присылаемому armyP не верим.
+        const maxRank = Math.min(UNIT_RANK_MAX, Math.max(1, townLvlOf(pl, 'barracks') * 2));
+        const rk = {};
+        for (const k of UNIT_KEYS){
+          let r = 1;
+          if (b.armyRank && typeof b.armyRank === 'object') r = clampInt(b.armyRank[k], 1, UNIT_RANK_MAX);
+          else if (pl.armyRank && pl.armyRank[k]) r = clampInt(pl.armyRank[k], 1, UNIT_RANK_MAX);
+          rk[k] = Math.max(1, Math.min(maxRank, r));
+        }
+        const cap = armyCapOf(pl);
+        const cnt = {}; let total = 0;
+        for (const k of UNIT_KEYS){ cnt[k] = clampInt(b.army[k], 0, 1000000); total += cnt[k]; }
+        if (total > cap){
+          const k0 = cap / Math.max(1, total);
+          for (const k of UNIT_KEYS) cnt[k] = Math.floor(cnt[k] * k0);
+        }
+        pl.army = cnt; pl.armyRank = rk;
+        const ap = {};
+        for (const k of UNIT_KEYS) ap[k] = cnt[k] * unitPowSrv(k, rk[k]);
+        pl.armyP = ap;
+      } else if (b.armyP && typeof b.armyP === 'object') {
+        pl.armyP = normArmyP(b.armyP);
+      }
       // таланты героя: бонусы к добыче (доли по ресурсам) и сокращение времени стройки
       if (b.talProd && typeof b.talProd === 'object'){
         const tp = {};
@@ -1427,6 +1477,13 @@ const server = http.createServer(async (req, res) => {
         pl.armyPower = reportedPower;   // потери/уменьшение — принимаем
       }
       delete pl.armyDebt;
+      if (b.army && typeof b.army === 'object'){
+        // Потолок силы: состав × максимальные бонусы (репутация ±20%, фракция, прочее ≤ ×2.6)
+        const baseP = armyPSum(pl.armyP) + specPowerOf(pl.units || {});
+        const multP = (1 + clampInt(pl.rep, -100, 100) / 500) * (pl.faction === 'templars' ? 1.15 : 1) * 2.6;
+        const capPow = Math.round(baseP * multP);
+        if ((pl.armyPower || 0) > capPow) pl.armyPower = capPow;
+      }
       // Стены города: если сервер знает постройки (pl.town.cells) — уровень башен
       // берём оттуда и не доверяем присланному числу; иначе — из sync (старый город).
       pl.wall = hasTownCells(pl) ? wallLevelOf(pl) : clampInt(b.wall, 0, 100);
