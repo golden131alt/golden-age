@@ -1420,15 +1420,25 @@ const server = http.createServer(async (req, res) => {
       // но не больше жёстких потолков; дальше прирост ограничен бюджетами.
       const FIRST_SYNC = !pl.budget;
       // рейтинг-поля: только вверх (нельзя откатить рекорд)
-      // Прогресс (герой/подземелья/волны/бесконечное): только вверх и не быстрее
-      // бюджета часа — скрипт не может «перепрыгнуть» сотню уровней одним запросом.
+      // Прогресс (герой/подземелья/волны/бесконечное): только вверх, с часовым бюджетом
+      // и паузой между новыми ступенями — скрипт не может «перепрыгнуть» сотню уровней
+      // или пройти все этажи подземелья за минуту.
       {
+        const nowP = Date.now();
         const upHero = clampInt(b.heroLvl, 1, 200) - (pl.heroLvl || 1);
         if (upHero > 0 && budgetOk(pl, 'hero', upHero, 5, 3600000)) pl.heroLvl = (pl.heroLvl || 1) + upHero;
+        // новый этаж подземелья — не чаще одного раза в 3 минуты (и не больше +10/час)
         const upDun = clampInt(b.dungeon, 1, 500) - (pl.dungeon || 1);
-        if (upDun > 0 && budgetOk(pl, 'dungeon', upDun, 10, 3600000)) pl.dungeon = (pl.dungeon || 1) + upDun;
+        if (upDun > 0 && nowP - (pl.dungeonAt || 0) >= 3 * 60000 && budgetOk(pl, 'dungeon', upDun, 10, 3600000)){
+          pl.dungeon = (pl.dungeon || 1) + upDun;
+          pl.dungeonAt = nowP;
+        }
+        // новая волна выживания — не чаще раза в 2 минуты (и не больше +25/час)
         const upWave = clampInt(b.wave, 0, 500) - (pl.wave || 0);
-        if (upWave > 0 && budgetOk(pl, 'wave', upWave, 25, 3600000)) pl.wave = (pl.wave || 0) + upWave;
+        if (upWave > 0 && nowP - (pl.waveAt || 0) >= 2 * 60000 && budgetOk(pl, 'wave', upWave, 25, 3600000)){
+          pl.wave = (pl.wave || 0) + upWave;
+          pl.waveAt = nowP;
+        }
         const upEnd = clampInt(b.endlessBest, 0, 100000) - (pl.endlessBest || 0);
         if (upEnd > 0 && budgetOk(pl, 'endless', upEnd, 2000, 3600000)) pl.endlessBest = (pl.endlessBest || 0) + upEnd;
       }
