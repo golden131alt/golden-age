@@ -974,8 +974,11 @@ function dungeonStateView(pl, D){
   const h = heroInit(pl), mx = heroStatsOf(pl).maxhp;
   return { floor: D.floor, stage: D.stage, stages: D.stages,
     hero: { hp: Math.max(0, D.hero.hp), maxhp: mx, skill_cd: D.hero.skill_cd || 0, cds: D.hero.cds, shield: D.hero.shield, shield_turns: D.hero.shield_turns || 0 },
-    enemy: D.enemy, ult: D.ult || 0, rage_turns: D.rage_turns || 0, ord: D.ord,
-    warcry_turns: D.warcry_turns || 0, oshield_turns: D.oshield_turns || 0, over: !!D.over, result: D.result || '', potions: h.potions || 0 };
+    enemy: D.enemy, ult: D.ult || 0, rage_turns: D.rage_turns || 0, rage_mul: D.rage_mul || 0,
+    ord: D.ord, warcry_turns: D.warcry_turns || 0, warcry_mul: D.warcry_mul || 1.0,
+    oshield_turns: D.oshield_turns || 0, oshield_mul: D.oshield_mul || 1.0,
+    atk_mul: D.atk_mul || 1.0, dmg_mul: D.dmg_mul || 1.0,
+    over: !!D.over, result: D.result || '', potions: h.potions || 0 };
 }
 const UNIT_COST_SRV = {
   inf: { gold: 10, food: 5 }, mage: { gold: 40, food: 15 },
