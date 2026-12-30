@@ -4974,7 +4974,66 @@ function dfxDrawFloats(now){
   }
 }
 
+// ===== Серверный бой подземелья (онлайн): считает server.js (/api/dungeon/*) =====
+var D_online = false, D_busy = false;
+function dStateFromServer(st){
+  var h = st.hero || {};
+  return { floor: st.floor, stage: st.stage, stages: st.stages,
+    hero: { hp: h.hp, skillCd: h.skill_cd || 0, cds: h.cds || {}, shield: (h.shield === undefined ? 1 : h.shield), shieldTurns: h.shield_turns || 0 },
+    enemy: st.enemy, ult: st.ult || 0,
+    rageMul: st.rage_mul || 0, rageTurns: st.rage_turns || 0,
+    ord: st.ord || { warcry: 1, shield: 1, second: 1 },
+    warcryTurns: st.warcry_turns || 0, warcryMul: st.warcry_mul || 1,
+    oshieldTurns: st.oshield_turns || 0, oshieldMul: st.oshield_mul || 1,
+    atkMul: st.atk_mul || 1, dmgMul: st.dmg_mul || 1 };
+}
+function onlineAct(action){
+  if (D_busy || !D) return;
+  D_busy = true;
+  fetchTO(S.net.url + '/api/dungeon/act', { method:'POST', headers:{ 'Content-Type':'application/json' },
+    body: JSON.stringify({ city: S.cityName || 'Город безымянный', action: action || '' }) }, 20000)
+  .then(function(r){ return r.json(); }).then(function(j){
+    D_busy = false;
+    if (!j || !j.ok){ dlog('⚠ ' + ((j && j.error) || 'Сервер не ответил')); return; }
+    (j.lines || []).forEach(function(l){ dlog(l); });
+    if (j.hero){ S.hero.lvl = j.hero.lvl; S.hero.xp = j.hero.xp; S.hero.sp = j.hero.sp; S.hero.hp = j.hero.hp; }
+    if (j.state) D = dStateFromServer(j.state);
+    if (j.result === 'floor'){
+      var rw = j.reward || {};
+      var parts = ['опыт +' + (rw.xp||0), 'золото +' + (rw.gold||0), 'еда +' + (rw.food||0)];
+      if (rw.gems) parts.push('💎 +' + rw.gems);
+      if (rw.artifact) parts.push('⚜ артефакт +1');
+      if (rw.potion) parts.push('🧪 зелье +1');
+      dlog('🏁 ЭТАЖ ' + (D && D.floor || 1) + ' ПРОЙДЕН! Награда: ' + parts.join(', '));
+      if (rw.levels && rw.levels.length) dlog('🌟 Герой достиг уровня ' + rw.levels[rw.levels.length-1]);
+      S.dungeon = Math.max(S.dungeon || 1, ((D && D.floor) || 1) + 1); S.dungeonSel = S.dungeon;
+      SND.fanfare && SND.fanfare();
+      D = null; D_online = false; save();
+      setTimeout(function(){ closeDungeon(); refreshUI(); }, 1400);
+      return;
+    }
+    if (j.result === 'dead'){ D = null; D_online = false; save(); setTimeout(function(){ closeDungeon(); refreshUI(); }, 1200); return; }
+    save(); renderD();
+  }).catch(function(){ D_busy = false; dlog('⚠ Сервер не ответил'); });
+}
 function openDungeon(){
+  if (S.net && S.net.cityOn && S.net.url){
+    SND.setScene('battle');
+    var fl0 = dungeonSelFloor();
+    fetchTO(S.net.url + '/api/dungeon/start', { method:'POST', headers:{ 'Content-Type':'application/json' },
+      body: JSON.stringify({ city: S.cityName || 'Город безымянный', floor: fl0 }) }, 20000)
+    .then(function(r){ return r.json(); }).then(function(j){
+      if (!j || !j.ok){ toast((j && j.error) || 'Сервер не открыл бой'); SND.setScene('city'); return; }
+      D_online = true; D = dStateFromServer(j.state);
+      document.getElementById('dungeon').style.display = 'flex';
+      if (typeof dfxReset === 'function') dfxReset();
+      if (typeof dfxEnsureLoop === 'function') dfxEnsureLoop();
+      document.getElementById('dlog').innerHTML = '';
+      (j.lines || []).forEach(function(l){ dlog(l); });
+      renderD();
+    }).catch(function(){ toast('Сервер не ответил'); SND.setScene('city'); });
+    return;
+  }
   if (S.hero.hp < heroMaxHp()*0.5){ toast('Герой не готов — нужно хотя бы 50% здоровья'); return; }
   SND.setScene('battle');
   var fl = dungeonSelFloor();
@@ -5028,6 +5087,7 @@ function heroAtk(){
 }
 function dAttack(cid){
   if (!D) return;
+  if (D_online){ onlineAct(cid === true ? '' : (cid || '')); return; }
   var cls = heroCls();
   var dmg, skill = false, sk = null;
   var tgt = foeTarget();
@@ -5208,6 +5268,7 @@ var ULTS = {
 // Приказ героя в бою подземелья: тратит ход (как умение), но даёт заметный перелом
 function useOrder(id){
   if (!D) return;
+  if (D_online){ onlineAct('__order:' + id); return; }
   var lv = orderLvl(id);
   if (!lv){ dlog('Этот приказ ещё не изучен — вкладка «Герой»'); return; }
   if (!D.ord) D.ord = { warcry: 1, shield: 1, second: 1 };
@@ -5230,6 +5291,7 @@ function useOrder(id){
 }
 function dUlt(){
   if (!D) return;
+  if (D_online){ onlineAct('__ult'); return; }
   var cid = S.hero.cls;
   if (!cid) return;
   var lv = (S.hero.ultLvl && S.hero.ultLvl[cid])||0;
@@ -5311,6 +5373,7 @@ function dUlt(){
 }
 function dPotion(){
   if (!D) return;
+  if (D_online){ onlineAct('__potion'); return; }
   if (S.hero.potions<=0){ dlog('Зелья закончились'); return; }
   S.hero.potions--;
   var heal = Math.round(heroMaxHp()*0.4);
@@ -5329,6 +5392,7 @@ function potionName(id){
 // Сваренные зелья прямо в бою: целебные лечат, боевые усиливают атаку, оборонительные снижают урон — до конца подземелья
 function dPotionInv(id){
   if (!D || !S.potionsInv[id]) return;
+  if (D_online){ onlineAct('__potion'); return; }
   SND.drink();
   var val = brewVal(id);
   if (id.indexOf('heal')===0){
@@ -5417,6 +5481,7 @@ function renderD(){
   // сваренные зелья из инвентаря — прямо в бою
   var kinds = [{k:'heal',l:'❤'},{k:'war',l:'⚔'},{k:'def',l:'🛡'}];
   kinds.forEach(function(kind){
+    if (D_online) return;
     BREW[kind.k].forEach(function(recipe){
       var have = S.potionsInv[recipe.id]||0;
       if (!have) return;
@@ -5441,7 +5506,14 @@ function renderD(){
     btns.appendChild(bq);
   }
 }
-function closeDungeon(){ SND.setScene('city'); document.getElementById('dungeon').style.display='none'; }
+function closeDungeon(){
+  if (D_online && S.net && S.net.url){
+    D_online = false;
+    try { fetchTO(S.net.url + '/api/dungeon/abort', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ city: S.cityName || 'Город безымянный' }) }, 8000).catch(function(){}); } catch(e){}
+    refreshUI();
+  }
+  SND.setScene('city'); document.getElementById('dungeon').style.display='none';
+}
 function addXp(n){
   S.hero.xp += n;
   while (S.hero.xp >= heroXpNeed()){
