@@ -932,6 +932,9 @@ function load(){
         if (!S.buff) S.buff = {atk:0, def:0};
         if (!S.hero.ultLvl) S.hero.ultLvl = {tank:0, warrior:0, mage:0, archer:0};
         if (!S.hero.stats) S.hero.stats = {hp:0, atk:0, def:0, crit:0, critdmg:0};
+        if (typeof S.upkeepAcc !== 'number' || !isFinite(S.upkeepAcc)) S.upkeepAcc = 0;
+        if (typeof S.dungeonSel !== 'number' || S.dungeonSel < 1) S.dungeonSel = S.dungeon || 1;
+        if (S.dungeonSel > (S.dungeon || 1)) S.dungeonSel = S.dungeon || 1;
         if (S.endlessBest === undefined) S.endlessBest = 0;
         if (S.dukats === undefined) S.dukats = 0;
         if (!S.shields) S.shields = {h8: 0, h12: 0, h24: 0};
@@ -975,6 +978,41 @@ function thLevel(){
   return 1;
 }
 function maxLevel(type){ return type==='townhall' ? B.townhall.max : Math.min(B[type].max, thLevel()); }
+// ==================== СОДЕРЖАНИЕ ВОЙСКА ====================
+// Каждый боец (обычный и особый) съедает 0.2 провизии в минуту из казны города.
+// 1000 бойцов = 200 еды/мин (примерно как ферма 12–13 ур.). Если кормить нечем —
+// провизия уходит в ноль, а часть войска дезертирует (сначала пехота/конница и т.д.).
+var UPKEEP_PER_UNIT = 0.2;
+function armyUpkeepPerMin(){ return Math.round((armyCount() + specCount()) * UPKEEP_PER_UNIT); }
+function armyUpkeepTick(dt){
+  if (!S || !S.army) return;
+  S.upkeepAcc = (S.upkeepAcc || 0) + dt;
+  if (S.upkeepAcc < 60) return;
+  var mins = Math.floor(S.upkeepAcc / 60); S.upkeepAcc -= mins * 60;
+  var perMin = armyUpkeepPerMin(); if (perMin <= 0) return;
+  var need = perMin * mins, have = S.res.food || 0;
+  if (have >= need){ S.res.food = have - need; return; }
+  S.res.food = 0;
+  var desert = Math.max(1, Math.ceil((armyCount() + specCount()) * 0.03)), lost = 0;
+  var order = ['inf', 'cav', 'mage', 'treb'];
+  for (var i = 0; i < order.length && desert > 0; i++){
+    var u = order[i]; if (!S.army[u] || S.army[u] <= 0) continue;
+    var take = Math.min(S.army[u], desert); S.army[u] -= take; desert -= take; lost += take;
+  }
+  if (desert > 0){
+    for (var t in S.units){
+      if (desert <= 0) break;
+      var k = Math.min(S.units[t] || 0, desert);
+      S.units[t] = (S.units[t] || 0) - k; if (S.units[t] <= 0) delete S.units[t];
+      desert -= k; lost += k;
+    }
+  }
+  if (lost > 0){
+    log('🥖 Нечем кормить войско (нужно ' + perMin + ' еды/мин): ' + lost + ' бойцов разбежались. Постройте фермы или сократите армию.', 'lbad');
+    toast('🥖 Нехватка провизии: ' + lost + ' бойцов дезертировали');
+    refreshUI();
+  }
+}
 function troopCap(){
   // Предел войска — СУММА по всем постройкам, которые его дают:
   // каждый дом и каждая казарма складываются, а не «одна лучшая».
@@ -1053,7 +1091,7 @@ function specDefVs(units, share){
 }
 function specCountText(units){
   var parts = [];
-  for (var t in (units || {})){ if (units[t] > 0 && SPEC_UNITS[t]) parts.push(SPEC_UNITS[t].icon + ' ' + SPEC_UNITS[t].name + ' ×' + units[t] + ' (сила ' + (units[t] * SPEC_UNITS[t].power) + ')'); }
+  for (var t in (units || {})){ if (units[t] > 0 && SPEC_UNITS[t]) parts.push(SPEC_UNITS[t].icon + ' ' + SPEC_UNITS[t].name + ' ×' + units[t] + ' (сила ' + (units[t] * specUnitPower(t)) + ')'); }
   return parts.join(' • ');
 }
 // Чертежи секретных юнитов: обрывок выпадает за победу над NPC-крепостью (1–5%),
@@ -1063,11 +1101,15 @@ function bpParts(t){ return (S.bp && S.bp[t]) || 0; }
 function bpDone(t){ return bpParts(t) >= (BP_CFG.parts || 3); }
 function bpHiresToday(){ if (!S.bpHires) return 0; var td = new Date().toISOString().slice(0, 10); return (S.bpHires.day === td) ? (S.bpHires.used || 0) : 0; }
 function bpLeftToday(){ return Math.max(0, (BP_CFG.perDay || 10) - bpHiresToday()); }
-function specPower(){ var p = 0; for (var t in (S.units || {})){ var u = SPEC_UNITS[t]; if (u) p += (S.units[t] || 0) * u.power; } return p; }
+// Особые отряды растут вместе с казармами: +4% силы за уровень (ур.1 — ×1, ур.30 — ×2.16).
+// Так награда за эндгейм-крепость не обесценивается, когда обычные войска получают 10-й ранг.
+function specRankMul(){ return 1 + 0.04 * Math.max(0, barracksLvl() - 1); }
+function specUnitPower(t){ var u = SPEC_UNITS[t]; return u ? Math.round(u.power * specRankMul()) : 0; }
+function specPower(){ var p = 0; for (var t in (S.units || {})){ if (S.units[t] > 0) p += S.units[t] * specUnitPower(t); } return p; }
 function specCount(){ var n = 0; for (var t in (S.units || {})) n += (S.units[t] || 0); return n; }
 function specRowHtml(){
   var rows = [];
-  for (var t in (S.units || {})){ if (S.units[t] > 0 && SPEC_UNITS[t]) rows.push(SPEC_UNITS[t].icon + ' ' + SPEC_UNITS[t].name + ' ×' + S.units[t] + ' (сила ' + (S.units[t] * SPEC_UNITS[t].power) + ')'); }
+  for (var t in (S.units || {})){ if (S.units[t] > 0 && SPEC_UNITS[t]) rows.push(SPEC_UNITS[t].icon + ' ' + SPEC_UNITS[t].name + ' ×' + S.units[t] + ' (сила ' + (S.units[t] * specUnitPower(t)) + ')'); }
   return rows.length ? '<br><span class="cost" style="color:#e3c3ff">⚜ Особые отряды (сверх стандартных по силе, со своими контр-множителями): ' + rows.join(' • ') + '</span>' : '';
 }
 function mercPrice(t){ return Math.round((SPEC_UNITS[t] && SPEC_UNITS[t].gold) || 100); }
@@ -3668,16 +3710,39 @@ var MONSTERS = [
   {n:'Орк-берсерк', hp:80, atk:18},
   {n:'Нежить-рыцарь', hp:110, atk:24},
   {n:'Тролль-владыка', hp:160, atk:28},
-  {n:'Дракон пепла', hp:260, atk:40}
+  {n:'Дракон пепла', hp:260, atk:40},
+  // Тиры глубин (с 7-го этажа, новый монстр каждые 10 этажей): имя и характер боя
+  // меняются, а кривая силы остаётся прежней — 260 HP / 40 атаки × (1 + 0.25·(этаж−6));
+  // kHp/kAtk даёт тиру свой перекос (одни толще, другие злее).
+  {n:'Костяной дракон', hp:260, atk:40, kHp:0.90, kAtk:1.12},
+  {n:'Демон бездны', hp:260, atk:40, kHp:1.10, kAtk:0.92},
+  {n:'Владыка пепла', hp:260, atk:40, kHp:0.85, kAtk:1.20},
+  {n:'Ледяной исполин', hp:260, atk:40, kHp:1.25, kAtk:0.85},
+  {n:'Тень короля', hp:260, atk:40, kHp:0.95, kAtk:1.15},
+  {n:'Хранитель Бездны', hp:260, atk:40, kHp:1.30, kAtk:1.05}
 ];
+// индекс монстра для этажа: 1–6 — свои, дальше тир каждые 10 этажей (7–16, 17–26, …)
+function monsterIdx(floor){
+  var f = Math.max(1, Math.floor(floor || 1));
+  if (f <= 6) return f - 1;
+  return 5 + Math.min(6, Math.ceil((f - 6) / 10));
+}
 function dungeonFloor(){
-  var f = S.dungeon;
-  return f<=6? f : 6;
+  var f = (typeof D !== 'undefined' && D && D.floor) ? D.floor : S.dungeon;
+  return monsterIdx(f) + 1;
+}
+// Выбор этажа подземелья: любая пройденная глубина (1 … S.dungeon). Вершина — S.dungeon;
+// после печати наследия герой может заново качаться на доступных этажах, а не упираться
+// в недосягаемую глубину. S.dungeonSel — выбранный этаж (сохр. в сейве).
+function dungeonSelFloor(){
+  var maxF = Math.max(1, S.dungeon || 1);
+  var f = (typeof S.dungeonSel === 'number' && S.dungeonSel >= 1) ? Math.round(S.dungeonSel) : maxF;
+  return Math.max(1, Math.min(maxF, f));
 }
 // ==================== РЕЖИМ ВЫЖИВАНИЯ ====================
 // Волны без конца: 1 враг на волнах 1–2, дальше 2, с волны 4 — до 3; каждая 5-я — босс-волна
 function makeEnemyE(floor, idx, bossWave){
-  var base = MONSTERS[Math.min(floor-1, MONSTERS.length-1)];
+  var base = MONSTERS[Math.min(floor-1, 5)];   // выживание — на прежней кривой (6 базовых монстров)
   var mult = 1 + (floor-1)*0.28 + idx*0.2;
   var hpMul = bossWave? mult*1.5 : mult;
   var atkMul = bossWave? mult*1.15 : mult;
@@ -4910,8 +4975,9 @@ function dfxDrawFloats(now){
 function openDungeon(){
   if (S.hero.hp < heroMaxHp()*0.5){ toast('Герой не готов — нужно хотя бы 50% здоровья'); return; }
   SND.setScene('battle');
-  D = { stage:1, stages:3, hero:{hp:S.hero.hp, skillCd:0, cds:{}, shieldTurns:0},
-        enemy: makeEnemy(S.dungeon, 1), base: MONSTERS[dungeonFloor()-1],
+  var fl = dungeonSelFloor();
+  D = { floor: fl, stage:1, stages:3, hero:{hp:S.hero.hp, skillCd:0, cds:{}, shieldTurns:0},
+        enemy: makeEnemy(fl, 1), base: MONSTERS[dungeonFloor()-1],
         atkMul: 1 + (S.buff.atk||0), dmgMul: 1 - (S.buff.def||0), rageMul:0, rageTurns:0 };
   ordersReset(D);
   if (S.buff.atk || S.buff.def){
@@ -4921,19 +4987,22 @@ function openDungeon(){
   document.getElementById('dungeon').style.display = 'flex';
   dfxReset(); dfxEnsureLoop();
   document.getElementById('dlog').innerHTML = '';
-  dlog('Герой входит в подземелье уровня ' + S.dungeon + '...');
+  dlog('Герой входит в подземелье уровня ' + fl + (fl < S.dungeon ? ' (фарм; вершина ' + S.dungeon + ')' : '') + '...');
   dlog('Враг: ' + D.enemy.n + ' (' + D.enemy.hp + ' HP)');
   renderD();
 }
 function makeEnemy(floor, stage){
-  var base = MONSTERS[dungeonFloor()-1];
-  var mult = 1 + (floor-dungeonFloor())*0.25 + (stage-1)*0.25;
-  var isBoss = (S.dungeon % 5 === 0);
+  var base = MONSTERS[monsterIdx(floor)];
+  var anchor = MONSTERS[5];                   // кривая силы для этажей > 6
+  var mult = 1 + Math.max(0, floor - 6)*0.25 + (stage-1)*0.25;
+  var isBoss = (floor % 5 === 0);
   // боссом считается только последний враг боссового этажа — остальные враги идут обычные
   var bossMul = (isBoss && stage === 3);
   var hpMul = bossMul? mult*1.6 : mult;
   var atkMul = bossMul? mult*1.15 : mult;
-  return { n: base.n + (bossMul? ' ⚠ БОСС' : (stage===3? ' — Вожак':'')), maxhp: Math.round(base.hp*hpMul), hp: Math.round(base.hp*hpMul), atk: Math.round(base.atk*atkMul), frozen:0 };
+  var bHp = floor <= 6 ? base.hp : anchor.hp * (base.kHp || 1);
+  var bAtk = floor <= 6 ? base.atk : anchor.atk * (base.kAtk || 1);
+  return { n: base.n + (bossMul? ' ⚠ БОСС' : (stage===3? ' — Вожак':'')), maxhp: Math.round(bHp*hpMul), hp: Math.round(bHp*hpMul), atk: Math.round(bAtk*atkMul), frozen:0 };
 }
 function heroCritChance(){ return 0.05 + 0.02*((S.hero.stats && S.hero.stats.crit)||0); }
 function heroCritMul(){ return 1.5 + 0.15*((S.hero.stats && S.hero.stats.critdmg)||0); }
@@ -5028,17 +5097,18 @@ function enemyDown(){
     var healPct = 0.25 + (comp && comp.heal? comp.heal : 0);
     S.hero.hp = Math.min(heroMaxHp(), S.hero.hp + Math.round(heroMaxHp()*healPct));
     D.hero.hp = S.hero.hp;
-    D.enemy = makeEnemy(S.dungeon, D.stage);
+    D.enemy = makeEnemy(D.floor, D.stage);
     ordersReset(D);
     dlog('Следующий враг: ' + D.enemy.n + ' (' + D.enemy.hp + ' HP)');
     renderD(); return;
   }
   // этаж пройден
-  var isBoss = (S.dungeon % 5 === 0);
+  var __fl = (D && D.floor) ? D.floor : S.dungeon;
+  var isBoss = (__fl % 5 === 0);
   var lm = lootMul(), bossMul = isBoss? 3 : 1;
-  var xp = (40 + S.dungeon*26) * (isBoss? 2 : 1);
-  var gold = Math.round((50 + S.dungeon*25)*lm*bossMul), food = Math.round((30 + S.dungeon*15)*lm*bossMul);
-  var gems = (1 + Math.floor(S.dungeon/3)) * (isBoss? 3 : 1);
+  var xp = (40 + __fl*26) * (isBoss? 2 : 1);
+  var gold = Math.round((50 + __fl*25)*lm*bossMul), food = Math.round((30 + __fl*15)*lm*bossMul);
+  var gems = (1 + Math.floor(__fl/3)) * (isBoss? 3 : 1);
   gain('gold', gold); gain('food', food); S.gems += gems;
   addXp(xp);
   var lootMsg = (isBoss? '⚠ БОСС повержен! ' : '') + 'Награда: ' + xp + ' опыта, ' + gold + RIC.gold + ', ' + food + RIC.food + ', +' + gems + ' 💎';
@@ -5048,13 +5118,13 @@ function enemyDown(){
   }
   if (Math.random()<0.6){ S.hero.potions++; lootMsg += ', 🧪 зелье'; }
   // 🛡 Щит города: 8 часов, шанс 5-10% (растёт с глубиной подземелья)
-  var shCh = Math.min(0.10, 0.05 + S.dungeon*0.01);
+  var shCh = Math.min(0.10, 0.05 + __fl*0.01);
   if (Math.random() < shCh){ S.shields.h8++; lootMsg += ', 🛡 Щит города (8 ч)'; }
   SND.fanfare();
   dlog('🏆 ' + lootMsg);
-  log('Подземелье ур.' + S.dungeon + ' пройдено! ' + lootMsg, 'lgold');
-  var __closedFloor = S.dungeon;
-  S.dungeon++;
+  log('Подземелье ур.' + __fl + ' пройдено! ' + lootMsg, 'lgold');
+  var __closedFloor = __fl;
+  if (__fl >= (S.dungeon || 1)){ S.dungeon = __fl + 1; S.dungeonSel = S.dungeon; }
   if (__closedFloor >= 50 && typeof heroGrant === 'function' && !heroOwned('paladin')){
     heroGrant('paladin', 'спасён из плена на 50-м этаже подземелья');
   }
@@ -5105,7 +5175,7 @@ function enemyTurn(){
   if (D.hero.hp<=0){
     SND.defeat();
     dlog('💀 Герой пал... Его отнесли в город целители.');
-    log('Герой потерпел поражение в подземелье ур.' + S.dungeon, 'lbad');
+    log('Герой потерпел поражение в подземелье ур.' + ((D && D.floor) || S.dungeon), 'lbad');
     S.hero.hp = Math.max(1, Math.round(heroMaxHp()*0.25));
     D = null;
     closeDungeon(); refreshUI(); save();
@@ -5278,7 +5348,7 @@ function dPotionInv(id){
 function renderD(){
   if (!D) return;
   dfxEnsureLoop();
-  document.getElementById('dtitle').textContent = D.endless? ('🔥 Выживание — волна ' + D.wave) : ('Подземелье ур.' + S.dungeon + ' — бой ' + D.stage + '/' + D.stages);
+  document.getElementById('dtitle').textContent = D.endless? ('🔥 Выживание — волна ' + D.wave) : ('Подземелье ур.' + ((D.floor) || S.dungeon) + ' — бой ' + D.stage + '/' + D.stages);
   document.getElementById('dheroname').textContent = 'Герой, ур.' + S.hero.lvl;
   document.getElementById('dhpally').style.width = Math.max(0,D.hero.hp/heroMaxHp()*100)+'%';
   document.getElementById('dhpallyt').textContent = D.hero.hp + ' / ' + heroMaxHp();
@@ -10509,7 +10579,10 @@ function hireMerc(t, n){
 function refreshArmy(){
   var body = document.getElementById('armybody');
   var btns = document.getElementById('armybtns');
-  body.innerHTML =        '⚔ Войско: ' + armyCount() + ' из ' + troopCap() + ' • Сила: <b style="color:#ffe9a8">' + armyPower() + '</b> • 🛡 Башни: +' + towersPower() + ' • ⚖ ' + repLabel().r + '<br><span class="cost">Следующая волна разбойников: сила ' + Math.round(raidPower()*(S.wave%5===0?1.6:1)) + (S.wave%5===0? ' (босс)' : '') + '</span>' + armyBreakHtml() + specRowHtml();
+  body.innerHTML =        '⚔ Войско: ' + armyCount() + ' из ' + troopCap() + ' • Сила: <b style="color:#ffe9a8">' + armyPower() + '</b> • 🛡 Башни: +' + towersPower() + ' • ⚖ ' + repLabel().r + '<br>' +
+    '<span class="cost"' + (S.res.food < armyUpkeepPerMin()*3 ? ' style="color:#ff8a6a"' : '') + '>🥖 Содержание: ' + armyUpkeepPerMin() + ' еды/мин' +
+      (armyUpkeepPerMin() > 0 ? ' (запас в казне на ' + Math.floor((S.res.food||0) / armyUpkeepPerMin()) + ' мин' + ((S.res.food||0) < armyUpkeepPerMin() ? ', нечем кормить — войско начинает разбегаться!' : '') + ')' : '') + '</span><br>' +
+    '<span class="cost">Следующая волна разбойников: сила ' + Math.round(raidPower()*(S.wave%5===0?1.6:1)) + (S.wave%5===0? ' (босс)' : '') + '</span>' + armyBreakHtml() + specRowHtml();
   btns.innerHTML = '';
   Object.keys(UNITS).forEach(function(u){
     var un = UNITS[u];
@@ -10589,10 +10662,10 @@ var HERO_CLASSES = {
             desc:'Живучий защитник: очень много здоровья и самая низкая входящая уязвимость, но слабый удар.' },
   warrior:{ name:'⚔ Воин',   hp:1.0,  def:0.85, atk:1.3,
             desc:'Баланс силы и стойкости: крепкий урон, средняя защита.' },
-  mage:   { name:'🔥 Маг',   hp:0.75, def:1.1,  atk:1.6,
-            desc:'Мощнейший урон и заклинания, но хрупкий — здоровье ниже среднего.' },
-  archer: { name:'🏹 Лучник', hp:0.9, def:0.9,  atk:1.25,
-            desc:'Дальний бой: меткие и частые удары, шанс крита.' },
+  mage:   { name:'🔥 Маг',   hp:0.92, def:0.98, atk:1.6,
+            desc:'Мощнейший урон и заклинания; магический барьер чуть гасит входящий урон, здоровье ниже среднего.' },
+  archer: { name:'🏹 Лучник', hp:1.03, def:0.84, atk:1.28,
+            desc:'Дальний бой: меткие и частые удары, шанс крита; в лёгком доспехе ловко уходит от удара.' },
   // ---- ОСОБЫЕ ГЕРОИ (не выбираются при старте, только добываются) ----
   paladin:    { name:'✨ Паладин',           hp:1.35, def:0.72, atk:1.1,  hidden:true, passive:{ army:0.06, heroAtk:0.05 },
                 desc:'Святая стойкость: много здоровья, +6% силы армии и +5% атаки героя.' },
@@ -10801,8 +10874,20 @@ function refreshHero(){
   renderExchangePanel(body);
   renderHeroesPanel(body);
   // главные действия героя — первыми
+  var selD = dungeonSelFloor();
+  var bsel = document.createElement('div'); bsel.style.cssText = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:2px 0';
+  var bprev = document.createElement('button'); bprev.className='small'; bprev.textContent = '◀ этаж';
+  bprev.disabled = selD <= 1;
+  bprev.onclick = function(){ S.dungeonSel = Math.max(1, dungeonSelFloor() - 1); refreshUI(); save(); };
+  var bnext = document.createElement('button'); bnext.className='small'; bnext.textContent = 'этаж ▶';
+  bnext.disabled = selD >= (S.dungeon || 1);
+  bnext.onclick = function(){ S.dungeonSel = Math.min(S.dungeon || 1, dungeonSelFloor() + 1); refreshUI(); save(); };
+  var binfo = document.createElement('span'); binfo.className = 'cost';
+  binfo.textContent = 'Этаж ' + selD + ' из ' + (S.dungeon || 1) + ' — пройденные этажи можно проходить заново для опыта и трофеев';
+  bsel.appendChild(bprev); bsel.appendChild(bnext); bsel.appendChild(binfo);
+  btns.appendChild(bsel);
   var b1 = document.createElement('button'); b1.className='gold';
-  b1.textContent = '🗡 В подземелье (ур. ' + S.dungeon + (S.dungeon%5===0? ', ⚠ БОСС' : '') + ')';
+  b1.textContent = '🗡 В подземелье (ур. ' + selD + (selD%5===0? ', ⚠ БОСС' : '') + ')';
   b1.onclick = openDungeon;
   btns.appendChild(b1);
   var be = document.createElement('button'); be.className='gold';
@@ -12363,7 +12448,7 @@ function wmRenderSide(){
       h += '<div style="color:#e8a8a8;margin-top:4px">🏆 Босс повержен! Возродится через ' + fmtMins(Math.ceil((bossSel.respawnAt || 0) / 60000) * 60000) + '</div>';
     } else {
       h += '<div class="rowb"><button class="gold" onclick="__wm.boss(\'' + bossSel.id + '\')">⚔ Ударить армией (сила ' + armyPower() + ')</button></div>';
-      h += '<div class="wm-legend" style="margin-top:6px">Один удар — одна атака всей армией (не больше 20% HP босса), босс огрызается: −6% силы армии. Участников уже: ' + (bossSel.contributors || 0) + '. Зовите альянс: чем больше ударов, тем быстрее падёт босс — уникальная награда достанется всем, кто по нему бил.</div>';
+      h += '<div class="wm-legend" style="margin-top:6px">Один удар — одна атака всей армией (не больше 15% HP босса), босс огрызается: −6% силы армии. Участников уже: ' + (bossSel.contributors || 0) + '. Зовите альянс: чем больше ударов, тем быстрее падёт босс — уникальная награда достанется всем, кто по нему бил.</div>';
     }
     h += '</div>';
   } else if (npcSel){
@@ -13964,6 +14049,7 @@ setInterval(function(){
   if (now >= S.nextEvent) fireEvent();
   tickCaravans();
   tickMarches();
+  armyUpkeepTick(dt);
   updateVillagers(dt);
   updateSmoke(dt);
   updatePaths();

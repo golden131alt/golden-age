@@ -202,13 +202,13 @@ const NPCS = [
   { id:'mercs',    name:'Лагерь наёмников',   x:30, y:16, def:3800,  walls:3000, unit:'landsknecht', count:8, cd:8*3600000,  tier:1,
     share:{ inf:50, mage:15, cav:35, treb:0 },
     desc:'Шатры вольных отрядов: тяжёлая конница и алебардщики, готовые драться за того, кто смелее.' },
-  { id:'warlock',  name:'Башня колдуна',      x:14, y:45, def:6400,  walls:5400, unit:'warlock',     count:6, cd:12*3600000, tier:2,
+  { id:'warlock',  name:'Башня колдуна',      x:14, y:45, def:7200,  walls:6000, unit:'warlock',     count:6, cd:12*3600000, tier:2,
     share:{ inf:25, mage:45, cav:15, treb:15 },
     desc:'Чёрная башня над оврагом: колдуны, град стрел и зачарованные баллисты.' },
-  { id:'undead',   name:'Курган нежити',      x:44, y:47, def:8600,  walls:7000, unit:'cataphract',  count:6, cd:12*3600000, tier:3,
+  { id:'undead',   name:'Курган нежити',      x:44, y:47, def:11000,  walls:9000, unit:'cataphract',  count:6, cd:12*3600000, tier:3,
     share:{ inf:45, mage:10, cav:40, treb:5 },
     desc:'Древний курган: костяная конница в ржавой броне и стена щитов, не знающая страха.' },
-  { id:'frost',    name:'Ледяная застава',    x:7,  y:30, def:12000, walls:9500, unit:'frost',       count:4, cd:16*3600000, tier:3,
+  { id:'frost',    name:'Ледяная застава',    x:7,  y:30, def:18000, walls:15000, unit:'frost',       count:4, cd:16*3600000, tier:3,
     share:{ inf:35, mage:20, cav:25, treb:20 },
     desc:'Застава на северном склоне: ледяные великаны, снежные засады и баллисты на стенах. Эндгейм-цель.' }
 ];
@@ -263,11 +263,11 @@ const ELITE = {
 // армии. Когда HP падает до нуля, награду получают ВСЕ, кто нанёс ему урон: уникальный
 // артефакт (один раз), 💎 и 💰. Босс возрождается через respawnMs.
 const BOSSES = [
-  { id:'dragon', name:'Пепельный дракон', icon:'🐉', x:30, y:7,  hp:24000, atk:180, respawnMs: 24*3600000, art:'bs_crown',   gems:40, gold:6000,  tier:1,
+  { id:'dragon', name:'Пепельный дракон', icon:'🐉', x:30, y:7,  hp:60000, atk:180, respawnMs: 24*3600000, art:'bs_crown', gems:60, gold:9000,  tier:1,
     desc:'Древний дракон, спаливший северные пашни. В одиночку его не одолеть — бейте всем миром и альянсом.' },
-  { id:'lich',   name:'Король-лич',       icon:'💀', x:5,  y:52, hp:32000, atk:210, respawnMs: 30*3600000, art:'bs_scepter', gems:50, gold:8000,  tier:2,
+  { id:'lich',   name:'Король-лич',       icon:'💀', x:5,  y:52, hp:80000, atk:210, respawnMs: 30*3600000, art:'bs_scepter', gems:80, gold:12000,  tier:2,
     desc:'Владыка мёртвых из затопленных склепов. Поднимает павших и глушит магию.' },
-  { id:'titan',  name:'Горный титан',     icon:'🗿', x:54, y:54, hp:42000, atk:240, respawnMs: 36*3600000, art:'bs_heart',   gems:60, gold:10000, tier:3,
+  { id:'titan',  name:'Горный титан',     icon:'🗿', x:54, y:54, hp:110000, atk:240, respawnMs: 36*3600000, art:'bs_heart',   gems:100, gold:16000, tier:3,
     desc:'Живая гора в броне из древних плит. Сокрушает стены одним ударом — свалить его можно только объединённым штурмом.' }
 ];
 let BOSS_STATE = {};
@@ -277,6 +277,7 @@ function bossNorm(b){
   const st = BOSS_STATE[b.id] || (BOSS_STATE[b.id] = {});
   if (typeof st.hp !== 'number' || st.hp > b.hp) st.hp = b.hp;
   if (!st.contributors || typeof st.contributors !== 'object') st.contributors = {};
+  if (!st.score || typeof st.score !== 'object') st.score = {};   // вклад по вложенной силе (без ничьих от среза 15%)
   return st;
 }
 const BOSS_HIT_CD = process.env.GA_TEST ? 1000 : 45000;
@@ -388,12 +389,22 @@ function specDefVs(units, enemyShare){
 let NPC_STATE = {};
 try { NPC_STATE = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'npcs.json'), 'utf8')) || {}; } catch(e){ NPC_STATE = {}; }
 function saveNpcState(){ try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(path.join(DATA_DIR, 'npcs.json'), JSON.stringify(NPC_STATE)); } catch(e){} }
-function npcInfo(n){
+// Эндгейм-крепости растут вместе с армией игрока: чем сильнее его войско,
+// тем крепче защитники (×1 … ×2.6 при 110 000+ силы). Так «эндгейм» не становится
+// прогулкой, когда армия разрастается.
+function npcScale(pl){ return 1 + Math.min(1.0, Math.max(0, (pl && pl.armyPower) || 0) / 120000); }
+// Гарнизон крепости растёт вместе с армией игрока: базовые HP/атака + доля от его силы.
+// Подобрано по прогону осады (герой ~уровня армии, 20 требушетов): tier1 требует
+// ~5–14% силы армии, tier2 ~13–33%, tier3 ~50–100% (Застава — только «всем войском»).
+const NPC_GAR_HP_K  = { 1: 1.8, 2: 2.6, 3: 3.4 };
+const NPC_GAR_ATK_K = { 1: 0.0008, 2: 0.0011, 3: 0.0016 };
+function npcInfo(n, pl){
   const st = NPC_STATE[n.id] || {};
+  const sc = pl ? npcScale(pl) : 1;
   const cdEff = process.env.GA_TEST ? 3000 : (n.cd || 6*3600000);   // на стенде крепости восстанавливаются быстро
   const readyAt = (st.clearedAt || 0) + cdEff;
   const el = eliteOfNpc(n.id);
-  return { id:n.id, name:n.name, x:n.x, y:n.y, def:n.def, walls:n.walls, unit:n.unit, count:n.count, desc:n.desc, tier:n.tier || 1,
+  return { id:n.id, name:n.name, x:n.x, y:n.y, def:Math.round(n.def*sc), walls:Math.round(n.walls*sc), unit:n.unit, count:n.count, desc:n.desc, tier:n.tier || 1,
            share:n.share || { inf:50, mage:20, cav:30, treb:0 },
            elite: el ? { id: el.id, name: el.name, icon: el.icon, chance: el.chance, maxLvl: ELITE_MAX_LVL, upgradeChance: ELITE_UPGRADE_CHANCE } : null,
            ready: Date.now() >= readyAt, nextAt: Math.max(0, readyAt - Date.now()) };
@@ -1932,7 +1943,7 @@ const server = http.createServer(async (req, res) => {
         count: r.members.length, max: RAID_MAX, end: r.end }));
       const me = viewer ? { x: viewer.x, y: viewer.y, alliance: viewer.alliance || null, moveAt: viewer.moveAt || 0, moveCd: MOVE_CD } : null;
       const payload = { cities: arr, raids: raidArr, world: { size: WORLD_SIZE, secPerCell: MARCH_SEC_PER_CELL, perkMax: ALLY_PERK_MAX }, me: me,
-        npcs: NPCS.filter(n => inView(n.x, n.y)).map(npcInfo), spec: SPEC_UNITS, merc: MERC_UNITS, bosses: BOSSES.filter(b => inView(b.x, b.y)).map(bossInfo) };
+        npcs: NPCS.filter(n => inView(n.x, n.y)).map(n => npcInfo(n, viewer)), spec: SPEC_UNITS, merc: MERC_UNITS, bosses: BOSSES.filter(b => inView(b.x, b.y)).map(bossInfo) };
       // кэш ответа на 2.5 с (ключ — зритель + вьюпорт): одинаковый ответ не пересжимается каждый раз
       return sendCached(res, 200, 'map|' + qc + '|' + (viewer ? 'v' : '-') + '|' + (hasView ? (vx0 + ',' + vy0 + ',' + vx1 + ',' + vy1) : 'all'), payload, 2500);
     }
@@ -2600,16 +2611,19 @@ const server = http.createServer(async (req, res) => {
       const now = Date.now();
       if (st.hp <= 0){
         if ((st.respawnAt || 0) > now) return send(res, 400, { error: 'Босс повержен! Возродится через ' + Math.ceil((st.respawnAt - now) / 60000) + ' мин' });
-        st.hp = boss.hp; st.contributors = {}; st.respawnAt = 0;
+        st.hp = boss.hp; st.contributors = {}; st.score = {}; st.respawnAt = 0;
       }
       const sinceHit = now - (pl.bossHitAt || 0);
       if (sinceHit < BOSS_HIT_CD) return send(res, 429, { error: 'Армия переводит дух — следующий удар через ' + Math.max(1, Math.ceil((BOSS_HIT_CD - sinceHit) / 1000)) + ' с' });
       const power = clampInt(pl.armyPower, 0, 1e9);
       if (power < 500) return send(res, 400, { error: 'Армия слишком слаба для удара по боссу (нужно от 500 силы)' });
       const raw = Math.round(power * (0.9 + Math.random() * 0.2));
-      const dmg = Math.max(1, Math.min(raw, Math.round(boss.hp * 0.2), st.hp));
+      const dmg = Math.max(1, Math.min(raw, Math.round(boss.hp * 0.15), st.hp));
       st.hp = Math.max(0, st.hp - dmg);
       st.contributors[k] = (st.contributors[k] || 0) + dmg;
+      // «кто больше вложил» считаем по вложенной силе, а не по срезанному урону:
+      // иначе при упоре в срез 15% все удары равны и лучший определялся бы случайно
+      st.score[k] = (st.score[k] || 0) + raw;
       pl.bossHitAt = now;
       pl.bossDmg = (pl.bossDmg || 0) + dmg;
       pl.armyPower = Math.max(0, Math.round(power * 0.94));   // босс огрызается: −6% силы армии
@@ -2630,7 +2644,7 @@ const server = http.createServer(async (req, res) => {
         }
         // секретный герой: тот, кто нанёс боссу больше всех урона, получает +1; на 5-й раз — «Драконорождённый»
         let topK = null, topD = 0;
-        for (const ck of winners){ if ((st.contributors[ck] || 0) > topD){ topD = st.contributors[ck] || 0; topK = ck; } }
+        for (const ck of winners){ const sc = (st.score && st.score[ck]) || 0; if (sc > topD){ topD = sc; topK = ck; } }
         const topP = topK ? players[topK] : null;
         if (topP){
           heroNorm(topP);
@@ -2642,9 +2656,10 @@ const server = http.createServer(async (req, res) => {
         }
         const artName = (ELITE[boss.art] || {}).name || '';
         pushChat('', '🏆 ' + boss.icon + ' ' + boss.name + ' повержен! Победителей: ' + winners.length + ' — каждому «' + artName + '», ' + boss.gems + ' 💎 и ' + boss.gold + ' 💰', true);
-        if (topP) pushChat('', '🎯 Больше всех урона по ' + boss.name + ' нанёс «' + topP.city + '» (' + topD + ') — счётчик добиваний: ' + (topP.bossTop || 0) + '/5', false);
+        if (topP) pushChat('', '🎯 Больше всех вложил в победу над ' + boss.name + ': «' + topP.city + '» (вклад ' + topD + ') — счётчик добиваний: ' + (topP.bossTop || 0) + '/5', false);
         st.respawnAt = now + boss.respawnMs;
         st.contributors = {};
+        st.score = {};
       }
       saveBossState();
       savePlayers();
@@ -2675,12 +2690,17 @@ const server = http.createServer(async (req, res) => {
       const atkMul = counterMul(attP, share);
       const specMul = specVsMul(pl.units, share, null);
       const specDefMul = specDefVs(pl.units, share);
-      const wallLvl = 4 + Math.round(n.walls / 700);
-      const garHp = Math.round(n.def * 0.9);
-      const garAtk = Math.round(16 + n.def / 130);
-      return send(res, 200, { ok: true, npc: inf,
-        siege: { wallMax: n.walls, wall: wallLvl, garHp: garHp, garAtk: garAtk, apStart: 0 },
-        def: n.def, loot: { gold: Math.round(n.def * 6), food: Math.round(n.def * 4) },
+      // Крепость растёт вместе с армией игрока (×1 … ×2.6): эндгейм остаётся вызовом
+      const sc = npcScale(pl);
+      const defEff = Math.round(n.def * sc), wallsEff = Math.round(n.walls * sc);
+      const wallLvl = 4 + Math.round(wallsEff / 700);
+      const tTier = Math.max(1, Math.min(3, n.tier || 1));
+      const myPower = Math.max(0, pl.armyPower || 0);
+      const garHp = Math.round(defEff * 0.9 + myPower * (NPC_GAR_HP_K[tTier] || 1.8));
+      const garAtk = Math.round(16 + defEff / 130 + myPower * (NPC_GAR_ATK_K[tTier] || 0.0008));
+      return send(res, 200, { ok: true, npc: Object.assign({}, inf, { def: defEff, walls: wallsEff }),
+        siege: { wallMax: wallsEff, wall: wallLvl, garHp: garHp, garAtk: garAtk, apStart: 0 },
+        def: defEff, scale: Math.round(sc * 100), loot: { gold: Math.round(defEff * 6), food: Math.round(defEff * 4) },
         share: share, atkMul: round2(atkMul), specMul: round2(specMul), defMul: round2(counterMul(share, attP)), specDefMul: round2(specDefMul),
         mySpec: pl.units });
     }
