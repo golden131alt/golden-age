@@ -2014,6 +2014,7 @@ function netSyncBody(){
     wave: S.wave||0, rep: S.rep||0, endlessBest: S.endlessBest||0, dukats: S.dukats||0, gems: S.gems||0,
     faction: S.faction || null, comp: S.activeComp || null, armyP: armyComp(),
     army: { inf: S.army.inf||0, mage: S.army.mage||0, cav: S.army.cav||0, treb: S.army.treb||0 }, armyRank: S.unitLvl || {},
+    hero: { cls: S.hero.cls||null, lvl: S.hero.lvl||1, xp: S.hero.xp||0, sp: S.hero.sp||0, legacy: S.hero.legacy||0, artifacts: S.hero.artifacts||0, potions: S.hero.potions||0, stats: S.hero.stats||{}, tal: S.hero.tal||{} },
     talProd: talProdAll(), talBuild: talBuild(),
     armyPower: armyPower(), wall: wallLevel(), buildSlots: buildSlots(), gold: S.res.gold||0, food: S.res.food||0,
     shieldUntil: S.shieldUntil||0, alliance: S.alliance||null,

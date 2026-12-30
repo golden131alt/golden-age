@@ -567,6 +567,58 @@ function armyCapOf(pl){
   return 5 + townSumOf(pl, 'house') * 5 + townSumOf(pl, 'barracks') * 6 + 20;
 }
 function unitPowSrv(k, rank){ return Math.round(UNIT_SRV[k].power * (1 + 0.12 * (Math.max(1, rank) - 1))); }
+
+// ---------- ГЕРОЙ: серверная модель и формулы (зеркало клиентских rules.gd/hero.gd) ----------
+const HERO_CLASSES_SRV = {
+  tank: { hp: 1.60, atk: 0.75 }, warrior: { hp: 1.00, atk: 1.30 }, mage: { hp: 0.92, atk: 1.60 },
+  archer: { hp: 1.03, atk: 1.28 }, paladin: { hp: 1.35, atk: 1.10 }, ranger: { hp: 0.95, atk: 1.25 },
+  necromancer: { hp: 0.80, atk: 1.55 }, dragonborn: { hp: 1.20, atk: 1.45 }
+};
+const HERO_TALENTS = ['wood','stone','food','gold','army','build','ram','tower','cap','loot'];
+const HERO_MAX_LVL = 100, HERO_LEGACY_MAX = 100, HERO_TALENT_MAX = 10, HERO_ART_MAX = 40, HERO_POT_MAX = 50;
+function heroXpNeed(lvl){ return 55 + lvl * 45; }
+function heroBaseHp(lvl){ return 100 + 20 * (lvl - 1); }
+function heroBaseAtk(lvl){ return 14 + 4 * (lvl - 1); }
+function heroInit(pl){
+  if (!pl.hero || typeof pl.hero !== 'object') pl.hero = {};
+  const h = pl.hero;
+  h.lvl = clampInt(h.lvl || 1, 1, HERO_MAX_LVL);
+  h.xp = clampInt(h.xp, 0, 1e6);
+  h.cls = (typeof h.cls === 'string' && HERO_CLASSES_SRV[h.cls]) ? h.cls : null;
+  h.sp = clampInt(h.sp, 0, h.lvl);
+  h.legacy = clampInt(h.legacy, 0, Math.max(0, Math.min(HERO_LEGACY_MAX, h.lvl - 99)));
+  h.artifacts = clampInt(h.artifacts, 0, HERO_ART_MAX);
+  h.potions = clampInt(h.potions, 0, HERO_POT_MAX);
+  if (!h.stats || typeof h.stats !== 'object') h.stats = {};
+  for (const k of ['hp', 'atk', 'def', 'crit', 'critdmg']) h.stats[k] = clampInt(h.stats[k], 0, 100);
+  let spSum = 0;
+  for (const k of ['hp', 'atk', 'def', 'crit', 'critdmg']) spSum += h.stats[k];
+  if (spSum > 2 * h.lvl) {   // очков характеристик не больше, чем даёт уровень
+    for (const k of ['hp', 'atk', 'def', 'crit', 'critdmg']) h.stats[k] = Math.min(h.stats[k], 2 * h.lvl);
+  }
+  if (!h.tal || typeof h.tal !== 'object') h.tal = {};
+  const tal = {};
+  let talSum = 0;
+  for (const id of HERO_TALENTS) { tal[id] = clampInt(h.tal[id], 0, HERO_TALENT_MAX); talSum += tal[id]; }
+  if (talSum > 2 * h.lvl) {   // талантов не больше, чем даёт уровень
+    for (const id of HERO_TALENTS) tal[id] = Math.min(tal[id], 2 * h.lvl);
+  }
+  h.tal = tal;
+  if (!h.equip || typeof h.equip !== 'object') h.equip = {};
+  for (const slot of ['weapon','armor','amulet','ring','helm','boots','shield','cloak']) {
+    const v = h.equip[slot];
+    h.equip[slot] = (typeof v === 'string' && v) ? v.slice(0, 24) : null;
+  }
+  return h;
+}
+// Статы героя: база уровня + наследие + очки характеристик + множители класса
+function heroStatsOf(pl){
+  const h = heroInit(pl);
+  const c = HERO_CLASSES_SRV[h.cls || 'warrior'];
+  const maxhp = Math.round((heroBaseHp(h.lvl) + h.legacy * 25) * c.hp * (1 + 0.06 * h.stats.hp));
+  const atk = Math.round((heroBaseAtk(h.lvl) + h.lvl * 3 + h.legacy * 3) * c.atk * (1 + 0.06 * h.stats.atk));
+  return { maxhp: maxhp, atk: atk };
+}
 const UNIT_COST_SRV = {
   inf: { gold: 10, food: 5 }, mage: { gold: 40, food: 15 },
   cav: { gold: 45, food: 18 }, treb: { gold: 50, wood: 60, stone: 60 }
@@ -1442,6 +1494,36 @@ const server = http.createServer(async (req, res) => {
         const upEnd = clampInt(b.endlessBest, 0, 100000) - (pl.endlessBest || 0);
         if (upEnd > 0 && budgetOk(pl, 'endless', upEnd, 2000, 3600000)) pl.endlessBest = (pl.endlessBest || 0) + upEnd;
       }
+      // Герой: сервер хранит состояние (уровень/опыт/класс/очки/таланты/снаряжение)
+      // и сам считает статы. Присланное клиентом нормализуем по потолкам.
+      if (b.hero && typeof b.hero === 'object'){
+        const h = heroInit(pl);
+        if (typeof b.hero.cls === 'string' && HERO_CLASSES_SRV[b.hero.cls]) h.cls = b.hero.cls;
+        // уровень героя не обгоняет бюджетный прогресс pl.heroLvl (5/час, первый sync — по факту)
+        const maxHLvl = Math.min(HERO_MAX_LVL, pl.heroLvl || 1);
+        h.lvl = Math.min(clampInt(b.hero.lvl, 1, HERO_MAX_LVL), maxHLvl);
+        h.xp = clampInt(b.hero.xp, 0, Math.max(0, heroXpNeed(h.lvl) - 1));
+        h.sp = clampInt(b.hero.sp, 0, h.lvl);
+        h.legacy = clampInt(b.hero.legacy, 0, Math.max(0, Math.min(HERO_LEGACY_MAX, h.lvl - 99)));
+        h.artifacts = clampInt(b.hero.artifacts, 0, Math.min(HERO_ART_MAX, h.lvl));
+        h.potions = clampInt(b.hero.potions, 0, HERO_POT_MAX);
+        if (b.hero.stats && typeof b.hero.stats === 'object')
+          for (const k of ['hp', 'atk', 'def', 'crit', 'critdmg']) h.stats[k] = clampInt(b.hero.stats[k], 0, 100);
+        if (b.hero.tal && typeof b.hero.tal === 'object')
+          for (const id of HERO_TALENTS) h.tal[id] = clampInt(b.hero.tal[id], 0, HERO_TALENT_MAX);
+        if (b.hero.equip && typeof b.hero.equip === 'object')
+          for (const slot of ['weapon','armor','amulet','ring','helm','boots','shield','cloak']){
+            const v = b.hero.equip[slot];
+            h.equip[slot] = (typeof v === 'string' && v) ? v.slice(0, 24) : null;
+          }
+        heroInit(pl);
+      }
+      // даже если клиент не прислал героя — уровень не обгоняет бюджетный pl.heroLvl
+      {
+        const h2 = heroInit(pl);
+        const capLvl = Math.min(HERO_MAX_LVL, pl.heroLvl || 1);
+        if (h2.lvl > capLvl) h2.lvl = capLvl;
+      }
       // репутация может уходить и в минус (набеги, события) и возвращаться вверх
       pl.rep = clampInt(b.rep, -100, 100);
       // фракция и активный спутник — для зеркальной добычи (cityRate)
@@ -1622,7 +1704,9 @@ const server = http.createServer(async (req, res) => {
         reinfOut: pl.reinfOut || null,
         lootIn: pl.lootIn || null,
         city: cityView(pl),
-        saved: { gold: pl.gold || 0, food: pl.food || 0, ducats: pl.ducats || 0, gems: pl.gems || 0, heroLvl: pl.heroLvl || 1, dungeon: pl.dungeon || 1, wave: pl.wave || 0, rep: pl.rep || 0, endlessBest: pl.endlessBest || 0, wall: pl.wall || 0, shieldUntil: pl.shieldUntil || 0, alliance: pl.alliance || null, armyPower: pl.armyPower || 0 },
+        saved: { gold: pl.gold || 0, food: pl.food || 0, ducats: pl.ducats || 0, gems: pl.gems || 0, heroLvl: pl.heroLvl || 1, dungeon: pl.dungeon || 1, wave: pl.wave || 0, rep: pl.rep || 0, endlessBest: pl.endlessBest || 0, wall: pl.wall || 0, shieldUntil: pl.shieldUntil || 0, alliance: pl.alliance || null, armyPower: pl.armyPower || 0,
+          hero: (heroInit(pl), { lvl: pl.hero.lvl, xp: pl.hero.xp, cls: pl.hero.cls, sp: pl.hero.sp, legacy: pl.hero.legacy,
+            atk: heroStatsOf(pl).atk, maxhp: heroStatsOf(pl).maxhp }) },
         ally: pl.alliance ? { name: pl.alliance, perks: allyPerksOf(pl.alliance), perkProg: allyProgressOf(pl.alliance), leader: (alliances[keyOf(pl.alliance)] || {}).leader || null, open: !!(alliances[keyOf(pl.alliance)] || {}).open } : null,
         units: (npcUnitsNorm(pl), bpNorm(pl), eliteNorm(pl), pl.units), merchant: !!pl.merchant, npcWins: pl.npcWins || 0,
         elite: pl.elite, eliteLvl: (eliteNorm(pl), pl.eliteLvl),
@@ -1772,6 +1856,42 @@ const server = http.createServer(async (req, res) => {
     }
 
     // ---------- глобальная карта и PvP ----------
+    // ---------- опыт героя: уровни/очки считает сервер ----------
+    if (p === '/api/hero/xp' && req.method === 'POST'){
+      const b = await body(req);
+      const name = validName(b.city);
+      if (!name) return send(res, 400, { error: 'Не указан город' });
+      const k = keyOf(name), pl = players[k];
+      if (!pl) return send(res, 404, { error: 'Город не найден' });
+      if (pl.banned) return send(res, 403, { error: 'Город забанен' });
+      if (!ownerGuard(res, req, pl)) return;
+      if (!rateLimit(req, 'heroxp:' + k, 60, 10000)) return send(res, 429, { error: 'Слишком часто' });
+      const add = clampInt(b.xp, 0, 5000);
+      if (add <= 0) return send(res, 400, { error: 'Некорректный опыт' });
+      if (!budgetOk(pl, 'heroxp', add, 6000, 3600000))
+        return send(res, 429, { error: 'Часовой лимит опыта исчерпан — попробуйте позже' });
+      const h = heroInit(pl);
+      h.xp += add;
+      let ups = 0;
+      while (h.lvl < HERO_MAX_LVL && h.xp >= heroXpNeed(h.lvl)){
+        h.xp -= heroXpNeed(h.lvl); h.lvl += 1; h.sp += 1; ups += 1;
+      }
+      if (h.lvl >= HERO_MAX_LVL){
+        const need = heroXpNeed(HERO_MAX_LVL);
+        const lg = Math.floor(h.xp / need);
+        if (lg > 0){
+          h.legacy = Math.min(HERO_LEGACY_MAX, (h.legacy || 0) + lg);
+          h.xp -= lg * need;
+        }
+      }
+      heroInit(pl);
+      pl.heroLvl = Math.max(pl.heroLvl || 1, h.lvl);
+      savePlayers();
+      const st = heroStatsOf(pl);
+      return send(res, 200, { ok: true, lvl: h.lvl, xp: h.xp, sp: h.sp, legacy: h.legacy,
+        levelUps: ups, need: heroXpNeed(Math.min(h.lvl, HERO_MAX_LVL)), atk: st.atk, maxhp: st.maxhp });
+    }
+
     // ---------- найм и грейд войск: проверяет и списывает сервер ----------
     if (p === '/api/army/hire' && req.method === 'POST'){
       const b = await body(req);
