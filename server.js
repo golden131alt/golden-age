@@ -2068,6 +2068,27 @@ const server = http.createServer(async (req, res) => {
           pl.gems = (FIRST_SYNC && wantGems <= 5000) || budgetOk(pl, 'gems', incG, 60, 3600000) ? wantGems : prevGems;
         } else pl.gems = wantGems;
       }
+      // Админские выдачи (панель админа): пока клиент не получил новое значение в saved,
+      // его sync с меньшим числом не затирает выданное (дукаты/кристаллы/сила армии/золото/еда).
+      if (pl.adminKeep && typeof pl.adminKeep === 'object'){
+        const K = pl.adminKeep;
+        if (K.ducats > 0){ if ((pl.ducats || 0) >= K.ducats) delete K.ducats; else pl.ducats = K.ducats; }
+        if (K.gems > 0){ if ((pl.gems || 0) >= K.gems) delete K.gems; else pl.gems = K.gems; }
+        if (K.armyPower > 0){ if ((pl.armyPower || 0) >= K.armyPower) delete K.armyPower; else pl.armyPower = Math.min(K.armyPower, 1e9); }
+        if (K.gold > 0 || K.food > 0){
+          const tK = cityInit(pl);
+          if (K.gold > 0){
+            if ((tK.res.gold || 0) >= K.gold) delete K.gold;
+            else tK.res.gold = Math.min(cityCap(tK, 'gold', pl), K.gold);
+            pl.gold = Math.floor(tK.res.gold || 0);
+          }
+          if (K.food > 0){
+            if ((tK.res.food || 0) >= K.food) delete K.food;
+            else tK.res.food = Math.min(cityCap(tK, 'food', pl), K.food);
+            pl.food = Math.floor(tK.res.food || 0);
+          }
+        }
+      }
       pl.updated = Date.now();
       players[k] = pl;
       savePlayers();
@@ -3678,7 +3699,8 @@ const server = http.createServer(async (req, res) => {
       const k = keyOf(b.city || '');
       if (!players[k]) return send(res, 404, { error: 'Город не найден' });
       const patch = b.patch || {};
-      ['heroLvl','dungeon','wave','rep','endlessBest','ducats','armyPower','wall','gold','food'].forEach(f => {
+      if (!players[k].adminKeep || typeof players[k].adminKeep !== 'object') players[k].adminKeep = {};
+      ['heroLvl','dungeon','wave','rep','endlessBest','ducats','armyPower','wall','gold','food','gems'].forEach(f => {
         if (patch[f] === undefined) return;
         const v = patch[f];
         // строка с +/− — прибавить/убавить; число — установить
@@ -3686,6 +3708,17 @@ const server = http.createServer(async (req, res) => {
           players[k][f] = Math.max(0, (players[k][f] || 0) + parseInt(v, 10) || 0);
         else
           players[k][f] = clampInt(v, 0, 1e9);
+        // «пол» админской выдачи: клиентский sync с меньшим значением не должен её стирать,
+        // пока клиент не получил новое значение в saved (потом пол снимается)
+        players[k].adminKeep[f] = players[k][f];
+        // золото/еда живут в казне города — пополняем и её
+        if (f === 'gold' || f === 'food'){
+          const tA = cityInit(players[k]);
+          tA.res[f] = Math.min(cityCap(tA, f, players[k]), Math.max(tA.res[f] || 0, players[k][f]));
+          players[k][f] = Math.floor(tA.res[f] || 0);
+          players[k].adminKeep[f] = players[k][f];
+        }
+        if (f === 'ducats') players[k].adminKeep[f] = players[k][f] + 0;
       });
       savePlayers();
       return send(res, 200, { ok: true, city: players[k].city,
