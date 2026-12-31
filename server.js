@@ -46,6 +46,17 @@ const ADMIN_PASS = process.env.GA_ADMIN_PASS;
 if (!ADMIN_PASS) console.log('⚠ Админ-пароль не задан: GA_ADMIN_PASS=пароль node server.js — админ-API недоступно');
 
 const DATA_DIR = path.join(__dirname, 'data');
+// ---------- обновление приложений (APK/EXE): data/updates/version.json + файлы ----------
+function loadAppUpdate(){
+  try {
+    const f = path.join(DATA_DIR, 'updates', 'version.json');
+    if (fs.existsSync(f)){
+      const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+      if (j && j.version) return j;
+    }
+  } catch(e){}
+  return { version: '1.0.0', android: null, windows: null };
+}
 // версия клиентского файла game.html (md5) — для автообновления клиентов.
 // Пересчитывается лениво (кэш 3 с): если перезалить game.html без перезапуска, версия всё равно обновится.
 let CLIENT_CACHE = { v: 'none', t: 0 };
@@ -3495,6 +3506,35 @@ const server = http.createServer(async (req, res) => {
     }
 
     // ---------- NPC-крепости: штурм, награда, торговец, наёмники ----------
+    // ---------- обновление приложения: версия и раздача файла (APK/EXE) ----------
+    if (req.method === 'GET' && p === '/api/app/version'){
+      const up = loadAppUpdate();
+      const base = (req.headers['x-forwarded-proto'] || 'http') + '://' + (req.headers.host || 'localhost');
+      const out = { version: up.version || '1.0.0', android: null, windows: null };
+      for (const plat of ['android', 'windows']){
+        const inf = up[plat];
+        if (inf && inf.file){
+          const fp = path.join(DATA_DIR, 'updates', inf.file);
+          out[plat] = { version: inf.version || up.version, file: inf.file, size: inf.size || 0,
+            exists: fs.existsSync(fp), url: base + '/api/app/download/' + plat };
+        }
+      }
+      return send(res, 200, out);
+    }
+    if (req.method === 'GET' && p.indexOf('/api/app/download/') === 0){
+      const plat = p.slice('/api/app/download/'.length).replace(/[^a-z]/g, '');
+      const up = loadAppUpdate();
+      const inf = up[plat];
+      if (!inf || !inf.file) return send(res, 404, { error: 'Нет файла обновления для ' + plat });
+      const fp = path.join(DATA_DIR, 'updates', inf.file);
+      if (!fs.existsSync(fp)) return send(res, 404, { error: 'Файл обновления не загружен на сервер' });
+      const st = fs.statSync(fp);
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': st.size,
+        'Content-Disposition': 'attachment; filename="' + inf.file.replace(/[^\w.\-]/g, '_') + '"' });
+      fs.createReadStream(fp).pipe(res);
+      return;
+    }
+
     if (req.method === 'GET' && p === '/api/npc/list'){
       return send(res, 200, { npcs: NPCS.map(npcInfo), spec: SPEC_UNITS, merc: MERC_UNITS });
     }
