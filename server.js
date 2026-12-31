@@ -45,7 +45,13 @@ const PORT = parseInt(process.argv[2] || process.env.PORT || '8087', 10);
 const ADMIN_PASS = process.env.GA_ADMIN_PASS;
 if (!ADMIN_PASS) console.log('⚠ Админ-пароль не задан: GA_ADMIN_PASS=пароль node server.js — админ-API недоступно');
 
-const DATA_DIR = path.join(__dirname, 'data');
+// Папка данных (постоянное хранилище): GA_DATA_DIR, иначе /data если он есть (Amvera и др. PaaS),
+// иначе data/ рядом с server.js (локально/VPS/Render).
+const DATA_DIR = (() => {
+  if (process.env.GA_DATA_DIR) return path.resolve(process.env.GA_DATA_DIR);
+  try { if (fs.existsSync('/data') && fs.statSync('/data').isDirectory()) return '/data'; } catch(e){}
+  return path.join(__dirname, 'data');
+})();
 // ---------- обновление приложений (APK/EXE): data/updates/version.json + файлы ----------
 function loadAppUpdate(){
   try {
@@ -113,6 +119,34 @@ function ykRequest(method, urlPath, bodyObj, idempKey){
     rq.end();
   });
 }
+// Обработка уведомления ЮKassa в фоне (вебхук отвечает 200 сразу, чтобы ЮKassa не считала адрес недоступным).
+async function processYkWebhook(pid){
+  if (donateDone[pid]) return 'dup';
+  // Телу вебхука не доверяем: перепроверяем платёж через API своими ключами
+  const chk = await ykRequest('GET', '/payments/' + encodeURIComponent(pid), null, null);
+  if (chk.status !== 200 || !chk.json || chk.json.status !== 'succeeded' || !chk.json.paid){
+    if (chk.status === 0) console.log('⚠ yk-webhook: не удалось проверить платёж ' + pid + ' (сеть/таймаут) — подхватит sync');
+    return 'not_paid';
+  }
+  const md = chk.json.metadata || {};
+  const pack = PACKS[md.pack];
+  const cname = String(md.city || '');
+  if (!pack || !cname) return 'no_meta';
+  const amt = parseFloat((chk.json.amount && chk.json.amount.value) || '0');
+  if (Math.abs(amt - pack.price) > 0.01){ console.log('⚠ yk-webhook: сумма не совпала у ' + pid + ': ' + amt); return 'amount'; }
+  if (donateDone[pid]) return 'dup';
+  const k = keyOf(cname);
+  if (!players[k]) players[k] = emptyPlayer(cname);
+  players[k].ducats = (players[k].ducats || 0) + pack.ducats;
+  savePlayers();
+  donateDone[pid] = { city: players[k].city, pack: md.pack, ducats: pack.ducats, ts: Date.now() };
+  delete donatePending[pid];
+  saveDonate();
+  pushChat(players[k].city, '💎 «' + players[k].city + '» пополнил запас дукатов: +' + pack.ducats, true, null);
+  console.log('💎 ЮKassa: платёж ' + pid + ' — «' + players[k].city + '» +' + pack.ducats + ' дукатов');
+  return 'ok';
+}
+
 // Страховка от пропавшего вебхука: при sync проверяем необработанные платежи через API ЮKassa.
 // Проверка каждого платежа не чаще 1 раза в 3 с; идемпотентность — через donate_done.
 async function settleDonatePending(){
@@ -121,6 +155,7 @@ async function settleDonatePending(){
   let changed = false;
   for (const pid in donatePending){
     const p = donatePending[pid];
+    if (donateDone[pid]){ delete donatePending[pid]; changed = true; continue; }
     if (now - (p.lastCheck || 0) < 3000) continue;
     p.lastCheck = now; changed = true;
     const chk = await ykRequest('GET', '/payments/' + encodeURIComponent(pid), null, null);
@@ -130,6 +165,7 @@ async function settleDonatePending(){
     if (!pack) continue;
     const amt = parseFloat((chk.json.amount && chk.json.amount.value) || '0');
     if (Math.abs(amt - pack.price) > 0.01) continue;
+    if (donateDone[pid]) continue;
     const pk = keyOf(p.city);
     if (!players[pk]) players[pk] = emptyPlayer(p.city);
     players[pk].ducats = (players[pk].ducats || 0) + pack.ducats;
@@ -2213,32 +2249,25 @@ const server = http.createServer(async (req, res) => {
       if (!cUrl) return send(res, 502, { error: 'Платёжный сервис не вернул ссылку на оплату' });
       return send(res, 200, { ok: true, url: cUrl });
     }
+    // ---------- уведомления ЮKassa ----------
+    // Проверка адреса (браузер/ЮKassa) — отвечаем 200 даже без ключей.
+    if ((req.method === 'GET' || req.method === 'HEAD') && (p === '/api/yk-webhook' || p === '/api/yk-health')){
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(req.method === 'HEAD' ? '' : 'ok');
+    }
     if (req.method === 'POST' && p === '/api/yk-webhook'){
-      if (!YK_ON) return send(res, 503, { error: 'Оплата по API не настроена' });
-      const b = await body(req);
-      if (b.event !== 'payment.succeeded' || !b.object || !b.object.id) return send(res, 200, { ok: true });
-      const pid = String(b.object.id);
-      if (donateDone[pid]) return send(res, 200, { ok: true, note: 'уже обработано' });
-      // Телу вебхука не доверяем: перепроверяем платёж через API своими ключами
-      const chk = await ykRequest('GET', '/payments/' + encodeURIComponent(pid), null, null);
-      if (chk.status === 0) return send(res, 500, { error: 'Проверка платежа не удалась' }); // ЮKassa повторит доставку
-      if (chk.status !== 200 || !chk.json || chk.json.status !== 'succeeded' || !chk.json.paid)
-        return send(res, 200, { ok: true, note: 'платёж не подтверждён API' });
-      const md = chk.json.metadata || {};
-      const pack = PACKS[md.pack];
-      const cname = String(md.city || '');
-      if (!pack || !cname) return send(res, 200, { ok: true, note: 'нет наших метаданных' });
-      const amt = parseFloat((chk.json.amount && chk.json.amount.value) || '0');
-      if (Math.abs(amt - pack.price) > 0.01) return send(res, 200, { ok: true, note: 'сумма не совпала' });
-      const k = keyOf(cname);
-      if (!players[k]) players[k] = emptyPlayer(cname);
-      players[k].ducats = (players[k].ducats || 0) + pack.ducats;
-      savePlayers();
-      donateDone[pid] = { city: players[k].city, pack: md.pack, ducats: pack.ducats, ts: Date.now() };
-      delete donatePending[pid];
-      saveDonate();
-      pushChat(players[k].city, '💎 «' + players[k].city + '» пополнил запас дукатов: +' + pack.ducats, true, null);
-      return send(res, 200, { ok: true });
+      let b = {};
+      try { b = await body(req); } catch(e){ b = {}; }
+      if (!YK_ON){
+        console.log('⚠ yk-webhook: ЮKassa не настроена (нет YK_SHOP_ID / YK_SECRET_KEY)');
+        return send(res, 200, { ok: true, note: 'payments off' });
+      }
+      // Отвечаем сразу: ЮKassa ждёт 200 за считанные секунды, иначе считает адрес недоступным.
+      send(res, 200, { ok: true });
+      if (b && b.event === 'payment.succeeded' && b.object && b.object.id){
+        processYkWebhook(String(b.object.id)).catch(e => console.log('⚠ yk-webhook:', (e && e.message) || e));
+      }
+      return;
     }
 
     // ---------- чат ----------
