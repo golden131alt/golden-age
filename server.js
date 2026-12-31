@@ -114,14 +114,14 @@ function ykRequest(method, urlPath, bodyObj, idempKey){
   });
 }
 // Страховка от пропавшего вебхука: при sync проверяем необработанные платежи через API ЮKassa.
-// Проверка каждого платежа не чаще 1 раза в 30 с; идемпотентность — через donate_done.
+// Проверка каждого платежа не чаще 1 раза в 3 с; идемпотентность — через donate_done.
 async function settleDonatePending(){
   if (!YK_ON) return;
   const now = Date.now();
   let changed = false;
   for (const pid in donatePending){
     const p = donatePending[pid];
-    if (now - (p.lastCheck || 0) < 10000) continue;
+    if (now - (p.lastCheck || 0) < 3000) continue;
     p.lastCheck = now; changed = true;
     const chk = await ykRequest('GET', '/payments/' + encodeURIComponent(pid), null, null);
     if (chk.status !== 200 || !chk.json || chk.json.status !== 'succeeded' || !chk.json.paid) continue;
@@ -2188,6 +2188,8 @@ const server = http.createServer(async (req, res) => {
       const pl = players[k];
       if (!pl) return send(res, 403, { error: 'Сначала подключитесь к серверу (синхронизация)' });
       if (pl.banned) return send(res, 403, { error: 'Город забанен админом' });
+      // платёж на город может создать только его устройство (токен из sync)
+      if (pl.secret && !ownerOk(req, pl)){ denyOwner(res); return; }
       const pack = PACKS[b.pack];
       if (!pack || !pack.price) return send(res, 400, { error: 'Неизвестный набор' });
       const pay = await ykRequest('POST', '/payments', {
